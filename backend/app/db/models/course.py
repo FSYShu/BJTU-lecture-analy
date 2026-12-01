@@ -14,7 +14,7 @@ class Course(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     teacher_name: Mapped[str | None] = mapped_column(String(64))
-    session_label: Mapped[str | None] = mapped_column(String(64))
+    session_label: Mapped[datetime | None] = mapped_column(DateTime)
     duration_sec: Mapped[int | None] = mapped_column(Integer)
     video_url: Mapped[str] = mapped_column(String(1024), nullable=False)
     video_format: Mapped[str | None] = mapped_column(String(8))

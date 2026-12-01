@@ -4,25 +4,22 @@ SSO 登录是系统主入口（无需预先持有本系统 Token）：/sso-login
 到 SSO 统一身份认证页，通过页面 doLogin() 完成 SM2 加密并提交表单（无验证码），
 登录成功后按北交大学号 upsert 本系统用户并签发 JWT，前端据此进入系统。
 课程同步由 /sync-courses 单独完成，登录时只做 SSO 认证 + 签发 JWT，快速返回。
-原 CAS 验证码两步流程代码保留（见下方注释段），前端主入口已切换为 SSO。
 """
 import json
-import secrets as _secrets
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile
 from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.core.security import create_access_token, hash_password
+from app.core.security import create_access_token
 from app.db.models import Course, Lecture, Transcript, User
 from app.db.session import get_db
 from app.integrations import platform
 from app.schemas.platform import (
-    CaptchaInitOut,
-    CaptchaSubmitIn,
-    CaptchaSubmitOut,
     ReplayOut,
     ReplayStreamOut,
     SsoLoginIn,
@@ -129,14 +126,12 @@ async def sso_login(
     """
     cookies, platform_user_id = await platform.sso_login(body.username, body.password)
 
-    username = str(platform_user_id)
-    user = db.query(User).filter(User.username == username).first()
+    uid = str(platform_user_id)
+    user = db.get(User, uid)
     if user is None:
         user = User(
-            username=username,
-            hashed_password=hash_password(_secrets.token_urlsafe(32)),
+            user_id=uid,
             role="teacher",
-            display_name=f"北交大 {platform_user_id}",
             is_active=True,
         )
         db.add(user)
@@ -149,9 +144,9 @@ async def sso_login(
     db.commit()
     db.refresh(user)
 
-    token = create_access_token(user.id, {"role": user.role})
+    token = create_access_token(user.user_id, {"role": user.role})
     return SsoLoginOut(
-        user_id=platform_user_id,
+        user_id=uid,
         access_token=token,
         user=UserOut.model_validate(user),
     )
@@ -194,7 +189,7 @@ async def sync_courses(
             },
         )
         synced += 1
-    logger.info("[api] 用户 {} 同步平台课程 {} 门到本地", user.username, synced)
+    logger.info("[api] 用户 {} 同步平台课程 {} 门到本地", user.user_id, synced)
     return SyncCoursesOut(synced=synced, total=len(courses))
 
 
@@ -306,6 +301,7 @@ async def parse_replay(
     course_key: str,
     replay_id: int,
     bg: BackgroundTasks,
+    force: bool = False,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -356,7 +352,81 @@ async def parse_replay(
         db.commit()
 
     task_service.ensure_parse_ready(course)
-    task = task_service.create_task(db, course.id, user.id, lecture_id=lecture.id)
+
+    if not force:
+        active = task_service.find_active_task(db, lecture_id=lecture.id)
+        if active:
+            logger.info("[api] parse_replay: lecture_id={} 已有活跃任务 {}（状态 {}），复用不重复触发",
+                        lecture.id, active.id, active.status)
+            return active
+
+        existing = task_service.find_reusable_task(db, lecture.id)
+        if existing:
+            logger.info("[api] parse_replay: lecture_id={} 已有完整解析结果，复用任务 {}", lecture.id, existing.id)
+            return existing
+
+    task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id)
+
+    import threading
+    threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()
+    return task
+
+
+@router.post("/upload-video", response_model=TaskOut, status_code=201)
+async def upload_video(
+    title: str = Form(...),
+    file: UploadFile = File(...),
+    teacher_name: str | None = Form(default=None),
+    session_label: str | None = Form(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """上传本地视频文件并启动解析。
+
+    接收 multipart/form-data 上传的视频文件，保存到 video_cache_dir，
+    创建 Course（source="upload"）和 Lecture，然后启动解析流水线。
+    """
+    from app.core.exceptions import AppError
+    from app.config import settings
+
+    allowed_extensions = {".mp4", ".flv", ".avi", ".mov", ".mkv", ".webm"}
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in allowed_extensions:
+        raise AppError(code="INVALID_FILE_TYPE", message=f"不支持的视频格式：{suffix}", status_code=400)
+
+    video_dir = Path(settings.video_cache_dir)
+    video_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_path = video_dir / f"upload_{int(time.time())}_{file.filename}"
+    with open(saved_path, "wb") as f:
+        while chunk := await file.read(1024 * 1024):
+            f.write(chunk)
+
+    logger.info("[api] upload_video: 文件已保存 {} ({} bytes)", saved_path, saved_path.stat().st_size)
+
+    course = Course(
+        title=title,
+        teacher_name=teacher_name,
+        session_label=session_label,
+        video_url=str(saved_path),
+        video_format=suffix.lstrip("."),
+        source="upload",
+    )
+    db.add(course)
+    db.commit()
+    db.refresh(course)
+
+    lecture = Lecture(
+        course_id=course.id,
+        platform_replay_id=f"upload_{course.id}",
+        video_url=str(saved_path),
+    )
+    db.add(lecture)
+    db.commit()
+    db.refresh(lecture)
+
+    task_service.ensure_parse_ready(course)
+    task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id)
 
     import threading
     threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()

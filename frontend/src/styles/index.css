@@ -3,11 +3,11 @@
 @tailwind utilities;
 /* markmap 默认按浅色输出文字，暗色模式下统一改为浅色前景 */
 .dark .markmap text {
-  fill: #e5e7eb;
+  fill: #d8d3ce;
 }
 
 .dark .markmap foreignObject {
-  color: #e5e7eb;
+  color: #d8d3ce;
 }
 /* ArtPlayer 强制浅色主题 */
 .art-video-player,

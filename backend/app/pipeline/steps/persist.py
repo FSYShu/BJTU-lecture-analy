@@ -174,6 +174,11 @@ def _save_keypoints(
     seq_to_id: dict[int, int],
     lecture_id: int | None = None,
 ) -> None:
+    if lecture_id is not None:
+        db.query(Keypoint).filter(Keypoint.lecture_id == lecture_id).delete(synchronize_session=False)
+    else:
+        db.query(Keypoint).filter(Keypoint.task_id == task_id).delete(synchronize_session=False)
+
     ordered = sorted(
         (item for item in (keypoints or []) if isinstance(item, dict)),
         key=lambda item: float(item.get("timestamp_sec", 0.0) or 0.0),
@@ -231,8 +236,13 @@ def _save_summary(db: Session, task_id: int, course_id: int, summary: dict, now:
     if not isinstance(summary, dict) or not any(
         summary.get(key) for key in ("overview", "chapter_points", "key_details", "review_hints")
     ):
-        logger.warning("[persist] 课程总结为空，跳过写入（前端按“尚未生成”展示）")
+        logger.warning('[persist] 课程总结为空，跳过写入（前端按"尚未生成"展示）')
         return
+
+    if lecture_id is not None:
+        db.query(Summary).filter(Summary.lecture_id == lecture_id).delete(synchronize_session=False)
+    else:
+        db.query(Summary).filter(Summary.task_id == task_id).delete(synchronize_session=False)
 
     db.add(Summary(
         task_id=task_id,

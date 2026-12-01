@@ -2,8 +2,18 @@
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.models import Course, ParseTask
+from app.db.models import Course, Keypoint, Mindmap, ParseTask, Summary, Transcript
 from app.db.models.task import TASK_STATUSES
+
+
+ACTIVE_TASK_STATUSES = (
+    "queued",
+    "downloading",
+    "extracting_audio",
+    "asr_running",
+    "llm_running",
+    "persisting",
+)
 
 
 def ensure_parse_ready(course: Course) -> None:
@@ -30,11 +40,50 @@ def ensure_parse_ready(course: Course) -> None:
 
 
 def create_task(db: Session, course_id: int, user_id: int, lecture_id: int | None = None) -> ParseTask:
+    cleanup_failed_tasks(db, lecture_id=lecture_id, course_id=course_id)
     task = ParseTask(course_id=course_id, lecture_id=lecture_id, initiated_by=user_id, status="queued")
     db.add(task)
     db.commit()
     db.refresh(task)
     return task
+
+
+def cleanup_failed_tasks(
+    db: Session,
+    lecture_id: int | None = None,
+    course_id: int | None = None,
+) -> int:
+    """删除同一 lecture/course 下 failed 状态的任务记录，避免历史失败任务干扰去重判断。"""
+    query = db.query(ParseTask).filter(ParseTask.status == "failed")
+    if lecture_id is not None:
+        query = query.filter(ParseTask.lecture_id == lecture_id)
+    elif course_id is not None:
+        query = query.filter(ParseTask.course_id == course_id)
+    rows = query.all()
+    for row in rows:
+        db.delete(row)
+    if rows:
+        db.commit()
+        logger.info("[task] 清理 {} 条 failed 任务记录（lecture_id={}, course_id={})",
+                    len(rows), lecture_id, course_id)
+    return len(rows)
+
+
+def find_active_task(
+    db: Session,
+    lecture_id: int | None = None,
+    course_id: int | None = None,
+) -> ParseTask | None:
+    """查找同一 lecture/course 下正在排队或解析中的任务。
+
+    多用户访问同一课程时，若已有活跃任务则复用，不重复触发解析。
+    """
+    query = db.query(ParseTask).filter(ParseTask.status.in_(ACTIVE_TASK_STATUSES))
+    if lecture_id is not None:
+        query = query.filter(ParseTask.lecture_id == lecture_id)
+    elif course_id is not None:
+        query = query.filter(ParseTask.course_id == course_id)
+    return query.order_by(ParseTask.id.desc()).first()
 
 
 def retry_task(db: Session, failed_task_id: int, user_id: int) -> ParseTask:
@@ -81,6 +130,30 @@ def get_latest_task_by_lecture(db: Session, lecture_id: int) -> ParseTask | None
         .order_by(ParseTask.id.desc())
         .first()
     )
+
+
+def find_reusable_task(db: Session, lecture_id: int) -> ParseTask | None:
+    """查找可复用的已成功解析任务。
+
+    同一 lecture 若已有 succeeded 任务且结果完整（转写+重点+总结+导图），
+    直接返回该任务，避免重复解析。多个用户访问同一课程时复用同一份结果。
+    """
+    succeeded = (
+        db.query(ParseTask)
+        .filter(ParseTask.lecture_id == lecture_id, ParseTask.status == "succeeded")
+        .order_by(ParseTask.id.desc())
+        .first()
+    )
+    if not succeeded:
+        return None
+    has_transcripts = db.query(Transcript).filter(Transcript.lecture_id == lecture_id).first() is not None
+    has_keypoints = db.query(Keypoint).filter(Keypoint.lecture_id == lecture_id).first() is not None
+    has_summary = db.query(Summary).filter(Summary.lecture_id == lecture_id).first() is not None
+    has_mindmap = db.query(Mindmap).filter(Mindmap.lecture_id == lecture_id).first() is not None
+    if has_transcripts and has_keypoints and has_summary and has_mindmap:
+        logger.info("[task] lecture_id={} 已有完整解析结果，复用任务 {}", lecture_id, succeeded.id)
+        return succeeded
+    return None
 
 
 def update_status(db: Session, task_id: int, status: str, progress: int | None = None, current_step: str | None = None) -> None:

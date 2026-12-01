@@ -1,25 +1,7 @@
-"""课程平台对接 schema（CAS 验证码两步流程）。"""
+"""课程平台对接 schema。"""
 from pydantic import BaseModel
 
 from app.schemas.user import UserOut
-
-
-class CaptchaInitOut(BaseModel):
-    captcha_image_base64: str
-    session_key: str
-
-
-class CaptchaSubmitIn(BaseModel):
-    session_key: str
-    username: str
-    password: str
-    captcha_code: str
-
-
-class CaptchaSubmitOut(BaseModel):
-    user_id: int
-    access_token: str
-    user: UserOut
 
 
 class SsoLoginIn(BaseModel):
@@ -28,7 +10,7 @@ class SsoLoginIn(BaseModel):
 
 
 class SsoLoginOut(BaseModel):
-    user_id: int
+    user_id: str
     access_token: str
     user: UserOut
 

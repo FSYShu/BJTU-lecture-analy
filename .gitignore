@@ -73,6 +73,7 @@ Thumbs.db
 # ===== AI 工具配置（不入库）=====
 .codeartsdoer/
 .claude/
+.security/
 
 # ===== Playwright 产物 =====
 captcha.png

@@ -9,12 +9,12 @@ export default function SummaryView({ summary }: { summary: Summary }) {
   try { hints = JSON.parse(summary.review_hints || '[]'); } catch { /* 容错 */ }
 
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-800">
-      <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
+    <div className="flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 min-h-0 flex-1">
+      <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700 shrink-0">
         <span className="text-sm font-medium">课程总结</span>
         {summary.ai_generated && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
       </div>
-      <div className="p-4 space-y-4">
+      <div className="p-4 space-y-4 overflow-y-auto">
       {summary.overview && (
         <section>
           <h3 className="font-semibold text-base mb-1">课程概览</h3>

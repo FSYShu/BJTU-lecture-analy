@@ -299,13 +299,17 @@ if ($Docker) {
     if (Test-Path $frontendLog) { Clear-Content $frontendLog }
 
     Write-Step "1/2" "启动后端（后台静默）..."
-    $backendProc = Start-Process -FilePath "cmd" -ArgumentList "/c", "chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && uv run python run.py > `"$backendLog`" 2>&1" `
-        -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru
+    $env:PYTHONIOENCODING = "utf-8"
+    $backendProc = Start-Process -FilePath "uv" -ArgumentList "run", "python", "run.py" `
+        -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $backendLog -RedirectStandardError "$backendLog.err"
     Write-Ok "后端 PID=$($backendProc.Id) (http://localhost:8000)"
 
     Write-Step "2/2" "启动前端（后台静默）..."
-    $frontendProc = Start-Process -FilePath "cmd" -ArgumentList "/c", "chcp 65001 >nul && set NO_COLOR=1 && npm run dev > `"$frontendLog`" 2>&1" `
-        -WorkingDirectory $frontendDir -WindowStyle Hidden -PassThru
+    $env:NO_COLOR = "1"
+    $frontendProc = Start-Process -FilePath "node" -ArgumentList "node_modules/vite/bin/vite.js" `
+        -WorkingDirectory $frontendDir -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $frontendLog -RedirectStandardError "$frontendLog.err"
     Write-Ok "前端 PID=$($frontendProc.Id) (http://localhost:5173)"
 
     Write-Host ""
@@ -356,8 +360,8 @@ if ($Docker) {
         }
     } finally {
         Write-Host "`n  正在停止服务..." -ForegroundColor Yellow
-        if ($backendProc -and -not $backendProc.HasExited) { taskkill /PID $backendProc.Id /T /F 2>$null; Write-Ok "后端已停止" }
-        if ($frontendProc -and -not $frontendProc.HasExited) { taskkill /PID $frontendProc.Id /T /F 2>$null; Write-Ok "前端已停止" }
-        Write-Host "  服务已全部停止" -ForegroundColor Green
+        taskkill /PID $backendProc.Id /T /F 2>$null
+        taskkill /PID $frontendProc.Id /T /F 2>$null
+        Write-Ok "服务已停止"
     }
 }

@@ -44,11 +44,12 @@ _END_KEYS = ("end", "end_sec", "end_time", "stop", "ed", "to")
 _TEXT_KEYS = ("text", "sentence", "content", "word", "value")
 
 
-def transcribe(audio_path: str, progress_callback=None) -> list[dict]:
+def transcribe(audio_path: str, progress_callback=None, cancel_check=None) -> list[dict]:
     """语音转写：音频 → 句级时间戳 ``[{"text", "start_sec", "end_sec"}, ...]``。
 
     这是 pipeline Step 4 的唯一入口，签名必须保持同步。
     progress_callback(current, total, msg) 可选，用于上报分片进度。
+    cancel_check() 可选，抛异常表示任务被取消，ASR 应立即终止。
     """
     path = Path(audio_path)
     if not path.is_file():
@@ -56,7 +57,7 @@ def transcribe(audio_path: str, progress_callback=None) -> list[dict]:
     _ensure_credentials()
 
     if _is_wave(path):
-        sentences = _transcribe_wave(path, progress_callback)
+        sentences = _transcribe_wave(path, progress_callback, cancel_check)
     else:
         logger.warning("[asr] 输入不是 WAV，按整体上传处理：{}", path.name)
         sentences = _transcribe_single(path, offset=0.0, chunk_end=_estimate_duration(path))
@@ -145,11 +146,12 @@ def _is_wave(path: Path) -> bool:
 
 
 
-def _transcribe_wave(path: Path, progress_callback=None) -> list[dict]:
+def _transcribe_wave(path: Path, progress_callback=None, cancel_check=None) -> list[dict]:
     """按分片并行转写并拼接全局时间轴。
 
     生产者-消费者模式：逐片切割 WAV，切好即提交上传，无需等待全部分片落盘。
     有界队列实现背压，限制内存中待处理分片数，减少磁盘 IO 等待。
+    cancel_check() 在分片提交前和完成后调用，抛异常时立即终止。
     """
     import concurrent.futures
     import queue
@@ -180,7 +182,6 @@ def _transcribe_wave(path: Path, progress_callback=None) -> list[dict]:
         completed = 0
 
         def _do_transcribe(idx: int, chunk_path: Path, start_sec: float, end_sec: float) -> tuple[int, list[dict]]:
-            # 共享连接池：分片并行上传时复用 keep-alive 连接，省掉每片一次 TCP/TLS 握手
             payload = _request_transcription(http_pool.get_client(), chunk_path)
             part = _sentences_from_payload(payload, offset=start_sec, chunk_end=end_sec)
             logger.info("[asr] 分片 {}/{} 转写 {} 句（{:.0f}s–{:.0f}s）",
@@ -195,11 +196,15 @@ def _transcribe_wave(path: Path, progress_callback=None) -> list[dict]:
                 item = chunk_queue.get()
                 if item is None:
                     break
+                if cancel_check:
+                    cancel_check()
                 idx, chunk_path, start_sec, end_sec = item
                 future = executor.submit(_do_transcribe, idx, chunk_path, start_sec, end_sec)
                 futures[future] = (idx, chunk_path, start_sec, end_sec)
 
             for future in concurrent.futures.as_completed(futures):
+                if cancel_check:
+                    cancel_check()
                 idx, chunk_path, start_sec, end_sec = futures[future]
                 try:
                     i, part = future.result()
@@ -212,6 +217,8 @@ def _transcribe_wave(path: Path, progress_callback=None) -> list[dict]:
                     progress_callback(completed, total, f"ASR {completed}/{total}")
 
         for idx, chunk_path, start_sec, end_sec in failed_chunks:
+            if cancel_check:
+                cancel_check()
             logger.warning("[asr] 分片 {} 重试中（串行）...", idx + 1)
             try:
                 payload = _request_transcription(http_pool.get_client(), chunk_path)

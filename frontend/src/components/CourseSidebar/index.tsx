@@ -1,20 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { listCourses, courseKey, fetchReplays } from '@/api/courses';
+import { courseKey } from '@/api/courses';
 import { useTaskStore } from '@/store/task';
-import type { Course, Replay } from '@/types';
+import { useCourseListStore } from '@/store/courseListData';
+import { useCourseUIStore } from '@/store/courseUI';
+import type { Replay } from '@/types';
 
-export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, expanded, onExpandedChange, replays: replaysProp }: { selectedReplayId?: number | null; expanded: boolean; onExpandedChange: (v: boolean) => void; replays?: Replay[] }) {
+interface CourseSidebarProps {
+  selectedReplayId?: number | null;
+  expanded: boolean;
+  onExpandedChange: (v: boolean) => void;
+  replays?: Replay[];
+  showReplays?: boolean;
+}
+
+export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, expanded, onExpandedChange, replays: replaysProp, showReplays = true }: CourseSidebarProps) {
   const { courseKey: currentKey = '' } = useParams<{ courseKey: string }>();
   const [searchParams] = useSearchParams();
   const urlReplayId = searchParams.get('replay');
   const selectedReplayId = selectedReplayIdProp != null ? String(selectedReplayIdProp) : urlReplayId;
   const parseQueue = useTaskStore((s) => s.parseQueue);
-  const [courses, setCourses] = useState<Course[]>([]);
+  const currentTask = useTaskStore((s) => s.task);
 
-  const [replayCounts, setReplayCounts] = useState<Record<number, number>>({});
-  const [latestReplayDate, setLatestReplayDate] = useState<Record<number, number>>({});
-  const [loading, setLoading] = useState(true);
+  const { courses, replayCounts, latestReplayDate, allReplays, loaded, loading, load } = useCourseListStore();
+  const { searchQuery, sortKey, setSearchQuery, setSortKey } = useCourseUIStore();
   const justCollapsedRef = useRef(false);
 
   const handleCollapse = () => {
@@ -24,121 +33,192 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
   };
 
   useEffect(() => {
-    listCourses()
-      .then((list) => {
-        setCourses(list);
-        if (list.length === 0) { setLoading(false); return; }
-        let completed = 0;
-        const total = list.length;
-        list.forEach((c) => {
-          fetchReplays(courseKey(c))
-            .then((r) => {
-              setReplayCounts((prev) => ({ ...prev, [c.id]: r.length }));
-              const maxDate = r.reduce((max, replay) => {
-                const raw = replay.teach_time_str || replay.class_begin_time || '';
-                const digits = raw.replace(/\D/g, '');
-                const num = digits.length >= 8 ? parseInt(digits) : 0;
-                return Math.max(max, num);
-              }, 0);
-              setLatestReplayDate((prev) => ({ ...prev, [c.id]: maxDate }));
-            })
-            .catch(() => {})
-            .finally(() => {
-              completed++;
-              if (completed === total) setLoading(false);
-            });
-        });
-      })
-      .catch(() => setLoading(false));
-  }, []);
+    load();
+  }, [load]);
 
   const replays = replaysProp ?? [];
+
+  const filteredCourses = useMemo(() => {
+    let list = [...courses];
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      const dateDigits = q.replace(/\D/g, '');
+      list = list.filter((c) => {
+        const textMatch =
+          c.title.toLowerCase().includes(q) ||
+          (c.course_num ?? '').toLowerCase().includes(q) ||
+          (c.teacher_name ?? '').toLowerCase().includes(q);
+        if (textMatch) return true;
+        if (dateDigits.length > 0) {
+          const courseReplays = allReplays.filter((r) => r.course.id === c.id);
+          return courseReplays.some((r) => {
+            const rawDate = r.teach_time_str || r.class_begin_time || '';
+            return rawDate.replace(/\D/g, '').includes(dateDigits);
+          });
+        }
+        return false;
+      });
+    }
+    if (sortKey === 'recent') {
+      list.sort((a, b) => (latestReplayDate[b.id] ?? 0) - (latestReplayDate[a.id] ?? 0));
+    } else if (sortKey === 'title') {
+      list.sort((a, b) => (a.title ?? '').localeCompare(b.title ?? ''));
+    } else {
+      list.sort((a, b) => (replayCounts[b.id] ?? 0) - (replayCounts[a.id] ?? 0));
+    }
+    return list;
+  }, [courses, searchQuery, sortKey, latestReplayDate, replayCounts, allReplays]);
+
+  const isReplayParsing = (r: Replay): boolean => {
+    if (!currentTask || !r.lecture_id) return false;
+    return currentTask.lecture_id === r.lecture_id &&
+      !['succeeded', 'failed'].includes(currentTask.status);
+  };
+
+  const dateDigits = searchQuery.trim().replace(/\D/g, '');
+  const isDateSearch = dateDigits.length > 0;
 
   return (
     <div className="shrink-0 h-full relative">
       <div
         className={`h-full flex flex-col transition-all duration-300 overflow-hidden ${
           expanded
-            ? 'w-72 border-r border-gray-200 dark:border-gray-700/50 bg-gray-50/80 dark:bg-gray-800/50 backdrop-blur-sm'
+            ? 'w-80 border-r border-gray-200 dark:border-gray-700/50 bg-gray-100/50 dark:bg-gray-800/50 backdrop-blur-sm'
             : 'w-0'
         }`}
       >
-        <div className="min-w-[18rem] h-full flex flex-col">
+        <div className="min-w-[20rem] h-full flex flex-col">
           <div className="flex items-center px-4 py-3">
             <div className="flex items-center gap-2">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-500 dark:text-primary-400">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-500 dark:text-primary-400">
                 <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
                 <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
               </svg>
-              <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-200">课程列表</h3>
+              <h3 className="text-base font-semibold text-gray-700 dark:text-gray-200">课程列表</h3>
+            </div>
+          </div>
+          <div className="px-3 pb-2 space-y-2">
+            <div className="relative">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索课程或日期..."
+                className="w-full pl-9 pr-3 py-2 text-base rounded-lg bg-gray-200/60 dark:bg-gray-700/60 border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-1 focus:ring-primary-400"
+              />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setSortKey('recent')}
+                className={`text-sm px-2.5 py-1 rounded ${sortKey === 'recent' ? 'bg-primary-100 dark:bg-primary-800/50 text-primary-600 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700/40'}`}
+              >
+                最近更新
+              </button>
+              <button
+                onClick={() => setSortKey('replays')}
+                className={`text-sm px-2.5 py-1 rounded ${sortKey === 'replays' ? 'bg-primary-100 dark:bg-primary-800/50 text-primary-600 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700/40'}`}
+              >
+                回放数
+              </button>
+              <button
+                onClick={() => setSortKey('title')}
+                className={`text-sm px-2.5 py-1 rounded ${sortKey === 'title' ? 'bg-primary-100 dark:bg-primary-800/50 text-primary-600 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700/40'}`}
+              >
+                课程名
+              </button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto px-2 pb-3 sidebar-scroll">
-            {loading ? (
-              <div className="flex items-center justify-center gap-2 py-8">
-                <div className="w-4 h-4 border-2 border-primary-300 border-t-primary-600 rounded-full animate-spin" />
-                <span className="text-xs text-gray-400 dark:text-gray-500">加载中...</span>
+            {loading && !loaded ? (
+              <div className="h-full flex flex-col items-center justify-center gap-3">
+                <div className="w-8 h-8 border-[3px] border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+                <span className="text-base text-gray-500 dark:text-gray-400">加载课程列表...</span>
+              </div>
+            ) : filteredCourses.length === 0 ? (
+              <div className="h-full flex items-center justify-center">
+                <span className="text-base text-gray-400 dark:text-gray-500">未找到匹配课程</span>
               </div>
             ) : (
               <div className="space-y-1">
-                {[...courses].sort((a, b) => (latestReplayDate[b.id] ?? 0) - (latestReplayDate[a.id] ?? 0)).map((c) => {
+                {filteredCourses.map((c) => {
                   const key = courseKey(c);
                   const isCurrent = key === currentKey;
+                  const count = replayCounts[c.id] ?? 0;
+                  const hasReplays = count > 0;
+                  const courseLabel = c.course_num && c.fz_id ? `${c.course_num}[${c.fz_id.slice(-2)}]` : c.course_num || '';
+                  const courseReplays = isCurrent ? replays : allReplays.filter((r) => r.course.id === c.id);
+                  const displayReplays = isDateSearch
+                    ? courseReplays.filter((r) => {
+                        const rawDate = r.teach_time_str || r.class_begin_time || '';
+                        return rawDate.replace(/\D/g, '').includes(dateDigits);
+                      })
+                    : courseReplays;
+                  const showReplayList = showReplays && (isCurrent || isDateSearch) && displayReplays.length > 0;
+
                   return (
                     <div key={c.id}>
                       <Link
-                        to={`/courses/${key}`}
-                        className={`relative block px-3 py-2.5 rounded-xl transition-all group ${
+                        to={hasReplays ? `/courses/${key}` : '#'}
+                        onClick={(e) => { if (!hasReplays) e.preventDefault(); }}
+                        className={`relative block px-3 py-3 rounded-xl transition-all group ${
                           isCurrent
                             ? 'bg-primary-50 dark:bg-primary-900/30'
-                            : 'hover:bg-white dark:hover:bg-gray-700/40'
+                            : hasReplays
+                              ? 'hover:bg-gray-25 dark:hover:bg-gray-700/40'
+                              : 'opacity-50'
                         }`}
                       >
                         {isCurrent && (
-                          <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 rounded-r-full bg-primary-500 dark:bg-primary-400" />
+                          <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-7 rounded-r-full bg-primary-500 dark:bg-primary-400" />
                         )}
-                        <div className={`text-sm leading-snug line-clamp-2 ${
+                        <div className={`text-base leading-snug line-clamp-2 ${
                           isCurrent
                             ? 'text-primary-700 dark:text-primary-300 font-medium'
                             : 'text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-gray-100'
                         }`}>
                           {c.title}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-1">
-                          {c.course_num && (
-                            <span className={`text-[10px] px-1.5 py-0.5 rounded ${
+                        <div className="flex items-center gap-2 mt-1">
+                          {courseLabel && (
+                            <span className={`text-xs px-2 py-0.5 rounded ${
                               isCurrent
                                 ? 'bg-primary-100 dark:bg-primary-800/50 text-primary-600 dark:text-primary-400'
                                 : 'bg-gray-100 dark:bg-gray-700/50 text-gray-400 dark:text-gray-500'
                             }`}>
-                              {c.course_num}
+                              {courseLabel}
                             </span>
                           )}
-                          <span className="text-xs text-gray-400 dark:text-gray-500">
+                          <span className="text-sm text-gray-400 dark:text-gray-500">
                             {c.teacher_name || ''}
                           </span>
-                          {replayCounts[c.id] != null && replayCounts[c.id] > 0 && (
-                            <span className={`text-[10px] ml-auto ${
+                          {replayCounts[c.id] != null && (
+                            <span className={`text-xs ml-auto ${
                               isCurrent
                                 ? 'text-primary-500 dark:text-primary-400'
                                 : 'text-gray-400 dark:text-gray-500'
                             }`}>
-                              {replayCounts[c.id]}节
+                              {count}节
                             </span>
                           )}
                         </div>
                       </Link>
-                      {isCurrent && replays.length > 0 && (
+                      {showReplayList && (
                         <div className="ml-3 mt-0.5 mb-1 border-l border-gray-200 dark:border-gray-700 pl-2 space-y-0.5">
-                          {replays.map((r) => {
+                          {displayReplays.map((r) => {
                             const rawDate = r.teach_time_str || r.class_begin_time?.split(' ')[0] || '';
                             const digits = rawDate.replace(/\D/g, '');
                             const dateStr = digits.length >= 8
                               ? `${digits.slice(0,4)}-${digits.slice(4,6)}-${digits.slice(6,8)}`
                               : rawDate || '—';
-                            const section = r.course_between?.replace(/^\d{4}[-/]?\d{2}[-/]?\d{2}\s*/, '') || '';
+                            const section = r.course_between?.replace(/^\d{4}[-/]?\d{2}[-/]?\d{2}[\s·]*/, '') || '';
                             const isActive = selectedReplayId === String(r.id);
                             const isQueued = parseQueue.includes(r.id);
+                            const isParsing = isReplayParsing(r);
                             return (
                               <Link
                                 key={r.id}
@@ -148,26 +228,37 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                     ? 'bg-primary-100 dark:bg-primary-900/40 font-medium'
                                     : isQueued
                                       ? 'bg-amber-50 dark:bg-amber-900/20'
-                                      : 'hover:bg-gray-100 dark:hover:bg-gray-700/40'
+                                      : isParsing
+                                        ? 'bg-blue-50 dark:bg-blue-900/20'
+                                        : 'hover:bg-gray-100 dark:hover:bg-gray-700/40'
                                 }`}
                               >
-                                <span className={`text-sm ${isActive ? 'text-primary-700 dark:text-primary-300' : 'text-gray-700 dark:text-gray-200'}`}>
+                                <span className={`text-base ${isActive ? 'text-primary-700 dark:text-primary-300' : 'text-gray-700 dark:text-gray-200'}`}>
                                   {dateStr}
                                 </span>
                                 {section && (
-                                  <span className={`ml-1.5 text-xs ${isActive ? 'text-primary-500 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500'}`}>
+                                  <span className={`ml-1.5 text-sm ${isActive ? 'text-primary-500 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500'}`}>
                                     {section}
                                   </span>
                                 )}
                                 {r.class_room && (
-                                  <span className={`ml-1.5 text-xs ${isActive ? 'text-primary-400 dark:text-primary-500' : 'text-gray-400 dark:text-gray-500'}`}>
+                                  <span className={`ml-1.5 text-sm ${isActive ? 'text-primary-400 dark:text-primary-500' : 'text-gray-400 dark:text-gray-500'}`}>
                                     {r.class_room}
                                   </span>
                                 )}
-                                {isQueued && (
-                                  <span className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-800/40 px-1 rounded">
-                                    排队中
-                                  </span>
+                                {(isQueued || isParsing) && (
+                                  <div className="mt-0.5">
+                                    {isQueued && (
+                                      <span className="text-xs text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-800/40 px-1.5 py-0.5 rounded">
+                                        排队中
+                                      </span>
+                                    )}
+                                    {isParsing && (
+                                      <span className="text-xs text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1.5 py-0.5 rounded">
+                                        解析中
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </Link>
                             );
