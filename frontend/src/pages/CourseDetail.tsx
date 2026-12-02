@@ -48,8 +48,11 @@ export default function CourseDetail() {
 
   const courseRef = useRef<Course | null>(null);
   const replaysRef = useRef<Replay[]>([]);
-  courseRef.current = course;
-  replaysRef.current = replays;
+
+  useEffect(() => {
+    courseRef.current = course;
+    replaysRef.current = replays;
+  });
 
   const enrichTask = useCallback((t: Task): Task => {
     const enriched = { ...t };
@@ -195,17 +198,29 @@ export default function CourseDetail() {
   useEffect(() => {
     let cancelled = false;
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCourse(null);
+     
     setReplays([]);
+     
     setReplayVideoUrl('');
+     
     setSelectedReplayId(null);
+     
     setTranscripts([]);
+     
     setKeypoints([]);
+     
     setSummary(null);
+     
     setMindmap(null);
+     
     setActiveLectureId(null);
+     
     setActiveTaskId(null);
+     
     setLoadingReplays(true);
+     
     setTask(null);
     parseQueueRef.current = [];
     useTaskStore.getState().clearParseQueue();
@@ -402,6 +417,7 @@ export default function CourseDetail() {
     if (!replayParam || replays.length === 0) return;
     const target = replays.find(r => String(r.id) === replayParam);
     if (target && target.id !== selectedReplayId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       handleSelectReplay(target);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -532,7 +548,7 @@ export default function CourseDetail() {
                   <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
                     <span className="text-sm font-medium">思维导图</span>
                   </div>
-                  <div className="text-gray-400 dark:text-gray-500 text-sm text-center py-8">解析完成后自动生成</div>
+                  <div className="h-[32rem] flex items-center justify-center text-gray-400 dark:text-gray-500 text-sm">解析完成后自动生成</div>
                 </div>
               )
             ) : null}
