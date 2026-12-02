@@ -19,6 +19,12 @@ export default function Layout() {
   const isDark = theme === 'dark';
   const isLoginPage = location.pathname === '/mis-login';
 
+  useEffect(() => {
+    if (!user && !isLoginPage) {
+      navigate('/mis-login', { replace: true });
+    }
+  }, [user, isLoginPage, navigate]);
+
   const handleLogout = () => {
     useReLoginStore.getState().hide();
     useReLoginStore.setState({ pendingRequests: [] });

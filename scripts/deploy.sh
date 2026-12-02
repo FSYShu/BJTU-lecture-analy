@@ -92,11 +92,12 @@ if [ "$HEALTHY" = true ]; then
   echo "============================================================"
 
   # 启动 sqlite-web（后台，端口 8080）
-  if command -v sqlite_web > /dev/null 2>&1 || python -m sqlite_web.sqlite_web --help > /dev/null 2>&1; then
-    nohup python -m sqlite_web.sqlite_web "$DB_PATH" --port 8080 --no-browser > /dev/null 2>&1 &
+  export PATH="$HOME/.local/bin:$PATH"
+  if command -v sqlite_web > /dev/null 2>&1; then
+    nohup sqlite_web "$DB_PATH" --host 0.0.0.0 --port 8080 --no-browser > /dev/null 2>&1 &
     echo "  ✓ sqlite-web 已启动 (http://localhost:8080)"
   else
-    echo "  ! sqlite-web 未安装，跳过（pip install sqlite-web 可启用）"
+    echo "  ! sqlite-web 未安装，跳过（pipx install sqlite-web 可启用）"
   fi
 
   # 清理悬空镜像（释放磁盘，保留缓存层）
