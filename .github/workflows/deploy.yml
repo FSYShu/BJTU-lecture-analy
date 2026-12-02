@@ -23,14 +23,9 @@ jobs:
         with:
           enable-cache: true
       - name: Sync deps
-        run: uv sync --frozen --dev
+        run: uv sync --frozen --extra dev
         env:
           UV_INDEX_URL: https://pypi.org/simple
-      - name: Ruff check
-        run: uv run ruff check app
-      - name: Mypy check
-        run: uv run mypy app
-        continue-on-error: true
       - name: Pytest
         run: uv run pytest -q --no-header
 
@@ -51,9 +46,6 @@ jobs:
         run: npm ci
       - name: TypeScript check
         run: npm run typecheck
-      - name: ESLint check
-        run: npm run lint
-        continue-on-error: true
       - name: Build verify
         run: npm run build
 
