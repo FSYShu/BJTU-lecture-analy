@@ -40,7 +40,7 @@ export const useCourseListStore = create<CourseListState>()(
       loaded: false,
       loading: false,
       load: async () => {
-        if (get().loaded || get().loading) return;
+        if ((get().loaded && get().courses.length > 0) || get().loading) return;
         set({ loading: true });
         try {
           const list = await listCourses();

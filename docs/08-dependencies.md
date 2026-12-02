@@ -9,7 +9,7 @@
 name = "bjtu-lecture-analy-backend"
 version = "0.1.0"
 description = "交大课录智析后端 - 课程回放AI解析平台"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 readme = "README.md"
 
 # 全部依赖锁定版本范围，uv.lock 锁定精确版本保证多电脑一致
@@ -23,7 +23,7 @@ dependencies = [
     # 数据库 ORM
     "sqlalchemy>=2.0,<3",
     # 鉴权
-    "passlib[bcrypt]>=1.7,<2",
+    "bcrypt>=4,<6",
     "python-jose[cryptography]>=3.3,<4",
     # HTTP 客户端（调用硅基流动 ASR/LLM/课程平台）
     "httpx>=0.27,<0.28",
@@ -34,6 +34,8 @@ dependencies = [
     # 工具
     "python-multipart>=0.0.9",   # FastAPI 表单/文件上传
     "tenacity>=8.2,<9",          # 重试策略
+    # 浏览器自动化（SSO 登录 + CAS 回退）
+    "playwright>=1.64",
 ]
 
 [project.optional-dependencies]
@@ -41,13 +43,9 @@ dev = [
     "pytest>=8.3,<9",
     "pytest-asyncio>=0.24,<0.25",
     "pytest-cov>=5,<6",
-    "httpx>=0.27,<0.28",         # 测试客户端
     "respx>=0.21,<0.22",         # mock httpx
     "ruff>=0.7,<0.8",
     "mypy>=1.13,<2",
-]
-captcha = [
-    "playwright>=1.48,<2",       # CAS 验证码自动识别（PLATFORM_CAPTCHA_MODE=playwright 时启用）
 ]
 
 [build-system]
@@ -65,6 +63,11 @@ target-version = "py311"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 ```
+
+**与文档初版的差异**：
+- `passlib[bcrypt]` → `bcrypt`（直接使用 bcrypt 库，不再经 passlib 间接依赖）
+- `playwright` 从 optional `captcha` 分组提升为 required（SSO 登录依赖 Playwright）
+- Python 版本约束 `>=3.11` → `>=3.11,<3.15`
 
 **锁定方式**：
 ```bash
@@ -95,7 +98,8 @@ uv lock --upgrade       # 升级锁
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.27.0",
     "axios": "^1.7.7",
-    "video.js": "^8.21.0",
+    "artplayer": "^5.4.0",
+    "hls.js": "^1.7.4",
     "markmap-lib": "^0.18.11",
     "markmap-view": "^0.18.0",
     "zustand": "^5.0.1"
@@ -116,6 +120,9 @@ uv lock --upgrade       # 升级锁
 }
 ```
 
+**与文档初版的差异**：
+- `video.js` → `artplayer` + `hls.js`（ArtPlayer 更轻量，配合 hls.js 处理 HLS 流）
+
 **锁定方式**：
 ```bash
 cd frontend
@@ -130,6 +137,6 @@ npm install <pkg>       # 新增依赖会更新 package-lock.json
 | --- | --- | --- |
 | ffmpeg | 视频音频提取与降噪 | 容器内安装；本地开发需系统安装 ffmpeg |
 | SQLite | 业务数据库 | Python 内置 sqlite3，无需单独部署 |
-| Playwright（可选）| CAS 验证码自动识别 | `uv add playwright && uv run playwright install chromium`；仅 `PLATFORM_CAPTCHA_MODE=playwright` 时需要 |
+| Playwright | SSO 登录（必需）| `uv run playwright install chromium`；SSO 登录依赖 Playwright 模拟浏览器操作 |
 
 `docker-compose.yml` 对应的 `backend/Dockerfile` 需 `apt-get install -y ffmpeg`。

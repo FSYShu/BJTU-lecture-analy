@@ -31,12 +31,15 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     },
     "keypoints": {
         "lecture_id": "INTEGER",
+        "user_id": "VARCHAR(64)",
     },
     "summaries": {
         "lecture_id": "INTEGER",
+        "user_id": "VARCHAR(64)",
     },
     "mindmaps": {
         "lecture_id": "INTEGER",
+        "user_id": "VARCHAR(64)",
     },
 }
 

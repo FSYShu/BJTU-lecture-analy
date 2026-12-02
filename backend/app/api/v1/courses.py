@@ -45,11 +45,11 @@ def start_parse(course_key: str, bg: BackgroundTasks, user: User = Depends(get_c
         raise HTTPException(404, "课程不存在或未授权")
     task_service.ensure_parse_ready(course)
 
-    active = task_service.find_active_task(db, course_id=course.id)
+    active = task_service.find_active_task(db, course_id=course.id, user_id=user.user_id)
     if active:
         return active
 
-    task = task_service.create_task(db, course.id, user.id)
+    task = task_service.create_task(db, course.id, user.user_id)
     import threading
     threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()
     return task

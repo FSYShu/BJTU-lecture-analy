@@ -19,8 +19,8 @@ $WORK_DIR    = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $COMPOSE_FILE = "docker-compose.yml"
 $HEALTH_URL   = "http://localhost:8000/api/v1/health"
 $HEALTH_TIMEOUT = 180
-$DB_PATH      = "storage/db/app.db"
-$BACKUP_DIR   = "storage/db/backups"
+$DB_PATH      = "backend/storage/db/app.db"
+$BACKUP_DIR   = "backend/storage/db/backups"
 $KEEP_BACKUPS = 10
 
 Set-Location $WORK_DIR
@@ -288,7 +288,7 @@ if ($Docker) {
 } else {
     Write-Host "`n========== 阶段二：本地启动 ==========" -ForegroundColor Magenta
 
-    $logDir = Join-Path $WORK_DIR "storage\logs"
+    $logDir = Join-Path $WORK_DIR "backend\storage\logs"
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     $backendDir = Join-Path $WORK_DIR "backend"
     $frontendDir = Join-Path $WORK_DIR "frontend"
@@ -298,19 +298,25 @@ if ($Docker) {
     if (Test-Path $backendLog) { Clear-Content $backendLog }
     if (Test-Path $frontendLog) { Clear-Content $frontendLog }
 
-    Write-Step "1/2" "启动后端（后台静默）..."
+    Write-Step "1/3" "启动后端（后台静默）..."
     $env:PYTHONIOENCODING = "utf-8"
     $backendProc = Start-Process -FilePath "uv" -ArgumentList "run", "python", "run.py" `
         -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $backendLog -RedirectStandardError "$backendLog.err"
     Write-Ok "后端 PID=$($backendProc.Id) (http://localhost:8000)"
 
-    Write-Step "2/2" "启动前端（后台静默）..."
+    Write-Step "2/3" "启动前端（后台静默）..."
     $env:NO_COLOR = "1"
     $frontendProc = Start-Process -FilePath "node" -ArgumentList "node_modules/vite/bin/vite.js" `
         -WorkingDirectory $frontendDir -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $frontendLog -RedirectStandardError "$frontendLog.err"
     Write-Ok "前端 PID=$($frontendProc.Id) (http://localhost:5173)"
+
+    Write-Step "3/3" "启动数据库管理界面（sqlite-web）..."
+    $dbPath = Join-Path $WORK_DIR "backend\storage\db\app.db"
+    $dbWebProc = Start-Process -FilePath "python" -ArgumentList "-m", "sqlite_web.sqlite_web", $dbPath, "--port", "8080", "--no-browser" `
+        -WindowStyle Hidden -PassThru
+    Write-Ok "sqlite-web PID=$($dbWebProc.Id) (http://localhost:8080)"
 
     Write-Host ""
     Write-Host "  等待后端就绪..." -NoNewline
@@ -327,6 +333,7 @@ if ($Docker) {
     else { Write-Host "  ! 后端仍在启动中" -ForegroundColor Yellow }
     Write-Host "  后端 API: http://localhost:8000/api/v1   (文档 /docs)" -ForegroundColor Green
     Write-Host "  前端页面: http://localhost:5173" -ForegroundColor Green
+    Write-Host "  数据库管理: http://localhost:8080" -ForegroundColor Green
     Write-Host "  日志: $backendLog / $frontendLog" -ForegroundColor DarkGray
     Write-Host "============================================================" -ForegroundColor Green
 
@@ -335,7 +342,7 @@ if ($Docker) {
         Write-Host "`n  服务运行中，按 Ctrl+C 停止所有服务" -ForegroundColor Cyan
         Write-Host "  实时日志（[后端]蓝色 / [前端]紫色）`n" -ForegroundColor DarkGray
         while ($true) {
-            if ($backendProc.HasExited -and $frontendProc.HasExited) { break }
+            if ($backendProc.HasExited -and $frontendProc.HasExited -and $dbWebProc.HasExited) { break }
             if (Test-Path $backendLog) {
                 $lines = Get-Content $backendLog -Encoding UTF8 -ErrorAction SilentlyContinue
                 if ($lines -and $lines.Count -gt $bkPos) {
@@ -362,6 +369,7 @@ if ($Docker) {
         Write-Host "`n  正在停止服务..." -ForegroundColor Yellow
         taskkill /PID $backendProc.Id /T /F 2>$null
         taskkill /PID $frontendProc.Id /T /F 2>$null
+        taskkill /PID $dbWebProc.Id /T /F 2>$null
         Write-Ok "服务已停止"
     }
 }

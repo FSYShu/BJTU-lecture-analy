@@ -43,7 +43,7 @@
 ```
                     ┌──────────────────────────────┐
                     │     前端展示层 (React)        │
-                    │  Video.js · markmap · Tailwind│
+                    │  ArtPlayer · markmap · Tailwind│
                     │  字幕/重点/总结/导图联动跳转   │
                     └───────────────┬──────────────┘
                                     │ HTTP/JSON (Vite dev 5173)
@@ -65,7 +65,7 @@
 ## 三、分层职责说明
 
 ### 输入层
-- **CAS 统一身份认证**：通过 Playwright 无头浏览器登录北交大 CAS（`cas.bjtu.edu.cn`），处理图形验证码（OCR 或前端手动透传），登录后 Cookie 导出给 httpx 复用。服务器需校内网络访问（校内部署直连，或 MotionPro VPN 按需拨号）。
+- **SSO 统一身份认证**：通过 Playwright 无头浏览器登录北交大统一身份认证（`mis.bjtu.edu.cn` → 重定向到 `sso.bjtu.edu.cn`），SSO 无验证码，密码经 SM2 加密提交。登录后 Cookie 导出给 httpx 复用。服务器需校内网络访问（校内部署直连，或 MotionPro VPN 按需拨号）。CAS 登录代码保留供回退。
 - **课程平台回放列表读取（P0-01/FR-17）**：CAS 登录后调用平台 API 1（`teachCalendar.shtml?method=toDisplyTeachCourses`）拉取课次列表，`cId` 写入 `courses.platform_course_id` 用于重复导入识别。
 - **单条人工导入（P0-01/FR-01）**：学生/管理员提交一条授权视频 URL 作为备用方式，重复导入可识别。
 - **格式兼容（FR-19）**：MP4 / FLV / HLS（平台实际为 HLS），由 `pipeline/steps/download.py` 统一处理。
@@ -82,7 +82,7 @@
 
 ### 输出层
 - **持久化**：`pipeline/steps/persist.py` 将转写字幕、重点、总结、导图写入 SQLite（见 `docs/04-data-model.md`）。
-- **前端展示**：通过 FastAPI REST 接口返回，前端用 Video.js 播放、markmap 渲染导图，所有 AI 生成内容带 `ai_generated=true` 标识。
+- **前端展示**：通过 FastAPI REST 接口返回，前端用 ArtPlayer 播放（配合 hls.js 处理 HLS 流）、markmap 渲染导图，所有 AI 生成内容带 `ai_generated=true` 标识。
 - **跳转联动**：字幕句 / 重点 / 导图节点均携带视频时间点，前端点击后调用 `player.currentTime(t)`，偏差 ≤ 2 秒（`TIMESTAMP_TOLERANCE_SEC`）。
 
 ## 四、关键架构决策

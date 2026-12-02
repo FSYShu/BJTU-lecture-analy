@@ -43,6 +43,8 @@ def run_pipeline(task_id: int) -> None:
         task.started_at = datetime.now(timezone.utc)
         db.commit()
 
+        user_id = task.initiated_by
+
         # ---------- Step 1 元数据（含平台字幕/知识点预取） ----------
         _ensure_deadline(deadline)
         _check_cancelled(db, task_id)
@@ -128,7 +130,7 @@ def run_pipeline(task_id: int) -> None:
             task_service.update_status(db, task_id, "persisting", 100, "persist")
             kp = llm.link_source_transcripts(reused["keypoints"], transcripts)
             kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
-            persist.save_results(db, task_id, task.course_id, transcripts, kp, reused["summary"], reused["mindmap"], lecture_id=task.lecture_id)
+            persist.save_results(db, task_id, task.course_id, transcripts, kp, reused["summary"], reused["mindmap"], lecture_id=task.lecture_id, user_id=user_id)
         else:
             logger.info("[task={}] Step 4/6 LLM 语义解析", task_id)
 
@@ -140,17 +142,17 @@ def run_pipeline(task_id: int) -> None:
                 if key == "keypoints":
                     kp = llm.link_source_transcripts(result, transcripts)
                     kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
-                    persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id)
+                    persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id, user_id=user_id)
                     logger.info("[task={}] 重点已落库：{} 条", task_id, len(kp))
                 elif key == "summary":
-                    persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id)
+                    persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
                     logger.info("[task={}] 总结已落库", task_id)
                 elif key == "mindmap":
-                    persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id)
+                    persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
                     logger.info("[task={}] 导图已落库", task_id)
                 llm_done += 1
                 pct = llm_start_pct + int((100 - llm_start_pct) * llm_done / llm_total)
-                task_service.update_status(db, task_id, "llm_running", pct, f"llm|{key}")
+                task_service.update_status(db, task_id, "llm_running", pct, f"llm|{key}|done")
 
             _, _, _, failures = llm.run_llm(
                 transcripts, course, task.id,

@@ -21,8 +21,9 @@ BJTU-lecture-analy/
 │   ├── 09-p0-p1-roadmap.md                  # P0/P1 模块划分
 │   ├── 10-mvp-implementation-plan.md        # MVP 实现计划与完成状态
 │   ├── 11-performance-optimization.md       # 全链路性能优化
-│   ├── 12-black-box-test-report.md          # 黑盒测试报告
-│   └── 13-summary-and-detailed-design.md    # 概要与详细设计文档
+│   ├── 12-summary-and-detailed-design.md    # 概要与详细设计文档
+│   ├── 13-black-box-test-report.md          # 黑盒测试报告
+│   └── 14-m4-courseware-feasibility-report.md # M4 课件模块可行性报告
 │
 ├── backend/                                 # 【后端目录】Python FastAPI
 │   ├── pyproject.toml                       # uv 依赖定义（锁定版本）
@@ -39,6 +40,7 @@ BJTU-lecture-analy/
 │   │   │   ├── logging.py                   # 日志配置，输出到 storage/logs
 │   │   │   ├── security.py                  # JWT 签发/校验、密码哈希
 │   │   │   ├── exceptions.py                # 业务异常定义 + 全局异常处理器
+│   │   │   ├── concurrency.py               # 并发控制（任务级互斥锁）
 │   │   │   └── cleanup.py                   # 视频/音频缓存自动清理策略
 │   │   │
 │   │   ├── db/                              # 【数据存储层】
@@ -48,8 +50,9 @@ BJTU-lecture-analy/
 │   │   │   ├── init_db.py                   # 建表 + 初始管理员
 │   │   │   └── models/                      # ORM 模型（见 docs/04-data-model.md）
 │   │   │       ├── __init__.py
-│   │   │       ├── user.py                  # 用户
+│   │   │       ├── user.py                  # 用户（user_id 主键）
 │   │   │       ├── course.py                # 课程
+│   │   │       ├── lecture.py               # 课次回放（每节回放独立解析）
 │   │   │       ├── authorization.py         # 课程授权（有效期/撤回）
 │   │   │       ├── task.py                  # 解析任务
 │   │   │       ├── transcript.py            # 转写字幕（句级时间戳）
@@ -61,7 +64,9 @@ BJTU-lecture-analy/
 │   │   │   ├── __init__.py
 │   │   │   ├── user.py / course.py / task.py
 │   │   │   ├── transcript.py / keypoint.py
-│   │   │   └── summary.py / mindmap.py
+│   │   │   ├── summary.py / mindmap.py
+│   │   │   ├── platform.py                  # 平台对接响应模型
+│   │   │   └── overview.py                  # 概览响应模型
 │   │   │
 │   │   ├── api/                             # 【API 路由层】
 │   │   │   ├── __init__.py
@@ -69,13 +74,15 @@ BJTU-lecture-analy/
 │   │   │   └── v1/
 │   │   │       ├── __init__.py
 │   │   │       ├── router.py                # 路由聚合
-│   │   │       ├── auth.py                  # 登录/Token（P0）
+│   │   │       ├── auth.py                  # 本地登录/Token（管理员）
 │   │   │       ├── courses.py               # 课程回放入口（P0）
-│   │   │       ├── tasks.py                 # 解析任务状态/重试（P0）
+│   │   │       ├── lectures.py              # 课次回放入口
+│   │   │       ├── tasks.py                 # 解析任务状态/取消/重试（P0）
 │   │   │       ├── transcripts.py           # 字幕查询（P0）
 │   │   │       ├── keypoints.py             # 重点时间点查询（P0）
 │   │   │       ├── summaries.py             # 课程总结查询（P0）
 │   │   │       ├── mindmaps.py              # 思维导图查询（P0）
+│   │   │       ├── platform.py              # 平台对接：SSO登录/课程同步/视频流/解析/上传
 │   │   │       ├── admin.py                 # 教师/管理员：授权管理/异常处理（P0）
 │   │   │       ├── health.py                # 健康检查/最小运维页（P0）
 │   │   │       └── p1/                      # 【P1 占位，MVP 不编码】
@@ -92,8 +99,10 @@ BJTU-lecture-analy/
 │   │   │   ├── auth_service.py              # 登录/Token 签发（P0）
 │   │   │   ├── course_service.py            # 课程列表/导入/元数据（P0）
 │   │   │   ├── task_service.py              # 任务创建/状态/重试（P0）
+│   │   │   ├── task_stream.py               # 任务 SSE 流推送
 │   │   │   ├── authorization_service.py     # 授权/撤回/有效期校验（P0）
 │   │   │   └── p1/                          # 【P1 占位】
+│   │   │       ├── __init__.py
 │   │   │       ├── term_service.py / review_service.py
 │   │   │       ├── export_service.py / search_service.py
 │   │   │       ├── note_service.py / quiz_service.py
@@ -102,7 +111,9 @@ BJTU-lecture-analy/
 │   │   ├── pipeline/                        # 【解析流水线】核心引擎编排
 │   │   │   ├── __init__.py
 │   │   │   ├── orchestrator.py              # 流水线编排：依次调用各 step
+│   │   │   ├── proc_registry.py             # ffmpeg 子进程注册表（取消任务时终止进程）
 │   │   │   ├── retry.py                     # 指数退避重试策略
+│   │   │   ├── errors.py                    # 流水线异常定义（StepError + 错误码）
 │   │   │   └── steps/                       # 流水线各阶段
 │   │   │       ├── __init__.py
 │   │   │       ├── metadata.py              # ① 拉取回放元数据
@@ -110,13 +121,15 @@ BJTU-lecture-analy/
 │   │   │       ├── audio.py                 # ③ 音频提取 + 基础降噪（ffmpeg）
 │   │   │       ├── asr.py                   # ④ 调用硅基流动 ASR 转写
 │   │   │       ├── llm.py                   # ⑤ 调用大模型语义解析
-│   │   │       └── persist.py               # ⑥ 持久化结构化结果
+│   │   │       ├── persist.py               # ⑥ 持久化结构化结果
+│   │   │       └── platform_assets.py       # 平台资产处理（VTT字幕/知识点）
 │   │   │
 │   │   ├── integrations/                    # 【外部 API 客户端】
 │   │   │   ├── __init__.py
 │   │   │   ├── siliconflow_asr.py           # 硅基流动 ASR（XingChenASR，带时间戳转写）
 │   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（DeepSeek/Qwen）
-│   │   │   └── platform.py                  # 课程平台对接（CAS 登录 + API 1/2/3/6：课次列表/三路流地址/平台知识点/平台字幕）
+│   │   │   ├── platform.py                  # 课程平台对接（SSO/CAS登录 + API 1/2/3/6）
+│   │   │   └── http_pool.py                 # HTTP 连接池（ASR/LLM 共享 keep-alive）
 │   │   │
 │   │   └── workers/                         # 【后台任务】
 │   │       ├── __init__.py
@@ -144,34 +157,56 @@ BJTU-lecture-analy/
 │       ├── App.tsx                          # 路由根
 │       ├── api/                             # API 客户端（axios 封装）
 │       │   ├── client.ts                    # axios 实例 + 拦截器（Token/错误）
+│       │   ├── index.ts                     # API 聚合导出
 │       │   ├── courses.ts / tasks.ts
 │       │   ├── transcripts.ts / keypoints.ts
-│       │   └── summaries.ts / mindmaps.ts
+│       │   ├── summaries.ts / mindmaps.ts
+│       │   └── overview.ts                  # 概览数据
 │       ├── components/                      # 通用组件
-│       │   ├── Player/                      # Video.js 播放器封装（P0）
+│       │   ├── Player/                      # ArtPlayer 播放器封装 + hls.js（P0）
 │       │   ├── Subtitle/                    # 字幕组件（开关/字号/联动）（P0）
 │       │   ├── Keypoints/                   # 重点时间点列表（P0）
 │       │   ├── Summary/                     # 分层课程总结（P0）
 │       │   ├── Mindmap/                     # markmap 思维导图渲染（P0）
 │       │   ├── TaskStatus/                  # 任务状态/重试（P0）
+│       │   ├── TaskBadge/                   # 顶栏任务进度徽章 + 浮窗
+│       │   ├── CourseSidebar/               # 课程列表侧边栏
 │       │   ├── Layout/                      # 页面布局/导航（P0）
+│       │   ├── FeedbackModal/               # 意见反馈浮窗
+│       │   ├── UploadVideoModal/            # 本地视频上传弹窗
+│       │   ├── Loading.tsx                  # 加载动画 + 骨架屏
+│       │   ├── ReLoginModal.tsx             # 重新登录弹窗
+│       │   ├── Toast.tsx                    # 提示组件
+│       │   ├── ErrorBanner.tsx              # 错误横幅
+│       │   ├── Empty.tsx                    # 空状态
 │       │   └── p1/                          # 【P1 占位】
 │       │       ├── Export/                  # 导出（P1-02/03）
 │       │       ├── Search/                  # 课内检索（P1-05）
 │       │       ├── Note/                    # 笔记/书签（P1-06）
 │       │       └── Quiz/                    # 复习题（P1-04）
 │       ├── pages/                           # 页面
-│       │   ├── Login.tsx                    # 登录（P0）
+│       │   ├── MisLogin.tsx                 # SSO 登录（主入口）
+│       │   ├── CasLogin.tsx                 # CAS 登录（备用，功能同 MisLogin）
+│       │   ├── Login.tsx                    # 管理员本地登录（P0）
 │       │   ├── CourseList.tsx               # 课程回放列表（P0）
 │       │   ├── CourseDetail.tsx             # 课程详情：播放+字幕+重点+总结+导图（P0）
 │       │   ├── AdminAuth.tsx                # 教师/管理员授权管理（P0）
 │       │   └── p1/                          # 【P1 占位】
 │       │       ├── ExportPage.tsx / SearchPage.tsx
 │       │       └── NotePage.tsx / QuizPage.tsx
-│       ├── hooks/                           # 自定义 hooks（usePlayer/useTask...）
+│       ├── hooks/                           # 自定义 hooks
+│       │   ├── useTask.ts                   # 任务轮询/SSE
+│       │   └── useTheme.ts                  # 主题切换（浅色/深色）
 │       ├── store/                           # 状态管理（zustand）
+│       │   ├── auth.ts                      # 认证状态
+│       │   ├── task.ts                      # 任务状态
+│       │   ├── courseListData.ts            # 课程列表数据
+│       │   ├── courseCache.ts               # 课程缓存
+│       │   ├── courseUI.ts                  # 课程 UI 状态
+│       │   ├── relogin.ts                   # 重新登录状态
+│       │   └── toast.ts                     # 提示状态
 │       ├── types/                           # TS 类型定义
-│       ├── utils/                           # 工具函数（时间格式化/跳转校验）
+│       ├── utils/                           # 工具函数（时间格式化等）
 │       └── styles/                          # 全局样式 + Tailwind 入口
 │
 ├── storage/                                 # 【缓存/运行时目录】整体 gitignore
@@ -209,13 +244,13 @@ BJTU-lecture-analy/
 | --- | --- |
 | `app/main.py` | FastAPI 入口，挂载路由、CORS、全局异常处理、日志初始化 |
 | `app/config.py` | 用 pydantic-settings 从 `.env` 加载配置，类型校验 |
-| `app/core/` | 横切关注点：日志、鉴权、异常、缓存清理 |
+| `app/core/` | 横切关注点：日志、鉴权、异常、并发控制、缓存清理 |
 | `app/db/` | SQLAlchemy 会话与 ORM 模型，对应 SQLite 表 |
 | `app/schemas/` | Pydantic 请求/响应模型，与 ORM 解耦 |
 | `app/api/` | REST 路由 + 依赖注入（当前用户、课程级权限校验）|
-| `app/services/` | 业务编排：任务创建、授权校验、状态流转 |
-| `app/pipeline/` | 解析流水线核心：`orchestrator` 依次调度 `steps/`，`retry` 提供重试 |
-| `app/integrations/` | 外部 API 客户端封装，隔离第三方 SDK 细节 |
+| `app/services/` | 业务编排：任务创建、授权校验、状态流转、SSE 推送 |
+| `app/pipeline/` | 解析流水线核心：`orchestrator` 依次调度 `steps/`，`retry` 提供重试，`proc_registry` 管理子进程终止，`errors` 定义错误码 |
+| `app/integrations/` | 外部 API 客户端封装，`http_pool` 提供 ASR/LLM 共享连接池 |
 | `app/workers/` | BackgroundTasks 入口，单任务独立执行，失败隔离 |
 | `tests/` | API/流水线/服务层测试，外部 API 一律 mock |
 | `scripts/` | 运维脚本：建库、清理缓存 |
@@ -224,14 +259,18 @@ BJTU-lecture-analy/
 | 模块 | 职责 |
 | --- | --- |
 | `api/` | axios 封装，统一 Token 注入与错误处理 |
-| `components/Player/` | Video.js 封装，暴露 `currentTime(t)` 供跳转 |
+| `components/Player/` | ArtPlayer 封装 + hls.js，暴露 `currentTime(t)` 供跳转 |
 | `components/Subtitle/` | 字幕渲染，按播放进度联动，支持开关/字号 |
 | `components/Keypoints/` | 重点时间点列表，点击调用 `player.currentTime` |
 | `components/Summary/` | 分层总结展示（概览/章节/重点详解/复习提示）|
 | `components/Mindmap/` | markmap 渲染两级导图，节点点击跳转 |
-| `pages/` | 路由页面：登录/列表/详情/管理员授权 |
-| `hooks/` | `usePlayer`、`useTask` 等复用逻辑 |
-| `store/` | zustand 全局状态（用户/当前课程）|
+| `components/TaskBadge/` | 顶栏任务进度环 + 浮窗（悬停显示已完成列表）|
+| `components/CourseSidebar/` | 课程列表侧边栏（搜索/排序/展开收起）|
+| `components/FeedbackModal/` | 意见反馈浮窗（Popover 模式，悬停显示）|
+| `components/UploadVideoModal/` | 本地视频上传弹窗 |
+| `pages/` | 路由页面：SSO登录/管理员登录/列表/详情/管理员授权 |
+| `hooks/` | `useTask`（任务轮询/SSE）、`useTheme`（主题切换）|
+| `store/` | zustand 全局状态（用户/任务/课程列表/课程缓存/UI/重登录/提示）|
 
 ## 三、P0 / P1 目录标记
 

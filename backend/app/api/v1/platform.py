@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.security import create_access_token
-from app.db.models import Course, Lecture, Transcript, User
+from app.db.models import Course, CourseAuthorization, Lecture, Transcript, User
 from app.db.session import get_db
 from app.integrations import platform
 from app.schemas.platform import (
@@ -131,7 +131,7 @@ async def sso_login(
     if user is None:
         user = User(
             user_id=uid,
-            role="teacher",
+            role="student",
             is_active=True,
         )
         db.add(user)
@@ -166,6 +166,8 @@ async def sync_courses(
 
         raise AppError(code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400)
 
+    from datetime import datetime, timezone
+
     cookies = _normalize_cookies(json.loads(user.platform_cookies))
     courses, updated_cookies, ve_user_id = await platform.sync_courses_from_ve(cookies)
 
@@ -176,8 +178,10 @@ async def sync_courses(
     db.commit()
 
     synced = 0
+
+    now = datetime.now(timezone.utc)
     for c in courses:
-        course_service.import_from_platform(
+        course = course_service.import_from_platform(
             db,
             str(c["xkhId"]),
             {
@@ -188,7 +192,20 @@ async def sync_courses(
                 "video_url": "",
             },
         )
+        existing_auth = db.query(CourseAuthorization).filter(
+            CourseAuthorization.course_id == course.id,
+            CourseAuthorization.user_id == user.user_id,
+        ).first()
+        if not existing_auth:
+            db.add(CourseAuthorization(
+                course_id=course.id,
+                user_id=user.user_id,
+                granted_by=user.user_id,
+                valid_from=now,
+                is_revoked=False,
+            ))
         synced += 1
+    db.commit()
     logger.info("[api] 用户 {} 同步平台课程 {} 门到本地", user.user_id, synced)
     return SyncCoursesOut(synced=synced, total=len(courses))
 
@@ -354,13 +371,13 @@ async def parse_replay(
     task_service.ensure_parse_ready(course)
 
     if not force:
-        active = task_service.find_active_task(db, lecture_id=lecture.id)
+        active = task_service.find_active_task(db, lecture_id=lecture.id, user_id=user.user_id)
         if active:
             logger.info("[api] parse_replay: lecture_id={} 已有活跃任务 {}（状态 {}），复用不重复触发",
                         lecture.id, active.id, active.status)
             return active
 
-        existing = task_service.find_reusable_task(db, lecture.id)
+        existing = task_service.find_reusable_task(db, lecture.id, user_id=user.user_id)
         if existing:
             logger.info("[api] parse_replay: lecture_id={} 已有完整解析结果，复用任务 {}", lecture.id, existing.id)
             return existing

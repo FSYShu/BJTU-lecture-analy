@@ -30,7 +30,10 @@ export const useTaskStore = create<TaskState>()(
       clearParseQueue: () => set({ parseQueue: [] }),
       addCompletedTask: (task) => set((s) => {
         if (s.completedTasks.some((t) => t.id === task.id)) return s;
-        return { completedTasks: [task, ...s.completedTasks].slice(0, 20) };
+        const filtered = task.lecture_id
+          ? s.completedTasks.filter((t) => t.lecture_id !== task.lecture_id)
+          : s.completedTasks;
+        return { completedTasks: [task, ...filtered].slice(0, 20) };
       }),
       clearCompletedTasks: () => set({ completedTasks: [] }),
     }),

@@ -169,9 +169,10 @@ export default function CourseDetail() {
     },
     onTerminal: (t) => {
       setActiveTaskId(null);
-      if (t.status === 'succeeded') {
-        if (t.lecture_id && t.lecture_id === activeLectureId) refreshAll(t.lecture_id);
-      } else if (t.error_code !== 'CANCELLED') {
+      if (t.lecture_id && t.lecture_id === activeLectureId) {
+        refreshAll(t.lecture_id);
+      }
+      if (t.status !== 'succeeded' && t.error_code !== 'CANCELLED') {
         toast.error(t.error_message || '解析失败');
       }
       const next = parseQueueRef.current.shift();
@@ -314,6 +315,7 @@ export default function CourseDetail() {
       saveCurrentSec(courseKey, currentSecRef.current);
     };
   }, [courseKey, refreshAll, watchTask]);
+
 
   // 业务状态变化时同步写入缓存（currentSec 高频变化，单独处理不进此 effect）
   useEffect(() => {
@@ -498,6 +500,10 @@ export default function CourseDetail() {
                 <div style={{ aspectRatio: '16 / 9' }} className="relative">
                   <PlayerSkeleton />
                 </div>
+              </div>
+            ) : !hasReplays ? (
+              <div className="flex items-center justify-center text-gray-400 dark:text-gray-500 text-sm" style={{ aspectRatio: '16 / 9' }}>
+                暂无视频回放
               </div>
             ) : (
               <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800" style={{ colorScheme: 'light' }}>

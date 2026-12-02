@@ -73,16 +73,20 @@ def find_active_task(
     db: Session,
     lecture_id: int | None = None,
     course_id: int | None = None,
+    user_id: str | None = None,
 ) -> ParseTask | None:
     """查找同一 lecture/course 下正在排队或解析中的任务。
 
-    多用户访问同一课程时，若已有活跃任务则复用，不重复触发解析。
+    多用户访问同一课程时，每个用户有独立的解析任务，互不影响。
+    ASR 结果（transcript）可复用，但 LLM 解析结果按 user_id 隔离。
     """
     query = db.query(ParseTask).filter(ParseTask.status.in_(ACTIVE_TASK_STATUSES))
     if lecture_id is not None:
         query = query.filter(ParseTask.lecture_id == lecture_id)
     elif course_id is not None:
         query = query.filter(ParseTask.course_id == course_id)
+    if user_id is not None:
+        query = query.filter(ParseTask.initiated_by == user_id)
     return query.order_by(ParseTask.id.desc()).first()
 
 
@@ -132,26 +136,34 @@ def get_latest_task_by_lecture(db: Session, lecture_id: int) -> ParseTask | None
     )
 
 
-def find_reusable_task(db: Session, lecture_id: int) -> ParseTask | None:
+def find_reusable_task(db: Session, lecture_id: int, user_id: str | None = None) -> ParseTask | None:
     """查找可复用的已成功解析任务。
 
     同一 lecture 若已有 succeeded 任务且结果完整（转写+重点+总结+导图），
-    直接返回该任务，避免重复解析。多个用户访问同一课程时复用同一份结果。
+    直接返回该任务，避免重复解析。ASR 结果（transcript）可跨用户复用，
+    但 LLM 解析结果（keypoints/summary/mindmap）按 user_id 隔离。
     """
-    succeeded = (
+    query = (
         db.query(ParseTask)
         .filter(ParseTask.lecture_id == lecture_id, ParseTask.status == "succeeded")
-        .order_by(ParseTask.id.desc())
-        .first()
     )
+    if user_id is not None:
+        query = query.filter(ParseTask.initiated_by == user_id)
+    succeeded = query.order_by(ParseTask.id.desc()).first()
     if not succeeded:
         return None
     has_transcripts = db.query(Transcript).filter(Transcript.lecture_id == lecture_id).first() is not None
-    has_keypoints = db.query(Keypoint).filter(Keypoint.lecture_id == lecture_id).first() is not None
-    has_summary = db.query(Summary).filter(Summary.lecture_id == lecture_id).first() is not None
-    has_mindmap = db.query(Mindmap).filter(Mindmap.lecture_id == lecture_id).first() is not None
+    has_keypoints = db.query(Keypoint).filter(
+        Keypoint.lecture_id == lecture_id, Keypoint.user_id == user_id
+    ).first() is not None
+    has_summary = db.query(Summary).filter(
+        Summary.lecture_id == lecture_id, Summary.user_id == user_id
+    ).first() is not None
+    has_mindmap = db.query(Mindmap).filter(
+        Mindmap.lecture_id == lecture_id, Mindmap.user_id == user_id
+    ).first() is not None
     if has_transcripts and has_keypoints and has_summary and has_mindmap:
-        logger.info("[task] lecture_id={} 已有完整解析结果，复用任务 {}", lecture_id, succeeded.id)
+        logger.info("[task] lecture_id={} user_id={} 已有完整解析结果，复用任务 {}", lecture_id, user_id, succeeded.id)
         return succeeded
     return None
 
