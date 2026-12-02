@@ -23,7 +23,7 @@ jobs:
         with:
           enable-cache: true
       - name: Sync deps
-        run: uv sync --frozen --dev
+        run: uv sync --frozen
         env:
           UV_INDEX_URL: https://pypi.org/simple
       - name: Ruff check

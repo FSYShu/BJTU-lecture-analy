@@ -121,8 +121,6 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
       pendingSeekRef.current = initialTime;
     }
 
-    setError(null);
-
     const isM3u8 = src.includes('.m3u8');
 
     try {
@@ -187,6 +185,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
       });
     } catch (err) {
       console.error('[Player] ArtPlayer init error:', err);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setError('播放器初始化失败');
     }
 
