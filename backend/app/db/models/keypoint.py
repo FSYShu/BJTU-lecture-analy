@@ -1,4 +1,4 @@
-"""重点时间点表。对应 docs/03-data-model.md §6，FR-04。"""
+"""重点时间点表。对应 docs/04-data-model.md §6，FR-04。"""
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
@@ -20,6 +20,7 @@ class Keypoint(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("parse_tasks.id"), nullable=False, index=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False, index=True)
     lecture_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"), index=True)
     seq_index: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[str] = mapped_column(String(24))

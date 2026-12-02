@@ -15,16 +15,16 @@ router = APIRouter()
 
 class GrantIn(BaseModel):
     course_id: int
-    user_id: int
+    user_id: str
     valid_until: datetime | None = None
 
 
 @router.get("/authorizations")
 def list_authorizations(admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> list[dict]:
     rows = (
-        db.query(CourseAuthorization, Course.title, User.username)
+        db.query(CourseAuthorization, Course.title, User.user_id)
         .join(Course, Course.id == CourseAuthorization.course_id)
-        .join(User, User.id == CourseAuthorization.user_id)
+        .join(User, User.user_id == CourseAuthorization.user_id)
         .order_by(CourseAuthorization.id.desc())
         .all()
     )
@@ -34,17 +34,17 @@ def list_authorizations(admin: User = Depends(require_role("teacher", "admin")),
             "course_id": a.course_id,
             "user_id": a.user_id,
             "course_title": title,
-            "student_name": username,
+            "student_name": user_id,
             "is_revoked": a.is_revoked,
             "created_at": a.created_at.isoformat() if a.created_at else None,
         }
-        for a, title, username in rows
+        for a, title, user_id in rows
     ]
 
 
 @router.post("/authorizations", status_code=201)
 def grant(body: GrantIn, admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> dict:
-    auth = authorization_service.grant(db, body.course_id, body.user_id, admin.id, body.valid_until)
+    auth = authorization_service.grant(db, body.course_id, body.user_id, admin.user_id, body.valid_until)
     return {"id": auth.id, "course_id": auth.course_id, "user_id": auth.user_id}
 
 

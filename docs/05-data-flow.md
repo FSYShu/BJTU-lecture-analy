@@ -1,46 +1,49 @@
-# 04 · 异步解析任务完整数据流
+# 05 · 异步解析任务完整数据流
 
-> 对应产出清单第 5 项。描述从拉取回放元数据到持久化全部结构化结果的端到端数据流，含状态流转、失败隔离、重试与缓存清理。
+> 对应产出清单第 5 项。描述从拉取回放元数据到持久化全部结构化结果的端到端数据流，含状态流转、失败隔离、重试、取消与缓存清理。
 
 ## 一、触发入口
 
 ```
-学生/管理员 → POST /api/v1/courses/{id}/parse
-            → task_service.create_task(course_id, user_id)
-            → 写入 parse_tasks(status='queued')
-            → BackgroundTasks.add_task(parse_worker.run, task_id)
-            → 立即返回 {task_id, status:'queued'}（前端轮询/SSE 查进度）
+学生/管理员 → POST /api/v1/platform/parse-replay
+             → task_service.create_task(course_id, lecture_id, user_id)
+             → 写入 parse_tasks(status='queued')
+             → BackgroundTasks.add_task(parse_worker.run, task_id)
+             → 立即返回 {task_id, status:'queued'}（前端 SSE 查进度）
 ```
 
 - 使用 FastAPI `BackgroundTasks`（MVP 不引入 RabbitMQ/Redis）。
-- 同一课程若已有进行中任务，拒绝重复创建并提示。
+- 同一课次若已有进行中任务，拒绝重复创建并提示。
+- 支持 `force=true` 跳过复用检查，用于重新生成场景。
 
 ## 二、流水线六步数据流
 
-`parse_worker.run(task_id)` 调用 `pipeline/orchestrator.py`，依次执行 `pipeline/steps/` 六个步骤。每步更新 `parse_tasks.status` 与 `current_step`，任一步异常 → `failed`。
+`parse_worker.run(task_id)` 调用 `pipeline/orchestrator.py`，依次执行 `pipeline/steps/` 六个步骤。每步更新 `parse_tasks.status` 与 `current_step`，任一步异常 → `failed`。每个阶段切换点调用 `_check_cancelled()` 检测取消信号。
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Step 1  拉取回放元数据   pipeline/steps/metadata.py                  │
-│   输入: course_id                                                      │
+│   输入: course_id / lecture_id                                       │
 │   前置: 若服务器在校外，先 MotionPro VPN 按需拨号连入校园网            │
 │   动作: integrations/platform.py                                       │
-│         ① cas_login() → Playwright 登录 CAS，导出 Cookie 给 httpx      │
-│         ② list_replay_courses() API1 拉课次列表(cId→platform_course_id)│
+│         ① sso_login() → Playwright 登录 SSO，导出 Cookie 给 httpx     │
+│         ② list_replay_courses() API1 拉课次列表                        │
 │         ③ get_stream_map()   API2 取三路 HLS(教师/学生/课件)           │
-│   产物: course 元数据更新到 courses 表；video_url=教师流 HLS           │
+│   产物: course/lecture 元数据更新；video_url=教师流 HLS                │
 │   状态: queued → (校验通过)                                            │
-│   失败: CAS_FAIL / PLATFORM_UNREACHABLE → failed                       │
+│   失败: SSO_FAIL / PLATFORM_UNREACHABLE → failed                       │
+│   取消: _check_cancelled() 在进入前检查                                │
 └──────────────────────────┬──────────────────────────────────────────┘
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Step 2  视频下载        pipeline/steps/download.py                   │
 │   输入: 教师流 HLS URL (teaStreamHlsUrl，三路中音轨最清晰)             │
 │   动作: ffmpeg-python 拉 HLS → storage/videos/{task_id}.mp4            │
-│         (学生/课件流 MVP 不下载；课件流 P1 可截图做重点配图)           │
+│         ffmpeg 子进程注册到 proc_registry，取消时可终止                 │
 │   产物: video_cache_path                                              │
 │   状态: → downloading                                                  │
 │   失败: DOWNLOAD_FAIL / DOWNLOAD_TIMEOUT → failed                      │
+│   取消: proc_registry.terminate() 终止 ffmpeg；was_killed() 检测       │
 └──────────────────────────┬──────────────────────────────────────────┘
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -56,11 +59,13 @@
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Step 4  硅基流动 ASR 转写 pipeline/steps/asr.py                        │
 │   输入: audio_cache_path                                              │
-│   动作: 调用 integrations/siliconflow_asr.py，输出句级时间戳转写        │
+│   动作: 调用 integrations/siliconflow_asr.py，分片并行转写              │
+│         cancel_check 回调在每个分片边界检测取消信号                      │
 │   产物: List[{seq_index, text, start_sec, end_sec}]                    │
 │   状态: → asr_running                                                  │
 │   重试: pipeline/retry.py 指数退避，最多 SILICONFLOW_ASR_MAX_RETRY 次  │
 │   失败: ASR_TIMEOUT / ASR_ERROR → failed                               │
+│   取消: cancel_check() 在分片提交前和完成后检测，抛 StepError(CANCELLED)│
 │   降级: 多次重试仍失败 → 标记 failed，保留已下载视频，提示用户重试      │
 └──────────────────────────┬──────────────────────────────────────────┘
                            ▼
@@ -76,6 +81,7 @@
 │   状态: → llm_running                                                  │
 │   重试: 最多 SILICONFLOW_MAX_RETRY 次                                  │
 │   失败: LLM_TIMEOUT / LLM_ERROR → failed                               │
+│   取消: cancel_check 回调在每个子任务完成后检测                         │
 └──────────────────────────┬──────────────────────────────────────────┘
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -83,6 +89,8 @@
 │   输入: 转写 + 重点 + 总结 + 导图                                      │
 │   动作: 事务写入 transcripts / keypoints / summaries / mindmaps       │
 │         全部带 ai_generated=1, source_model, generated_at              │
+│         transcripts 按 lecture_id 共享（ASR 结果可复用）               │
+│         keypoints/summaries/mindmaps 按 lecture_id+user_id 隔离        │
 │   状态: → persisting → succeeded                                       │
 │   失败: PERSIST_FAIL → 回滚，标记 failed，已下载视频不删除             │
 └──────────────────────────┬──────────────────────────────────────────┘
@@ -96,12 +104,14 @@
 queued ──→ downloading ──→ extracting_audio ──→ asr_running ──→ llm_running ──→ persisting ──→ succeeded
    │            │                │                   │                │               │
    └────────────┴────────────────┴───────────────────┴────────────────┴───────────────┴──→ failed
-                                                                                    │
-                                                              用户发起重试 → 新建任务(parent_task_id=原任务)
+                                                                                     │
+                                                               用户发起重试 → 新建任务(parent_task_id=原任务)
+                                                               用户取消 → status=failed, error_code=CANCELLED
 ```
 
 - 状态查询接口：`GET /api/v1/tasks/{id}` 返回 `status/progress/current_step/error_code/error_message`。
 - 失败任务**不影响其他课程**：每个 BackgroundTasks 任务独立 try/except，异常仅更新自身状态（NFR-05/06）。
+- **取消机制**：`POST /api/v1/tasks/{id}/cancel` 标记 `status=failed, error_code=CANCELLED`；`proc_registry.terminate()` 终止 ffmpeg 子进程；ASR 分片循环通过 `cancel_check` 回调检测取消信号，在分片边界立即终止。
 
 ## 四、失败重试
 
@@ -114,6 +124,8 @@ queued ──→ downloading ──→ extracting_audio ──→ asr_running �
 
 - 重试复用已下载的视频/音频缓存（若仍存在），跳过 Step 1/2/3，从失败步骤重新开始。
 - 原失败任务记录保留，不丢失（NFR-06）。
+- **ASR 结果跨用户复用**：同一回放已有 transcript 时，跳过音频提取和 ASR，所有用户共享同一份转写结果。
+- **LLM 结果按用户隔离**：keypoints/summaries/mindmaps 按 `lecture_id + user_id` 独立存储，一个用户的解析不会覆盖另一个用户的结果。
 
 ## 五、缓存清理策略
 
@@ -130,10 +142,14 @@ queued ──→ downloading ──→ extracting_audio ──→ asr_running �
 ## 六、前端联动数据流
 
 ```
-GET /api/v1/courses/{id}/transcripts   → 字幕列表（按 start_sec）
-GET /api/v1/courses/{id}/keypoints     → 重点列表（按 timestamp_sec）
-GET /api/v1/courses/{id}/summary       → 分层总结
-GET /api/v1/courses/{id}/mindmap       → 两级导图
+GET /api/v1/lectures/{id}/transcripts  → 字幕列表（按 start_sec，跨用户共享）
+GET /api/v1/lectures/{id}/keypoints    → 重点列表（按 timestamp_sec，按 user_id 过滤）
+GET /api/v1/lectures/{id}/summary      → 分层总结（按 user_id 过滤）
+GET /api/v1/lectures/{id}/mindmap      → 两级导图（按 user_id 过滤）
+GET /api/v1/lectures/{id}/overview     → 聚合端点（keypoints/summary/mindmap 按 user_id 过滤，transcript 跨用户共享）
 ```
 
-前端 Video.js 播放器监听 `timeupdate`，按当前进度高亮字幕/重点；用户点击字幕句/重点/导图节点 → `player.currentTime(t)`，偏差 ≤ 2 秒。所有 AI 内容展示 `AI 生成` 标识。
+- **字幕（transcript）跨用户共享**：同一回放只需一次 ASR，所有用户复用同一份转写结果。
+- **AI 解析结果（keypoints/summary/mindmap）按用户隔离**：每个用户看到的是自己的解析结果，不会被其他用户的解析操作覆盖。
+
+前端 ArtPlayer 播放器监听 `timeupdate`，按当前进度高亮字幕/重点；用户点击字幕句/重点/导图节点 → `player.currentTime(t)`，偏差 ≤ 2 秒。所有 AI 内容展示 `AI 生成` 标识。

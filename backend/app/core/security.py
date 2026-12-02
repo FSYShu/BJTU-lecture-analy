@@ -1,22 +1,10 @@
-"""安全与鉴权。JWT 签发/校验、密码哈希。"""
+"""安全与鉴权。JWT 签发/校验。"""
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import bcrypt
 from jose import jwt
 
 from app.config import settings
-
-
-def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
-
-
-def verify_password(plain: str, hashed: str) -> bool:
-    try:
-        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("ascii"))
-    except (ValueError, TypeError):
-        return False
 
 
 def create_access_token(subject: str | int, extra: dict[str, Any] | None = None) -> str:

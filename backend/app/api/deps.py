@@ -1,6 +1,6 @@
 """依赖注入：当前用户、课程级权限校验。
 
-对应 docs/05-risk-handling.md 权限鉴权拦截；NFR-07。
+对应 docs/06-risk-handling.md 权限鉴权拦截；NFR-07。
 """
 from fastapi import Depends, Header
 from sqlalchemy import select
@@ -23,7 +23,7 @@ def get_current_user(
         payload = decode_access_token(token)
     except Exception as exc:
         raise AuthError("无效或过期的 Token") from exc
-    user = db.get(User, int(payload["sub"]))
+    user = db.get(User, payload["sub"])
     if not user or not user.is_active:
         raise AuthError("用户不存在或已禁用")
     return user
@@ -45,7 +45,7 @@ def require_course_access(course_id: int, user: User = Depends(get_current_user)
     now = datetime.now(timezone.utc)
     stmt = select(CourseAuthorization).where(
         CourseAuthorization.course_id == course_id,
-        CourseAuthorization.user_id == user.id,
+        CourseAuthorization.user_id == user.user_id,
         CourseAuthorization.is_revoked == False,  # noqa: E712
         CourseAuthorization.valid_from <= now,
     )

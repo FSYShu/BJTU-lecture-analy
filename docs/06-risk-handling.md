@@ -1,4 +1,4 @@
-# 05 · 风险对应的代码层面处理
+# 06 · 风险对应的代码层面处理
 
 > 对应产出清单第 8 项。针对需求文档"风险预估与应对措施"及 NFR，给出具体代码层面的处理提示。
 
@@ -22,6 +22,7 @@
 | 已缓存结果不丢失 | `pipeline/steps/persist.py` 用数据库事务，失败回滚但原任务记录保留；重试新建任务而非覆盖 | pipeline/steps/persist.py |
 | 长视频超时 | `TASK_TOTAL_TIMEOUT` 整体超时控制；超时标记 `failed`，`error_code=TOTAL_TIMEOUT` | pipeline/orchestrator.py |
 | 并发上限 | `TASK_MAX_CONCURRENT` 限制 BackgroundTasks 并发，超出排队 | config + workers |
+| 任务取消不及时 | `POST /api/v1/tasks/{id}/cancel` 标记 `CANCELLED`；`proc_registry.terminate()` 终止 ffmpeg 子进程；ASR 分片循环通过 `cancel_check` 回调在分片边界检测取消信号，立即终止 | api/v1/tasks.py + pipeline/proc_registry.py + integrations/siliconflow_asr.py |
 
 ## 三、权限鉴权拦截
 
@@ -58,13 +59,14 @@
 | 密钥硬编码 | 全部走 `.env`，`.env` 被 `.gitignore` 排除；`.env.example` 仅占位 | config.py + .gitignore |
 | 数据最小化 | 不采集与回放解析无关的学生行为数据（NFR-08）；MVP 不做行为埋点 | — |
 | 版权合规 | 只处理已授权课程（`course_authorizations` 校验）；支持有效期与撤回（NFR-12）| authorization_service |
-| 日志审计 | 关键操作（登录/授权/撤回/任务创建/重试）写审计日志，含 user_id + 时间 | core/logging.py |
+| 日志审计 | 关键操作（登录/授权/撤回/任务创建/重试/取消）写审计日志，含 user_id + 时间 | core/logging.py |
+
 ## 七、课程平台与 VPN 对接风险
 
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
-| CAS 登录验证码 | `PLATFORM_CAPTCHA_MODE=manual` 时日志输出验证码图片路径，等待人工输入；`playwright` 模式用 Playwright 自动识别（需额外安装）；验证码失败重试 3 次后标记 `CAS_CAPTCHA_FAILED` | integrations/platform.py |
-| CAS Cookie 过期 | `platform.py` 缓存 Cookie 并记录获取时间，超过 `PLATFORM_COOKIE_TTL` 自动重新登录；API 返回 302 跳转登录页时触发重新登录 | integrations/platform.py |
+| SSO 登录失败 | `integrations/platform.py` 的 `sso_login()` 通过 Playwright 模拟登录 `mis.bjtu.edu.cn`（重定向到 `sso.bjtu.edu.cn`）；密码经 SM2 加密；登录失败标记 `SSO_FAIL`；CAS 登录代码保留供回退 | integrations/platform.py |
+| SSO Cookie 过期 | `platform.py` 缓存 Cookie 并记录获取时间，超过 `PLATFORM_COOKIE_TTL` 自动重新登录；API 返回 302 跳转登录页时触发重新登录 | integrations/platform.py |
 | VPN 断连（MotionPro）| 平台 API 请求超时/连接失败时标记 `PLATFORM_UNREACHABLE`；运维层面需保证 VPN 拨号脚本存活（systemd/守护进程）| integrations/platform.py |
 | 校外访问限制 | 视频流服务器 `lmt5.bjtu.edu.cn:8880` 仅校内可达；前端 `<video>` 直连学校服务器，校外用户无法播放——部署文档需注明"前端访问者需在校内网络或 VPN 环境下" | 前端 + 部署文档 |
 | 三路流磁盘占用 | 教师流 mp4 通常 200–500MB/节；`download.py` 下载前检查磁盘可用空间，不足时标记 `DISK_FULL`；`CACHE_RETENTION_DAYS` 定期清理 | pipeline/steps/download.py + core/cleanup.py |

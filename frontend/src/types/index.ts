@@ -1,8 +1,6 @@
 export interface User {
-  id: number;
-  username: string;
+  user_id: string;
   role: 'student' | 'teacher' | 'admin';
-  display_name?: string;
 }
 
 export interface Course {
@@ -43,6 +41,8 @@ export interface Task {
   error_code?: string;
   error_message?: string;
   retry_count: number;
+  course_title?: string | null;
+  teach_time_str?: string | null;
 }
 
 export interface Transcript {

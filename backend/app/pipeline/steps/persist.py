@@ -2,8 +2,8 @@
 
 - 转写/重点的来源标识（``ai_generated``、``source_model``）由生成方决定：
   ASR 结果写 ``siliconflow-asr``，平台 VTT/zsd 写 ``platform-vtt`` / ``platform-zsd``；
-- 时间戳越界丢弃并**告警**（docs/05:51、AC-03-03），``category`` 走白名单（docs/03:121）；
-- 重点的 ``source_transcript_ids`` 由本地 seq → 真实转写 id 换算（docs/03:126 溯源）；
+- 时间戳越界丢弃并**告警**（docs/06:51、AC-03-03），``category`` 走白名单（docs/04:121）；
+- 重点的 ``source_transcript_ids`` 由本地 seq → 真实转写 id 换算（docs/04:126 溯源）；
 - 部分失败时允许 summary / mindmap 缺省：不写空记录，前端按 AC-04-07 / AC-05-06 显示"尚未生成"。
 """
 from __future__ import annotations
@@ -31,6 +31,7 @@ def save_results(
     summary: dict,
     mindmap: dict,
     lecture_id: int | None = None,
+    user_id: str | None = None,
 ) -> None:
     course = db.get(Course, course_id)
     duration = float(course.duration_sec or 0)
@@ -38,9 +39,9 @@ def save_results(
 
     try:
         seq_to_id = _save_transcripts(db, task_id, course_id, transcripts, duration, now, lecture_id)
-        _save_keypoints(db, task_id, course_id, keypoints, duration, now, seq_to_id, lecture_id)
-        _save_summary(db, task_id, course_id, summary, now, lecture_id)
-        _save_mindmap(db, task_id, course_id, mindmap, course, now, lecture_id)
+        _save_keypoints(db, task_id, course_id, keypoints, duration, now, seq_to_id, lecture_id, user_id)
+        _save_summary(db, task_id, course_id, summary, now, lecture_id, user_id)
+        _save_mindmap(db, task_id, course_id, mindmap, course, now, lecture_id, user_id)
         db.commit()
     except Exception as exc:  # noqa: BLE001 - 统一翻译为 PERSIST_FAIL
         db.rollback()
@@ -65,25 +66,25 @@ def save_transcripts(
 
 def save_keypoints(
     db: Session, task_id: int, course_id: int, keypoints: list[dict],
-    seq_to_id: dict[int, int], lecture_id: int | None = None,
+    seq_to_id: dict[int, int], lecture_id: int | None = None, user_id: str | None = None,
 ) -> None:
     """单独保存重点。"""
     course = db.get(Course, course_id)
     duration = float(course.duration_sec or 0)
     now = datetime.now(timezone.utc)
     try:
-        _save_keypoints(db, task_id, course_id, keypoints, duration, now, seq_to_id, lecture_id)
+        _save_keypoints(db, task_id, course_id, keypoints, duration, now, seq_to_id, lecture_id, user_id)
         db.commit()
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         raise StepError("PERSIST_FAIL", f"重点落库失败：{exc}", step="persist") from exc
 
 
-def save_summary(db: Session, task_id: int, course_id: int, summary: dict, lecture_id: int | None = None) -> None:
+def save_summary(db: Session, task_id: int, course_id: int, summary: dict, lecture_id: int | None = None, user_id: str | None = None) -> None:
     """单独保存总结。"""
     now = datetime.now(timezone.utc)
     try:
-        _save_summary(db, task_id, course_id, summary, now, lecture_id)
+        _save_summary(db, task_id, course_id, summary, now, lecture_id, user_id)
         db.commit()
     except Exception as exc:  # noqa: BLE001
         db.rollback()
@@ -91,13 +92,14 @@ def save_summary(db: Session, task_id: int, course_id: int, summary: dict, lectu
 
 
 def save_mindmap(
-    db: Session, task_id: int, course_id: int, mindmap: dict, lecture_id: int | None = None,
+    db: Session, task_id: int, course_id: int, mindmap: dict,
+    lecture_id: int | None = None, user_id: str | None = None,
 ) -> None:
     """单独保存思维导图。"""
     course = db.get(Course, course_id)
     now = datetime.now(timezone.utc)
     try:
-        _save_mindmap(db, task_id, course_id, mindmap, course, now, lecture_id)
+        _save_mindmap(db, task_id, course_id, mindmap, course, now, lecture_id, user_id)
         db.commit()
     except Exception as exc:  # noqa: BLE001
         db.rollback()
@@ -173,7 +175,17 @@ def _save_keypoints(
     now: datetime,
     seq_to_id: dict[int, int],
     lecture_id: int | None = None,
+    user_id: str | None = None,
 ) -> None:
+    if lecture_id is not None and user_id is not None:
+        db.query(Keypoint).filter(
+            Keypoint.lecture_id == lecture_id, Keypoint.user_id == user_id
+        ).delete(synchronize_session=False)
+    elif lecture_id is not None:
+        db.query(Keypoint).filter(Keypoint.lecture_id == lecture_id).delete(synchronize_session=False)
+    else:
+        db.query(Keypoint).filter(Keypoint.task_id == task_id).delete(synchronize_session=False)
+
     ordered = sorted(
         (item for item in (keypoints or []) if isinstance(item, dict)),
         key=lambda item: float(item.get("timestamp_sec", 0.0) or 0.0),
@@ -198,6 +210,7 @@ def _save_keypoints(
             task_id=task_id,
             course_id=course_id,
             lecture_id=lecture_id,
+            user_id=user_id,
             seq_index=saved,
             title=title[:255],
             category=category,
@@ -227,17 +240,27 @@ def _resolve_source_ids(item: dict, seq_to_id: dict[int, int]) -> list[int]:
     return ids
 
 
-def _save_summary(db: Session, task_id: int, course_id: int, summary: dict, now: datetime, lecture_id: int | None = None) -> None:
+def _save_summary(db: Session, task_id: int, course_id: int, summary: dict, now: datetime, lecture_id: int | None = None, user_id: str | None = None) -> None:
     if not isinstance(summary, dict) or not any(
         summary.get(key) for key in ("overview", "chapter_points", "key_details", "review_hints")
     ):
-        logger.warning("[persist] 课程总结为空，跳过写入（前端按“尚未生成”展示）")
+        logger.warning('[persist] 课程总结为空，跳过写入（前端按"尚未生成"展示）')
         return
+
+    if lecture_id is not None and user_id is not None:
+        db.query(Summary).filter(
+            Summary.lecture_id == lecture_id, Summary.user_id == user_id
+        ).delete(synchronize_session=False)
+    elif lecture_id is not None:
+        db.query(Summary).filter(Summary.lecture_id == lecture_id).delete(synchronize_session=False)
+    else:
+        db.query(Summary).filter(Summary.task_id == task_id).delete(synchronize_session=False)
 
     db.add(Summary(
         task_id=task_id,
         course_id=course_id,
         lecture_id=lecture_id,
+        user_id=user_id,
         overview=summary.get("overview"),
         chapter_points=json.dumps(summary.get("chapter_points", []), ensure_ascii=False),
         key_details=json.dumps(summary.get("key_details", []), ensure_ascii=False),
@@ -256,15 +279,26 @@ def _save_mindmap(
     course: Course | None,
     now: datetime,
     lecture_id: int | None = None,
+    user_id: str | None = None,
 ) -> None:
     if not isinstance(mindmap, dict) or not mindmap.get("nodes"):
-        logger.warning("[persist] 思维导图为空，跳过写入（前端按“尚未生成”展示）")
+        logger.warning('[persist] 思维导图为空，跳过写入（前端按"尚未生成"展示）')
         return
+
+    if lecture_id is not None and user_id is not None:
+        db.query(Mindmap).filter(
+            Mindmap.lecture_id == lecture_id, Mindmap.user_id == user_id
+        ).delete(synchronize_session=False)
+    elif lecture_id is not None:
+        db.query(Mindmap).filter(Mindmap.lecture_id == lecture_id).delete(synchronize_session=False)
+    else:
+        db.query(Mindmap).filter(Mindmap.task_id == task_id).delete(synchronize_session=False)
 
     db.add(Mindmap(
         task_id=task_id,
         course_id=course_id,
         lecture_id=lecture_id,
+        user_id=user_id,
         root_topic=str(mindmap.get("root_topic") or (course.title if course else ""))[:255],
         nodes=json.dumps(mindmap.get("nodes", []), ensure_ascii=False),
         ai_generated=True,

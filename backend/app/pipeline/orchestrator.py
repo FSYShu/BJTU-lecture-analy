@@ -1,12 +1,12 @@
 """流水线编排。依次调度 steps，更新任务状态，失败隔离（A3/A4）。
 
-对应 docs/04-data-flow.md 六步数据流、docs/05-risk-handling.md 降级与重试：
+对应 docs/05-data-flow.md 六步数据流、docs/06-risk-handling.md 降级与重试：
 
-- 固定错误码：步骤抛 ``StepError``，统一写入 ``parse_tasks.error_code``（docs/03:79）；
-- 整任务超时：每个步骤前检查 ``TASK_TOTAL_TIMEOUT`` 预算，超时标 ``TOTAL_TIMEOUT``（docs/05:23）；
-- 缓存复用：重试任务复用父任务已落库的转写/重点/总结/导图，避免重复消耗 ASR/LLM 额度（docs/04:115）；
-- 平台字幕优先：平台 VTT 覆盖足够时直接用，否则走 ASR（docs/10:948）；
-- 部分失败降级：LLM 部分子任务失败时仍先落库已完成的部分，再把任务标记为 failed 供重试（docs/05:10）。
+- 固定错误码：步骤抛 ``StepError``，统一写入 ``parse_tasks.error_code``（docs/04:79）；
+- 整任务超时：每个步骤前检查 ``TASK_TOTAL_TIMEOUT`` 预算，超时标 ``TOTAL_TIMEOUT``（docs/06:23）；
+- 缓存复用：重试任务复用父任务已落库的转写/重点/总结/导图，避免重复消耗 ASR/LLM 额度（docs/05:115）；
+- 平台字幕优先：平台 VTT 覆盖足够时直接用，否则走 ASR（docs/01:948）；
+- 部分失败降级：LLM 部分子任务失败时仍先落库已完成的部分，再把任务标记为 failed 供重试（docs/06:10）。
 """
 from __future__ import annotations
 
@@ -43,10 +43,12 @@ def run_pipeline(task_id: int) -> None:
         task.started_at = datetime.now(timezone.utc)
         db.commit()
 
+        user_id = task.initiated_by
+
         # ---------- Step 1 元数据（含平台字幕/知识点预取） ----------
         _ensure_deadline(deadline)
         _check_cancelled(db, task_id)
-        task_service.update_status(db, task_id, "downloading", 5, "metadata")
+        task_service.update_status(db, task_id, "downloading", 2, "metadata")
         logger.info("[task={}] Step 1/6 元数据", task_id)
         ctx = metadata.fetch_metadata(db, task.course_id)
         course = ctx.course
@@ -70,39 +72,45 @@ def run_pipeline(task_id: int) -> None:
         audio_path: str | None = None
         if db_transcripts:
             transcripts = db_transcripts
-            task_service.update_status(db, task_id, "asr_running", 50, "asr")
+
         else:
             # ---------- Step 2+3 直接从 URL 提取音频（跳过完整视频下载） ----------
             _check_cancelled(db, task_id)
-            task_service.update_status(db, task_id, "downloading", 10, "download")
+            task_service.update_status(db, task_id, "extracting_audio", 2, "audio")
             audio_path = _reuse_cached(task.audio_cache_path)
             if not audio_path:
-                task_service.update_status(db, task_id, "extracting_audio", 12, "audio")
                 logger.info("[task={}] Step 2/6 提取音频（ffmpeg 16kHz WAV）", task_id)
 
-                def _on_audio_progress(out_time: str, speed: str, size_kb: int):
+                def _on_audio_progress(out_time: str, speed: str, size_kb: int, total_sec: float = 0):
                     _check_cancelled(db, task_id)
                     detail = f"audio|{out_time}|{speed}x|{size_kb}KB"
-                    task_service.update_status(db, task_id, "extracting_audio", None, detail)
+                    out_sec = _parse_out_time(out_time)
+                    if total_sec > 0:
+                        sub_pct = min(35, int(out_sec / total_sec * 35))
+                    else:
+                        sub_pct = min(35, int(out_sec / 3600 * 35))
+                    task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
 
                 audio_path = download.download_audio_from_url(
+                    course.video_url, task.id, progress_callback=_on_audio_progress,
+                ) if course.video_url.startswith(("http://", "https://")) else download.extract_audio_from_local_file(
                     course.video_url, task.id, progress_callback=_on_audio_progress,
                 )
                 task.audio_cache_path = audio_path
                 db.commit()
                 audio_mb = Path(audio_path).stat().st_size / 1024 / 1024
                 logger.info("[task={}] 音频提取完成：{} ({:.1f}MB)", task_id, audio_path, audio_mb)
-            task_service.update_status(db, task_id, "extracting_audio", 20, "audio")
+            task_service.update_status(db, task_id, "extracting_audio", 37, "audio")
 
             # ---------- Step 4 转写：优先平台 VTT，否则 ASR ----------
             _ensure_deadline(deadline)
             _check_cancelled(db, task_id)
-            task_service.update_status(db, task_id, "asr_running", 25, "asr")
+            task_service.update_status(db, task_id, "asr_running", 37, "asr")
             if reused["transcripts"]:
                 logger.info("[task={}] Step 3/6 转写（复用父任务）", task_id)
             transcripts = reused["transcripts"] or _resolve_transcripts(ctx, audio_path, task_id, db, task_id)
             logger.info("[task={}] 转写完成：{} 句", task_id, len(transcripts))
-            task_service.update_status(db, task_id, "asr_running", 50, "asr")
+            task_service.update_status(db, task_id, "asr_running", 67, "asr")
 
         # ---------- 转写完成立即落库 ----------
         if not reused["complete"] and not db_transcripts:
@@ -112,16 +120,17 @@ def run_pipeline(task_id: int) -> None:
         # ---------- Step 5 大模型语义解析（每子任务完成即落库） ----------
         _ensure_deadline(deadline)
         _check_cancelled(db, task_id)
-        task_service.update_status(db, task_id, "llm_running", 55, "llm")
+        llm_start_pct = 2 if db_transcripts else 67
+        task_service.update_status(db, task_id, "llm_running", llm_start_pct, "llm|keypoints")
         failures: list[str] = []
         if reused["complete"]:
             logger.info("[task={}] Step 4/6 LLM（复用父任务 {}）", task_id, task.parent_task_id)
             _ensure_deadline(deadline)
             _check_cancelled(db, task_id)
-            task_service.update_status(db, task_id, "persisting", 90, "persist")
+            task_service.update_status(db, task_id, "persisting", 100, "persist")
             kp = llm.link_source_transcripts(reused["keypoints"], transcripts)
             kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
-            persist.save_results(db, task_id, task.course_id, transcripts, kp, reused["summary"], reused["mindmap"], lecture_id=task.lecture_id)
+            persist.save_results(db, task_id, task.course_id, transcripts, kp, reused["summary"], reused["mindmap"], lecture_id=task.lecture_id, user_id=user_id)
         else:
             logger.info("[task={}] Step 4/6 LLM 语义解析", task_id)
 
@@ -133,17 +142,17 @@ def run_pipeline(task_id: int) -> None:
                 if key == "keypoints":
                     kp = llm.link_source_transcripts(result, transcripts)
                     kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
-                    persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id)
+                    persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id, user_id=user_id)
                     logger.info("[task={}] 重点已落库：{} 条", task_id, len(kp))
                 elif key == "summary":
-                    persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id)
+                    persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
                     logger.info("[task={}] 总结已落库", task_id)
                 elif key == "mindmap":
-                    persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id)
+                    persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
                     logger.info("[task={}] 导图已落库", task_id)
                 llm_done += 1
-                pct = 55 + int(35 * llm_done / llm_total)
-                task_service.update_status(db, task_id, "llm_running", pct, f"llm|{key}")
+                pct = llm_start_pct + int((100 - llm_start_pct) * llm_done / llm_total)
+                task_service.update_status(db, task_id, "llm_running", pct, f"llm|{key}|done")
 
             _, _, _, failures = llm.run_llm(
                 transcripts, course, task.id,
@@ -173,7 +182,13 @@ def run_pipeline(task_id: int) -> None:
         except Exception:  # noqa: BLE001
             logger.warning("[task={}] 回滚失败，继续标记任务状态", task_id)
         current = db.get(ParseTask, task_id)
-        if current and current.status == "failed" and current.error_code == "CANCELLED":
+        if current:
+            db.refresh(current)
+        is_cancelled = (
+            (current is not None and current.status == "failed" and current.error_code == "CANCELLED")
+            or (isinstance(exc, StepError) and exc.code == "CANCELLED")
+        )
+        if is_cancelled:
             logger.info("[task={}] 用户取消", task_id)
         else:
             logger.exception("[task={}] 流水线失败", task_id)
@@ -185,6 +200,19 @@ def run_pipeline(task_id: int) -> None:
 # --------------------------------------------------------------------------- #
 # 内部工具
 # --------------------------------------------------------------------------- #
+def _parse_out_time(out_time: str) -> float:
+    """解析 ffmpeg out_time（HH:MM:SS.us）为秒数。"""
+    try:
+        parts = out_time.split(":")
+        if len(parts) == 3:
+            return float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])
+        if len(parts) == 2:
+            return float(parts[0]) * 60 + float(parts[1])
+        return float(out_time)
+    except (ValueError, IndexError):
+        return 0.0
+
+
 def _ensure_deadline(deadline: float) -> None:
     if time.monotonic() > deadline:
         raise StepError(
@@ -195,14 +223,22 @@ def _ensure_deadline(deadline: float) -> None:
 
 
 def _check_cancelled(db: Session, task_id: int) -> None:
-    """用户取消后任务被标记为 failed+CANCELLED，流水线在阶段切换处主动检查并退出。"""
+    """任务被取消/判定失败后，流水线在阶段切换与进度回调处主动检查并退出。"""
     task = db.get(ParseTask, task_id)
-    if task and task.status == "failed" and task.error_code == "CANCELLED":
-        raise StepError("CANCELLED", "用户取消", step="orchestrator")
+    if not task:
+        return
+    # 其他请求（取消接口）在独立 Session 中提交，这里强制刷新以读到最新状态
+    db.refresh(task)
+    if task.status == "failed":
+        raise StepError(
+            task.error_code or "CANCELLED",
+            task.error_message or "任务已被取消",
+            step="orchestrator",
+        )
 
 
 def _reuse_cached(path: str | None) -> str | None:
-    """缓存文件仍存在则复用，跳过下载/音频提取（docs/04:115）。"""
+    """缓存文件仍存在则复用，跳过下载/音频提取（docs/05:115）。"""
     if not path:
         return None
     candidate = Path(path)
@@ -216,7 +252,7 @@ def _reuse_cached(path: str | None) -> str | None:
 
 
 def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: Session = None, tid: int = None) -> list[dict]:
-    """平台 VTT 覆盖足够时直接使用，否则调用 ASR（docs/10:948）。"""
+    """平台 VTT 覆盖足够时直接使用，否则调用 ASR（docs/01:948）。"""
     duration = ctx.course.duration_sec or 0
     if ctx.vtt_sentences:
         coverage = platform_assets.vtt_coverage(ctx.vtt_sentences, duration)
@@ -229,13 +265,14 @@ def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: 
 
     def on_progress(current, total, msg):
         _check_cancelled(db, tid)
-        pct = 25 + int(25 * current / max(1, total))
+        pct = 37 + int(30 * current / max(1, total))
         if db and tid:
             detail = f"asr|{current}/{total}|{msg or ''}"
             task_service.update_status(db, tid, "asr_running", pct, detail)
         logger.info("[task={}] ASR 进度 {}/{} ({}%)", tid, current, total, pct)
 
-    return asr.run_asr(audio_path, task_id, on_progress)
+    return asr.run_asr(audio_path, task_id, on_progress,
+                        cancel_check=lambda: _check_cancelled(db, tid))
 
 
 def _load_parent_results(db: Session, task: ParseTask) -> dict:

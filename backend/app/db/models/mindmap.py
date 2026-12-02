@@ -1,4 +1,4 @@
-"""思维导图表。对应 docs/03-data-model.md §8，FR-06，两级结构。"""
+"""思维导图表。对应 docs/04-data-model.md §8，FR-06，两级结构。"""
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
@@ -14,6 +14,7 @@ class Mindmap(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("parse_tasks.id"), nullable=False, index=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False, index=True)
     lecture_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"), index=True)
     root_topic: Mapped[str] = mapped_column(String(255), nullable=False)
     nodes: Mapped[str] = mapped_column(Text, nullable=False)
     ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)

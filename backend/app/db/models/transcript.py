@@ -1,4 +1,4 @@
-"""转写字幕表。对应 docs/03-data-model.md §5，FR-03，句级时间戳。"""
+"""转写字幕表。对应 docs/04-data-model.md §5，FR-03，句级时间戳。"""
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
@@ -23,4 +23,4 @@ class Transcript(Base):
     source_model: Mapped[str | None] = mapped_column(String(64))
     generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     revised_text: Mapped[str | None] = mapped_column(Text)
-    revised_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    revised_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
