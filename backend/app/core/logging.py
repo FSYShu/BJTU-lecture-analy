@@ -12,7 +12,7 @@ def setup_logging() -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
 
     logger.remove()
-    logger.add(sys.stderr, level=settings.app_log_level)
+    logger.add(sys.stdout, level=settings.app_log_level)
     logger.add(
         log_dir / "app.log",
         level=settings.app_log_level,

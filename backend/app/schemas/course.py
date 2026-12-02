@@ -1,4 +1,6 @@
 """课程相关 schema。"""
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
@@ -6,7 +8,7 @@ class CourseOut(BaseModel):
     id: int
     title: str
     teacher_name: str | None = None
-    session_label: str | None = None
+    session_label: datetime | None = None
     duration_sec: int | None = None
     video_url: str
     video_format: str | None = None
@@ -25,6 +27,6 @@ class CourseImportIn(BaseModel):
     title: str
     video_url: str
     teacher_name: str | None = None
-    session_label: str | None = None
+    session_label: datetime | None = None
     duration_sec: int | None = None
     video_format: str | None = None

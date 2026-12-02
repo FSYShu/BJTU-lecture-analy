@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_lecture_access
-from app.db.models import Keypoint, Lecture, Mindmap, Summary, Transcript
+from app.api.deps import get_current_user, require_lecture_access
+from app.db.models import Keypoint, Lecture, Mindmap, Summary, Transcript, User
 from app.db.session import get_db
 from app.schemas.keypoint import KeypointOut
 from app.schemas.mindmap import MindmapOut
@@ -43,9 +43,12 @@ def list_transcripts(
 def list_keypoints(
     lecture_id: int,
     _lecture: Lecture = Depends(require_lecture_access),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Keypoint]:
-    stmt = select(Keypoint).where(Keypoint.lecture_id == lecture_id).order_by(Keypoint.timestamp_sec)
+    stmt = select(Keypoint).where(
+        Keypoint.lecture_id == lecture_id, Keypoint.user_id == user.user_id
+    ).order_by(Keypoint.timestamp_sec)
     return list(db.execute(stmt).scalars())
 
 
@@ -53,9 +56,12 @@ def list_keypoints(
 def get_summary(
     lecture_id: int,
     _lecture: Lecture = Depends(require_lecture_access),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Summary:
-    stmt = select(Summary).where(Summary.lecture_id == lecture_id).order_by(Summary.generated_at.desc())
+    stmt = select(Summary).where(
+        Summary.lecture_id == lecture_id, Summary.user_id == user.user_id
+    ).order_by(Summary.generated_at.desc())
     summary = db.execute(stmt).scalars().first()
     if not summary:
         raise HTTPException(404, "课程总结尚未生成")
@@ -66,9 +72,12 @@ def get_summary(
 def get_mindmap(
     lecture_id: int,
     _lecture: Lecture = Depends(require_lecture_access),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Mindmap:
-    stmt = select(Mindmap).where(Mindmap.lecture_id == lecture_id).order_by(Mindmap.generated_at.desc())
+    stmt = select(Mindmap).where(
+        Mindmap.lecture_id == lecture_id, Mindmap.user_id == user.user_id
+    ).order_by(Mindmap.generated_at.desc())
     mindmap = db.execute(stmt).scalars().first()
     if not mindmap:
         raise HTTPException(404, "思维导图尚未生成")
@@ -79,6 +88,7 @@ def get_mindmap(
 def get_overview(
     lecture_id: int,
     _lecture: Lecture = Depends(require_lecture_access),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> LectureOverview:
     """一次返回首屏所需的全部解析结果（docs/11 流量优化 F4）。
@@ -90,19 +100,19 @@ def get_overview(
     keypoints = list(
         db.execute(
             select(Keypoint)
-            .where(Keypoint.lecture_id == lecture_id)
+            .where(Keypoint.lecture_id == lecture_id, Keypoint.user_id == user.user_id)
             .order_by(Keypoint.timestamp_sec)
         ).scalars()
     )
 
     summary = db.execute(
         select(Summary)
-        .where(Summary.lecture_id == lecture_id)
+        .where(Summary.lecture_id == lecture_id, Summary.user_id == user.user_id)
         .order_by(Summary.generated_at.desc())
     ).scalars().first()
     mindmap = db.execute(
         select(Mindmap)
-        .where(Mindmap.lecture_id == lecture_id)
+        .where(Mindmap.lecture_id == lecture_id, Mindmap.user_id == user.user_id)
         .order_by(Mindmap.generated_at.desc())
     ).scalars().first()
 

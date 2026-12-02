@@ -13,6 +13,7 @@ import { useTaskWatcher } from '@/hooks/useTask';
 import { toast } from '@/store/toast';
 import { useTaskStore } from '@/store/task';
 import { useCourseCacheStore, loadCurrentSec, saveCurrentSec } from '@/store/courseCache';
+import { Skeleton, PlayerSkeleton } from '@/components/Loading';
 import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview } from '@/types';
 
 const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'persisting']);
@@ -39,8 +40,26 @@ export default function CourseDetail() {
   const [replayVideoUrl, setReplayVideoUrl] = useState<string>('');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [loadingStream, setLoadingStream] = useState<number | null>(null);
+  const [parseStarting, setParseStarting] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(0.66);
+  const splitDragging = useRef(false);
   const setTask = useTaskStore((s) => s.setTask);
   const parseQueueRef = useRef<Replay[]>([]);
+
+  const courseRef = useRef<Course | null>(null);
+  const replaysRef = useRef<Replay[]>([]);
+  courseRef.current = course;
+  replaysRef.current = replays;
+
+  const enrichTask = useCallback((t: Task): Task => {
+    const enriched = { ...t };
+    if (!enriched.course_title && courseRef.current?.title) enriched.course_title = courseRef.current.title;
+    if (!enriched.teach_time_str) {
+      const replay = replaysRef.current.find(rp => rp.lecture_id === t.lecture_id);
+      if (replay?.teach_time_str) enriched.teach_time_str = replay.teach_time_str;
+    }
+    return enriched;
+  }, []);
 
 
   // 任务订阅：当前在看哪个课次、订阅哪个任务
@@ -81,31 +100,48 @@ export default function CourseDetail() {
   }, []);
 
   /** 发起解析：调 parseReplay 后写入全局 task store 并订阅。 */
-  const startParse = async (r: Replay) => {
+  const startParse = async (r: Replay, force = false) => {
     useTaskStore.getState().removeParseQueue(r.id);
+    setParseStarting(true);
     try {
-      const res: Task = await parseReplay(courseKey, r.id);
-      setTask(res);
+      const res: Task = await parseReplay(courseKey, r.id, force);
+      setTask(enrichTask(res));
       lastStepRef.current = res.current_step ?? null;
       setActiveTaskId(res.id);
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.response?.data?.message || '发起解析失败';
       toast.error(typeof msg === 'string' ? msg : '发起解析失败');
+    } finally {
+      setParseStarting(false);
     }
   };
 
   /** 入队解析：当前无任务在跑则立即解析，否则排队等终态后触发。 */
-  const enqueueParse = (r: Replay) => {
+  const enqueueParse = (r: Replay, force = false) => {
     const current = useTaskStore.getState().task;
     const running = current != null && ACTIVE_STATUSES.has(current.status);
-    if (running) {
+    if (running && !force) {
       if (!parseQueueRef.current.some((q) => q.id === r.id)) {
         parseQueueRef.current.push(r);
         useTaskStore.getState().addParseQueue(r.id);
       }
-    } else {
-      void startParse(r);
+      return;
     }
+    if (!force) {
+      const lid = r.lecture_id;
+      if (lid) {
+        const activeMatch = useTaskStore.getState().activeTasks.find(
+          (t) => t.lecture_id === lid && ACTIVE_STATUSES.has(t.status),
+        );
+        if (activeMatch) {
+          setTask(enrichTask(activeMatch));
+          lastStepRef.current = activeMatch.current_step ?? null;
+          setActiveTaskId(activeMatch.id);
+          return;
+        }
+      }
+    }
+    void startParse(r, force);
   };
 
   useTaskWatcher(activeTaskId, {
@@ -114,14 +150,18 @@ export default function CourseDetail() {
         setTask(null);
         return;
       }
-      setTask(t);
+      setTask(enrichTask(t));
       // 换步骤时才刷一次，避免 SSE 每帧都打接口
       if (t.current_step !== lastStepRef.current) {
+        const prevStep = lastStepRef.current;
         lastStepRef.current = t.current_step ?? null;
         if (t.lecture_id && t.lecture_id === activeLectureId) {
+          if (prevStep === 'asr_running') {
+            refreshBasic(t.lecture_id);
+          }
           if (t.current_step?.startsWith('llm')) {
             refreshOverview(t.lecture_id);
-          } else {
+          } else if (prevStep !== 'asr_running') {
             refreshBasic(t.lecture_id);
           }
         }
@@ -129,9 +169,10 @@ export default function CourseDetail() {
     },
     onTerminal: (t) => {
       setActiveTaskId(null);
-      if (t.status === 'succeeded') {
-        if (t.lecture_id && t.lecture_id === activeLectureId) refreshAll(t.lecture_id);
-      } else if (t.error_code !== 'CANCELLED') {
+      if (t.lecture_id && t.lecture_id === activeLectureId) {
+        refreshAll(t.lecture_id);
+      }
+      if (t.status !== 'succeeded' && t.error_code !== 'CANCELLED') {
         toast.error(t.error_message || '解析失败');
       }
       const next = parseQueueRef.current.shift();
@@ -142,13 +183,13 @@ export default function CourseDetail() {
   /** 订阅任务：非终态才订阅，终态直接展示。 */
   const watchTask = useCallback((latest: Task | null) => {
     if (latest && ACTIVE_STATUSES.has(latest.status)) {
-      setTask(latest);
+      setTask(enrichTask(latest));
       lastStepRef.current = latest.current_step ?? null;
       setActiveTaskId(latest.id);
     } else {
-      setTask(latest);
+      setTask(latest ? enrichTask(latest) : null);
     }
-  }, [setTask]);
+  }, [setTask, enrichTask]);
 
   // 进入详情：加载课程 + 回放列表，自动选中第一个回放并加载播放器与对应 AI 解析
   useEffect(() => {
@@ -275,6 +316,7 @@ export default function CourseDetail() {
     };
   }, [courseKey, refreshAll, watchTask]);
 
+
   // 业务状态变化时同步写入缓存（currentSec 高频变化，单独处理不进此 effect）
   useEffect(() => {
     if (course || transcripts.length > 0 || replays.length > 0) {
@@ -312,6 +354,7 @@ export default function CourseDetail() {
     currentSecRef.current = 0;
     lastSaveSecRef.current = 0;
     saveCurrentSec(courseKey, 0);
+    setReplayVideoUrl('');
     const lid = r.lecture_id ?? null;
 
     setLoadingStream(r.id);
@@ -365,8 +408,39 @@ export default function CourseDetail() {
   }, [replayParam, replays]);
 
 
+  const handleSplitMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    splitDragging.current = true;
+    const container = e.currentTarget.parentElement;
+    if (!container) return;
+
+
+    const onMove = (ev: MouseEvent) => {
+      if (!splitDragging.current || !container) return;
+      const rect = container.getBoundingClientRect();
+      const ratio = (ev.clientX - rect.left) / rect.width;
+      setSplitRatio(Math.min(0.85, Math.max(0.3, ratio)));
+    };
+    const onUp = () => {
+      splitDragging.current = false;
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  };
+
   const videoUrl = replayVideoUrl || course?.video_url || '';
+  const isLoading = loadingReplays || loadingStream !== null;
   const hasParseResult = keypoints.length > 0 || !!summary || !!mindmap;
+  const hasReplays = replays.length > 0;
+  const currentTask = useTaskStore((s) => s.task);
+  const selectedReplay = replays.find((rp) => rp.id === selectedReplayId);
+  const isCurrentReplayParsing = currentTask != null && ACTIVE_STATUSES.has(currentTask.status) && currentTask.lecture_id === selectedReplay?.lecture_id;
 
   return (
     <SeekContext.Provider value={seek}>
@@ -374,63 +448,152 @@ export default function CourseDetail() {
         <CourseSidebar selectedReplayId={selectedReplayId} expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} replays={replays} />
         <div className="flex-1 min-w-0 space-y-6 py-6 pr-6 overflow-y-auto">
         <div className="flex items-center gap-4 min-w-0">
-
-          <h1 className="text-2xl font-bold truncate">{course?.title ?? '课程详情'}</h1>
-          {course && (
-            <span className="text-sm text-gray-500 dark:text-gray-400 shrink-0">
-              {course.teacher_name} · {course.session_label}
-            </span>
+          {!course ? (
+            <>
+              <Skeleton className="h-8 w-64" />
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-8 w-24 ml-auto rounded-lg" />
+            </>
+          ) : (
+            <>
+              <h1 className="text-2xl font-bold truncate">{course?.title ?? '课程详情'}</h1>
+              {course && (
+                <span className="text-sm text-gray-500 dark:text-gray-400 shrink-0">
+                  {course.teacher_name} · {course.session_label}
+                </span>
+              )}
+              <button
+                onClick={() => {
+                  const r = replays.find((rp) => rp.id === selectedReplayId);
+                  if (r) enqueueParse(r, hasParseResult);
+                }}
+                disabled={!selectedReplayId || parseStarting || isCurrentReplayParsing}
+                className="ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50 disabled:opacity-40 transition-colors"
+                title={hasParseResult ? "重新生成 AI 解析" : "生成 AI 解析"}
+              >
+                {parseStarting ? (
+                  <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                  </svg>
+                ) : hasParseResult ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 2v6h-6" />
+                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+                    <path d="M3 22v-6h6" />
+                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+                  </svg>
+                ) : null}
+                {parseStarting ? '提交中...' : hasParseResult ? '重新生成' : '生成'}
+              </button>
+            </>
           )}
-          <button
-            onClick={() => {
-              const r = replays.find((rp) => rp.id === selectedReplayId);
-              if (r) enqueueParse(r);
-            }}
-            disabled={!selectedReplayId}
-            className="ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            title={hasParseResult ? "重新生成 AI 解析" : "生成 AI 解析"}
-          >
-            {hasParseResult && (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 2v6h-6" />
-                <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                <path d="M3 22v-6h6" />
-                <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-              </svg>
-            )}
-            {hasParseResult ? "重新生成" : "生成"}
-          </button>
         </div>
 
-        <div className={`grid grid-cols-1 ${sidebarExpanded ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4 lg:gap-6`}>
+        <div className="flex gap-0 lg:gap-0 items-stretch" style={{ minHeight: 0 }}>
           {/* 左侧：播放器 + 字幕 + 课程概览 */}
-          <div className={`${sidebarExpanded ? 'lg:col-span-2' : 'lg:col-span-3'} space-y-4`}>
-            <div className="border border-gray-200 rounded-lg overflow-hidden bg-black" style={{ colorScheme: 'light' }}>
-              <Player src={videoUrl} transcripts={transcripts} loading={loadingReplays || loadingStream !== null} initialTime={currentSec} onTimeUpdate={handleTimeUpdate} onSeekReady={(s) => setSeek(() => s)} />
-            </div>
-            <Subtitle transcripts={transcripts} currentSec={currentSec} />
-            {mindmap ? (
-              <MindmapView mindmap={mindmap} />
+          <div
+            className="space-y-4 min-w-0"
+            style={{ width: (hasReplays || loadingReplays) ? `${splitRatio * 100}%` : '100%', paddingRight: '12px' }}
+          >
+            {isLoading ? (
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-gray-25 dark:bg-gray-800">
+                <div style={{ aspectRatio: '16 / 9' }} className="relative">
+                  <PlayerSkeleton />
+                </div>
+              </div>
+            ) : !hasReplays ? (
+              <div className="flex items-center justify-center text-gray-400 dark:text-gray-500 text-sm" style={{ aspectRatio: '16 / 9' }}>
+                暂无视频回放
+              </div>
             ) : (
-              <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-white dark:bg-gray-800">
-                <h3 className="font-semibold text-base mb-1">思维导图</h3>
-                <div className="text-gray-400 dark:text-gray-500 text-sm text-center py-8">解析完成后自动生成</div>
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800" style={{ colorScheme: 'light' }}>
+                <Player src={videoUrl} transcripts={transcripts} loading={false} initialTime={currentSec} onTimeUpdate={handleTimeUpdate} onSeekReady={(s) => setSeek(() => s)} />
               </div>
             )}
+            {isLoading ? (
+              <Skeleton className="h-20 w-full rounded-lg" />
+            ) : hasReplays ? (
+              <Subtitle transcripts={transcripts} currentSec={currentSec} />
+            ) : null}
+            {isLoading ? (
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
+                <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
+                  <Skeleton className="h-4 w-20" />
+                </div>
+                <div className="p-2">
+                  <Skeleton className="h-[32rem] w-full rounded" />
+                </div>
+              </div>
+            ) : hasReplays ? (
+              mindmap ? (
+                <MindmapView mindmap={mindmap} />
+              ) : (
+                <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
+                  <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
+                    <span className="text-sm font-medium">思维导图</span>
+                  </div>
+                  <div className="text-gray-400 dark:text-gray-500 text-sm text-center py-8">解析完成后自动生成</div>
+                </div>
+              )
+            ) : null}
           </div>
 
+          {/* 可拖拽分隔条 */}
+          {(hasReplays || loadingReplays) && (
+            <div
+              onMouseDown={handleSplitMouseDown}
+              className="hidden lg:block shrink-0 w-px cursor-col-resize hover:w-0.5 hover:bg-primary-400 dark:hover:bg-primary-500 transition-all bg-gray-300 dark:bg-gray-600"
+              title="拖拽调整列宽"
+            />
+          )}
+
           {/* 右侧：重点 + 总结 */}
-          <div className="space-y-4">
-            <Keypoints keypoints={keypoints} currentSec={currentSec} />
-            {summary ? (
-              <SummaryView summary={summary} />
-            ) : (
-              <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-white dark:bg-gray-800">
-                <h3 className="font-semibold text-base mb-1">课程概览</h3>
-                <div className="text-gray-400 dark:text-gray-500 text-sm text-center py-8">解析完成后自动生成</div>
+          {(hasReplays || loadingReplays) && (
+            <div
+              className="relative min-w-0"
+              style={{ width: `${(1 - splitRatio) * 100}%` }}
+            >
+              <div className="absolute inset-0 flex flex-col gap-4 overflow-hidden" style={{ paddingLeft: '12px' }}>
+                {isLoading ? (
+                  <>
+                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
+                      <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
+                        <Skeleton className="h-4 w-20" />
+                      </div>
+                      <div className="h-64 p-4 space-y-3">
+                        <Skeleton className="h-4 w-full" />
+                        <Skeleton className="h-4 w-3/4" />
+                        <Skeleton className="h-4 w-5/6" />
+                      </div>
+                    </div>
+                    <div className="flex-1 min-h-0 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
+                      <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
+                        <Skeleton className="h-4 w-20" />
+                      </div>
+                      <div className="p-4 space-y-3">
+                        <Skeleton className="h-4 w-full" />
+                        <Skeleton className="h-4 w-2/3" />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Keypoints keypoints={keypoints} currentSec={currentSec} />
+                    {summary ? (
+                      <SummaryView summary={summary} />
+                    ) : (
+                      <div className="flex-1 min-h-0 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
+                        <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
+                          <span className="text-sm font-medium">课程总结</span>
+                        </div>
+                        <div className="text-gray-400 dark:text-gray-500 text-sm text-center py-8">解析完成后自动生成</div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         </div>

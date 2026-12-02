@@ -21,7 +21,7 @@ export default function TaskStatus({ task, onRetry }: TaskStatusProps) {
   if (!task) return null;
   const c = statusColor(task.status);
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 min-w-48 bg-white dark:bg-gray-800">
+    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 min-w-48 bg-gray-25 dark:bg-gray-800">
       <div className="flex items-center justify-between gap-3">
         <span className={`text-sm font-medium ${c.text}`}>
           {task.status === 'succeeded' ? '✓ ' : ''}{STATUS_LABEL[task.status] || task.status}

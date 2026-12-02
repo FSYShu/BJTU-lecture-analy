@@ -15,7 +15,7 @@ def list_accessible_courses(db: Session, user: User) -> list[Course]:
         select(Course)
         .join(CourseAuthorization, CourseAuthorization.course_id == Course.id)
         .where(
-            CourseAuthorization.user_id == user.id,
+            CourseAuthorization.user_id == user.user_id,
             CourseAuthorization.is_revoked == False,  # noqa: E712
             CourseAuthorization.valid_from <= now,
         )
@@ -34,7 +34,7 @@ def get_accessible_course(db: Session, user: User, course_id: int) -> Course | N
         .join(CourseAuthorization, CourseAuthorization.course_id == Course.id)
         .where(
             Course.id == course_id,
-            CourseAuthorization.user_id == user.id,
+            CourseAuthorization.user_id == user.user_id,
             CourseAuthorization.is_revoked == False,  # noqa: E712
             CourseAuthorization.valid_from <= now,
         )

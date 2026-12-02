@@ -88,6 +88,8 @@ def _chat(user_prompt: str) -> str:
     client = http_pool.get_client()
 
     started = time.monotonic()
+    prompt_preview = user_prompt[:80].replace('\n', ' ')
+    logger.info("[llm] 请求开始：输入 {} 字，prompt: {}...", len(user_prompt), prompt_preview)
     with _REQUEST_SLOTS:
         resp = client.post(url, headers=headers, json=payload, timeout=timeout)
         if resp.status_code in (400, 422):

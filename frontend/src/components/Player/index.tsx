@@ -2,6 +2,7 @@ import { createContext, useCallback, useEffect, useRef, useState, type ReactNode
 import ArtPlayer from 'artplayer';
 import Hls from 'hls.js';
 import type { Transcript } from '@/types';
+import { PlayerSkeleton } from '@/components/Loading';
 
 export type SeekFn = (t: number) => void;
 export const SeekContext = createContext<SeekFn | null>(null);
@@ -51,6 +52,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
   const transcriptsRef = useRef<Transcript[] | undefined>(undefined);
   const hlsRef = useRef<Hls | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const wasPlayingRef = useRef(false);
 
   const seek = useCallback((t: number) => {
     if (!Number.isFinite(t) || t < 0) return;
@@ -150,7 +152,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
         mutex: true,
         backdrop: true,
         playsInline: true,
-        theme: '#3b82f6',
+        theme: '#2f7d70',
         lang: 'zh-cn',
         moreVideoAttr: {
           crossOrigin: 'anonymous',
@@ -216,16 +218,66 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
     onSeekReady?.(seek);
   }, [seek, onSeekReady]);
 
+  useEffect(() => {
+    const resumePlayback = () => {
+      const art = artRef.current;
+      if (!art) return;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const t = art.currentTime;
+          art.switchUrl(art.url).then(() => {
+            art.currentTime = t;
+            if (wasPlayingRef.current) art.play().catch(() => {});
+          }).catch(() => {});
+        });
+      });
+    };
+
+    const handleVisibility = () => {
+      const art = artRef.current;
+      if (!art) return;
+      if (document.visibilityState === 'hidden') {
+        wasPlayingRef.current = art.playing;
+      } else {
+        resumePlayback();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      resumePlayback();
+    };
+
+    const handleWindowBlur = () => {
+      const art = artRef.current;
+      if (!art) return;
+      wasPlayingRef.current = art.playing;
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, []);
+
   return (
     <SeekContext.Provider value={seek}>
       <div key={src} ref={containerRef} style={{ aspectRatio: '16 / 9', position: 'relative' }} />
-      {!src && (
-        <div className="absolute inset-0 flex items-center justify-center text-gray-400 bg-black">
-          {loading ? '加载视频中...' : '暂无视频'}
+      {loading && (
+        <div className="absolute inset-0 z-10">
+          <PlayerSkeleton />
+        </div>
+      )}
+      {!src && !loading && (
+        <div className="absolute inset-0 flex items-center justify-center text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800">
+          暂无视频
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-red-400 bg-black/80 z-10 p-4 text-center">
+        <div className="absolute inset-0 flex items-center justify-center text-sm text-red-500 dark:text-red-400 bg-gray-100/80 dark:bg-gray-800/80 z-10 p-4 text-center">
           {error}
         </div>
       )}

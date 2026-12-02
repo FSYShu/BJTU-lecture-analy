@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.db.models import CourseAuthorization
 
 
-def grant(db: Session, course_id: int, user_id: int, granted_by: int, valid_until: datetime | None) -> CourseAuthorization:
+def grant(db: Session, course_id: int, user_id: str, granted_by: str, valid_until: datetime | None) -> CourseAuthorization:
     now = datetime.now(timezone.utc)
     auth = CourseAuthorization(
         course_id=course_id,

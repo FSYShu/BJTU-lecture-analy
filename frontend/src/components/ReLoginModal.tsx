@@ -56,7 +56,7 @@ export default function ReLoginModal() {
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4 space-y-4">
+      <div className="bg-gray-25 dark:bg-gray-800 rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4 space-y-4">
         <h3 className="text-lg font-bold text-center">平台登录已过期</h3>
         <p className="text-sm text-gray-500 dark:text-gray-400 text-center -mt-2">
           请重新输入账号密码以继续使用
@@ -64,7 +64,7 @@ export default function ReLoginModal() {
 
         <div className="space-y-2">
           <input
-            className="w-full border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-md px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
+            className="w-full border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-md px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
             placeholder="学号 / 教工号"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -72,7 +72,7 @@ export default function ReLoginModal() {
             autoFocus
           />
           <input
-            className="w-full border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-md px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
+            className="w-full border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-md px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
             type="password"
             placeholder="密码"
             value={password}

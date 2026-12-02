@@ -93,6 +93,8 @@ def run_llm(
     results: dict[str, Any] = {}
     errors: dict[str, Exception] = {}
     started = time.monotonic()
+    logger.info("[llm] 开始语义解析：转写 {} 字，并发 {}，子任务：{}",
+                len(text), workers, " / ".join(label for label, _, _ in jobs))
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=workers, thread_name_prefix="llm-step",
     ) as executor:

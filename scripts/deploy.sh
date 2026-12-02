@@ -14,8 +14,8 @@ WORK_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE_FILE="docker-compose.yml"
 HEALTH_URL="http://localhost:8000/api/v1/health"
 HEALTH_TIMEOUT=180          # 后端含 Playwright Chromium 启动较慢
-DB_PATH="storage/db/app.db"
-BACKUP_DIR="storage/db/backups"
+DB_PATH="backend/storage/db/app.db"
+BACKUP_DIR="backend/storage/db/backups"
 KEEP_BACKUPS=10             # 只保留最近 N 个备份
 
 cd "$WORK_DIR"
@@ -88,7 +88,17 @@ if [ "$HEALTHY" = true ]; then
   echo "  ✅ 部署成功！服务健康"
   echo "  后端 API: http://localhost:8000/api/v1   (文档 /docs)"
   echo "  前端页面: http://localhost:3000"
+  echo "  数据库管理: http://localhost:8080"
   echo "============================================================"
+
+  # 启动 sqlite-web（后台，端口 8080）
+  if command -v sqlite_web > /dev/null 2>&1 || python -m sqlite_web.sqlite_web --help > /dev/null 2>&1; then
+    nohup python -m sqlite_web.sqlite_web "$DB_PATH" --port 8080 --no-browser > /dev/null 2>&1 &
+    echo "  ✓ sqlite-web 已启动 (http://localhost:8080)"
+  else
+    echo "  ! sqlite-web 未安装，跳过（pip install sqlite-web 可启用）"
+  fi
+
   # 清理悬空镜像（释放磁盘，保留缓存层）
   docker image prune -f > /dev/null 2>&1 || true
   exit 0
