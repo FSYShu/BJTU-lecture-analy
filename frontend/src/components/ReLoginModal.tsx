@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { client } from '@/api/client';
 import { useAuthStore } from '@/store/auth';
 import { useReLoginStore } from '@/store/relogin';
@@ -16,11 +16,17 @@ export default function ReLoginModal() {
   const hide = useReLoginStore((s) => s.hide);
   const drainRetries = useReLoginStore((s) => s.drainRetries);
   const setAuth = useAuthStore((s) => s.setAuth);
+  const logout = useAuthStore((s) => s.logout);
+  const user = useAuthStore((s) => s.user);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (visible && user) setUsername(user.user_id);
+  }, [visible, user]);
 
   if (!visible) return null;
 
@@ -50,8 +56,8 @@ export default function ReLoginModal() {
   const handleCancel = () => {
     hide();
     setPassword('');
-    setUsername('');
     setError('');
+    logout();
   };
 
   return (

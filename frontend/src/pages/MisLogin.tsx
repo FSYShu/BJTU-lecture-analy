@@ -40,14 +40,14 @@ export default function MisLogin() {
   };
 
   return (
-    <div className="h-full bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 flex items-start justify-center relative overflow-y-auto">
+    <div className="h-full bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 flex items-start justify-center relative overflow-y-auto">
       <Link
         to="/admin-login"
         className="absolute top-4 right-6 text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
       >
         管理员登录
       </Link>
-      <div className="bg-gray-25 dark:bg-gray-800 shadow-lg rounded-xl p-8 max-w-sm w-full mt-32 space-y-4">
+      <div className="bg-gray-25 dark:bg-gray-800 shadow-2xl rounded-xl p-6 max-w-sm w-full mt-32 space-y-4">
         <h2 className="text-2xl font-bold text-center">交大课录智析</h2>
         <p className="text-sm text-gray-500 dark:text-gray-400 text-center -mt-2">通过北交大统一身份认证登录</p>
 

@@ -1,6 +1,28 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+*::-webkit-scrollbar {
+  width: 20px;
+  height: 24px;
+}
+*::-webkit-scrollbar-thumb {
+  border: 6px solid transparent;
+  background-clip: padding-box;
+  background-color: rgba(47, 125, 112, 0.3);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(47, 125, 112, 0.5);
+}
+.dark *::-webkit-scrollbar-thumb {
+  border: 6px solid transparent;
+  background-clip: padding-box;
+  background-color: rgba(77, 155, 142, 0.3);
+}
+.dark *::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(77, 155, 142, 0.5);
+}
 /* markmap 默认按浅色输出文字，暗色模式下统一改为浅色前景 */
 .dark .markmap text {
   fill: #d8d3ce;
