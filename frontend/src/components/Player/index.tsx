@@ -14,6 +14,8 @@ interface PlayerProps {
   initialTime?: number;
   onTimeUpdate?: (t: number) => void;
   onSeekReady?: (seek: SeekFn) => void;
+  onPlay?: () => void;
+  onPause?: () => void;
   children?: ReactNode;
 }
 
@@ -44,7 +46,7 @@ function transcriptsToVtt(transcripts: Transcript[]): string {
   return lines.join('\n');
 }
 
-export default function Player({ src, transcripts, loading, initialTime, onTimeUpdate, onSeekReady, children }: PlayerProps) {
+export default function Player({ src, transcripts, loading, initialTime, onTimeUpdate, onSeekReady, onPlay, onPause, children }: PlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const artRef = useRef<ArtPlayer | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
@@ -53,6 +55,13 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
   const hlsRef = useRef<Hls | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wasPlayingRef = useRef(false);
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  const onPlayRef = useRef(onPlay);
+  const onPauseRef = useRef(onPause);
+
+  useEffect(() => { onTimeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
+  useEffect(() => { onPlayRef.current = onPlay; }, [onPlay]);
+  useEffect(() => { onPauseRef.current = onPause; }, [onPause]);
 
   const seek = useCallback((t: number) => {
     if (!Number.isFinite(t) || t < 0) return;
@@ -169,7 +178,15 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
       });
 
       art.on('video:timeupdate', () => {
-        onTimeUpdate?.(art.currentTime);
+        onTimeUpdateRef.current?.(art.currentTime);
+      });
+
+      art.on('video:play', () => {
+        onPlayRef.current?.();
+      });
+
+      art.on('video:pause', () => {
+        onPauseRef.current?.();
       });
 
       art.on('video:loadedmetadata', () => {
@@ -264,22 +281,24 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
 
   return (
     <SeekContext.Provider value={seek}>
-      <div key={src} ref={containerRef} style={{ aspectRatio: '16 / 9', position: 'relative' }} />
-      {loading && (
-        <div className="absolute inset-0 z-10">
-          <PlayerSkeleton />
-        </div>
-      )}
-      {!src && !loading && (
-        <div className="absolute inset-0 flex items-center justify-center text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800">
-          暂无视频
-        </div>
-      )}
-      {error && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-red-500 dark:text-red-400 bg-gray-100/80 dark:bg-gray-800/80 z-10 p-4 text-center">
-          {error}
-        </div>
-      )}
+      <div className="relative w-full" style={{ aspectRatio: '16 / 9' }}>
+        <div key={src} ref={containerRef} className="absolute inset-0" />
+        {loading && (
+          <div className="absolute inset-0 z-10">
+            <PlayerSkeleton />
+          </div>
+        )}
+        {!src && !loading && (
+          <div className="absolute inset-0 flex items-center justify-center text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800">
+            暂无视频
+          </div>
+        )}
+        {error && (
+          <div className="absolute inset-0 flex items-center justify-center text-sm text-red-500 dark:text-red-400 bg-gray-100/80 dark:bg-gray-800/80 z-10 p-4 text-center">
+            {error}
+          </div>
+        )}
+      </div>
       {children}
     </SeekContext.Provider>
   );

@@ -53,12 +53,33 @@ ACTIVE_TASK_STATUSES = (
 def list_active_tasks(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[ActiveTaskOut]:
-    """列出排队中/进行中的解析任务，供右上角进度弹窗展示“正在解析哪个、还有哪些在排队”。"""
+    """列出当前用户发起的排队中/进行中的解析任务，供右上角进度弹窗展示。"""
+    running_count = (
+        db.query(ParseTask)
+        .filter(
+            ParseTask.status.in_(ACTIVE_TASK_STATUSES),
+            ParseTask.status != "queued",
+        )
+        .count()
+    )
+    running_block = 1 if running_count > 0 else 0
+    all_queued_ids = [
+        row[0]
+        for row in db.query(ParseTask.id)
+        .filter(ParseTask.status == "queued")
+        .order_by(ParseTask.id.asc())
+        .all()
+    ]
+    queued_index = {tid: idx + running_block for idx, tid in enumerate(all_queued_ids)}
+
     rows = (
         db.query(ParseTask, Course.title, Lecture.teach_time_str)
         .outerjoin(Course, Course.id == ParseTask.course_id)
         .outerjoin(Lecture, Lecture.id == ParseTask.lecture_id)
-        .filter(ParseTask.status.in_(ACTIVE_TASK_STATUSES))
+        .filter(
+            ParseTask.status.in_(ACTIVE_TASK_STATUSES),
+            ParseTask.initiated_by == user.user_id,
+        )
         .order_by(ParseTask.id.asc())
         .all()
     )
@@ -75,6 +96,7 @@ def list_active_tasks(
             retry_count=task.retry_count,
             course_title=course_title,
             teach_time_str=teach_time_str,
+            queue_position=queued_index.get(task.id) if task.status == "queued" else None,
         )
         for task, course_title, teach_time_str in rows
     ]

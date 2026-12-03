@@ -74,7 +74,7 @@ client.interceptors.response.use(
       if (!msg.includes('尚未生成') && !isOnLoginPage()) {
         err.config.__retried = true;
         localStorage.removeItem('token');
-        localStorage.removeItem('user');
+
         const store = useReLoginStore.getState();
         store.show();
         return new Promise((resolve, reject) => {
@@ -97,7 +97,7 @@ client.interceptors.response.use(
     if (err.response?.status === 401 && !err.config.__retried && code !== 'COOKIES_EXPIRED' && !isOnLoginPage()) {
       err.config.__retried = true;
       localStorage.removeItem('token');
-      localStorage.removeItem('user');
+
       const store = useReLoginStore.getState();
       store.show();
       return new Promise((resolve, reject) => {

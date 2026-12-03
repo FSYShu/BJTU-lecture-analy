@@ -69,6 +69,206 @@ function taskLabel(task: Task): string {
   return `课程 #${task.course_id}`;
 }
 
+function TaskItem({ item, url, onCancel, cancellingId }: {
+  item: Task;
+  url: string | null;
+  onCancel: (id: number) => void;
+  cancellingId: number | null;
+}) {
+  const itemActive = ACTIVE_STATUSES.has(item.status);
+  const itemDetail = parseStepDetail(item.current_step);
+  const inner = (
+    <div className="flex items-start gap-2">
+      <div className="flex-1 min-w-0 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span
+            className="font-medium text-gray-700 dark:text-gray-200 truncate"
+            title={taskLabel(item)}
+          >
+            {taskLabel(item)}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-gray-400 dark:text-gray-500">
+              {getStepLabel(item.status, item.current_step)}
+              {itemDetail && itemActive ? ` · ${itemDetail}` : ''}
+            </span>
+            {item.status !== 'queued' && (
+              <>
+                <span className="text-gray-300 dark:text-gray-600">|</span>
+                <span className="text-gray-400 dark:text-gray-500">{item.progress}%</span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
+          <div
+            className="h-2 rounded-full transition-all duration-500 relative bg-primary-500"
+            style={{ width: `${item.progress}%` }}
+          >
+            {itemActive && (
+              <span className="absolute right-0 top-0 h-2 w-8 bg-gradient-to-r from-transparent to-white/50 animate-pulse" />
+            )}
+          </div>
+        </div>
+      </div>
+      <button
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onCancel(item.id); }}
+        disabled={cancellingId === item.id}
+        className="z-10 shrink-0 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-gray-700/40 text-gray-500 dark:text-gray-400 hover:bg-danger-50 dark:hover:bg-danger-900/30 hover:text-danger-600 dark:hover:text-danger-400 transition-colors disabled:opacity-50"
+        title="取消任务"
+      >
+        {cancellingId === item.id ? (
+          <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        )}
+      </button>
+    </div>
+  );
+  if (url) {
+    return (
+      <Link to={url} className="block px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors">
+        {inner}
+      </Link>
+    );
+  }
+  return <div className="px-2 py-1.5">{inner}</div>;
+}
+
+function QueuedTaskItem({ item, url, onCancel, cancellingId }: {
+  item: Task;
+  url: string | null;
+  onCancel: (id: number) => void;
+  cancellingId: number | null;
+}) {
+  const inner = (
+    <div className="flex items-center gap-2">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span
+            className="font-medium text-gray-700 dark:text-gray-200 truncate"
+            title={taskLabel(item)}
+          >
+            {taskLabel(item)}
+          </span>
+          <span className="shrink-0 text-gray-400 dark:text-gray-500">
+            {item.queue_position != null && item.queue_position > 0
+              ? `前面还有 ${item.queue_position} 个任务`
+              : '排队中'}
+          </span>
+        </div>
+      </div>
+      <button
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onCancel(item.id); }}
+        disabled={cancellingId === item.id}
+        className="z-10 shrink-0 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-gray-700/40 text-gray-500 dark:text-gray-400 hover:bg-danger-50 dark:hover:bg-danger-900/30 hover:text-danger-600 dark:hover:text-danger-400 transition-colors disabled:opacity-50"
+        title="取消任务"
+      >
+        {cancellingId === item.id ? (
+          <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        )}
+      </button>
+    </div>
+  );
+  if (url) {
+    return (
+      <Link to={url} className="block px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors">
+        {inner}
+      </Link>
+    );
+  }
+  return <div className="px-2 py-1.5">{inner}</div>;
+}
+
+function FailedTaskItem({ item, url, onRemove }: {
+  item: Task;
+  url: string | null;
+  onRemove: (id: number) => void;
+}) {
+  const inner = (
+    <div className="flex items-start gap-2">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span
+            className="font-medium text-gray-700 dark:text-gray-200 truncate"
+            title={taskLabel(item)}
+          >
+            {taskLabel(item)}
+          </span>
+          <span className="shrink-0 text-danger-600 dark:text-danger-400">解析失败</span>
+        </div>
+        {item.error_message && (
+          <div className="text-xs text-danger-600 dark:text-danger-500 mt-0.5 break-words">
+            {item.error_message}
+          </div>
+        )}
+      </div>
+      <button
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(item.id); }}
+        className="z-10 shrink-0 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-gray-700/40 text-gray-500 dark:text-gray-400 hover:bg-danger-50 dark:hover:bg-danger-900/30 hover:text-danger-600 dark:hover:text-danger-400 transition-colors"
+        title="移除记录"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+  );
+  if (url) {
+    return (
+      <Link
+        to={url}
+        className="block px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors"
+      >
+        {inner}
+      </Link>
+    );
+  }
+  return <div className="px-2 py-1.5">{inner}</div>;
+}
+
+function CompletedTaskItem({ item, url }: {
+  item: Task;
+  url: string | null;
+}) {
+  const inner = (
+    <>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span
+          className="font-medium text-gray-700 dark:text-gray-200 truncate"
+          title={taskLabel(item)}
+        >
+          {taskLabel(item)}
+        </span>
+      </div>
+    </>
+  );
+  if (url) {
+    return (
+      <Link
+        to={url}
+        className="block px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors"
+      >
+        {inner}
+      </Link>
+    );
+  }
+  return <div className="px-2 py-1.5">{inner}</div>;
+}
+
+const SECTION_TITLE_CLASS = "font-semibold text-gray-800 dark:text-gray-100";
+const EMPTY_TEXT_CLASS = "text-center text-gray-400 dark:text-gray-500 text-xs py-3";
+
 export default function TaskBadge() {
   const task = useTaskStore((s) => s.task);
   const setTask = useTaskStore((s) => s.setTask);
@@ -76,9 +276,13 @@ export default function TaskBadge() {
   const setActiveTasks = useTaskStore((s) => s.setActiveTasks);
   const completedTasks = useTaskStore((s) => s.completedTasks);
   const addCompletedTask = useTaskStore((s) => s.addCompletedTask);
-  const clearCompletedTasks = useTaskStore((s) => s.clearCompletedTasks);
+  const clearSucceededTasks = useTaskStore((s) => s.clearSucceededTasks);
+  const removeCompletedTask = useTaskStore((s) => s.removeCompletedTask);
+  const autoParse = useTaskStore((s) => s.autoParse);
+  const setAutoParse = useTaskStore((s) => s.setAutoParse);
 
   const [open, setOpen] = useState(false);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
   const dismissTimer = useRef<number | undefined>(undefined);
   const prevTaskRef = useRef<Task | null>(null);
 
@@ -138,14 +342,13 @@ export default function TaskBadge() {
     const existing = merged.get(task.id);
     merged.set(task.id, existing ? { ...task, ...existing } : task);
   }
-  const actives = Array.from(merged.values()).sort((a, b) => {
-    const aQueued = a.status === 'queued' ? 1 : 0;
-    const bQueued = b.status === 'queued' ? 1 : 0;
-    return aQueued - bQueued || a.id - b.id;
-  });
-  const running = actives.find((t) => t.status !== 'queued');
-  const queuedCount = actives.filter((t) => t.status === 'queued').length;
-  const focused = running ?? actives[0] ?? terminalTask ?? completedTasks[0] ?? null;
+  const allActives = Array.from(merged.values()).sort((a, b) => a.id - b.id);
+  const runningTasks = allActives.filter((t) => t.status !== 'queued');
+  const queuedTasks = allActives.filter((t) => t.status === 'queued');
+  const failedTasks = completedTasks.filter((t) => t.status === 'failed');
+  const succeededTasks = completedTasks.filter((t) => t.status !== 'failed');
+
+  const focused = runningTasks[0] ?? queuedTasks[0] ?? terminalTask ?? completedTasks[0] ?? null;
 
   const isFailed = focused?.status === 'failed';
   const isSucceeded = focused?.status === 'succeeded';
@@ -159,13 +362,15 @@ export default function TaskBadge() {
     : 'text-gray-400 dark:text-gray-500';
 
   const handleCancel = async (id: number) => {
+    setCancellingId(id);
     try {
       await cancelTask(id);
       if (task?.id === id) setTask(null);
       setActiveTasks(activeTasks.filter((t) => t.id !== id));
-      if (actives.length <= 1 && !terminalTask) setOpen(false);
     } catch {
       /* 静默 */
+    } finally {
+      setCancellingId(null);
     }
   };
 
@@ -175,8 +380,6 @@ export default function TaskBadge() {
     if (!replay) return null;
     return `/courses/${replay.key}?replay=${replay.id}`;
   }
-
-  const hasContent = actives.length > 0 || completedTasks.length > 0;
 
   return (
     <div className="relative flex items-center" onMouseLeave={() => setOpen(false)}>
@@ -207,149 +410,109 @@ export default function TaskBadge() {
             </svg>
           ) : `${ringProgress}`}
         </span>
-        {queuedCount > 0 && (
+        {(allActives.length > 0 || failedTasks.length > 0) && (
           <span className="absolute -top-0.5 -right-0.5 text-[8px] font-bold bg-amber-500 text-white rounded-full w-3.5 h-3.5 flex items-center justify-center">
-            {queuedCount}
+            {allActives.length + failedTasks.length}
           </span>
         )}
       </button>
       {open && (
         <div className="absolute right-0 top-full pt-2 z-50">
-          <div className="w-96 max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-lg p-4 space-y-4">
-            {!hasContent && (
-              <div className="text-center text-gray-400 dark:text-gray-500 text-sm py-8">
-                暂无任务记录
+          <div className="w-96 max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-lg p-4 space-y-3">
+            <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
+
+            <div className="space-y-2">
+              <div className="text-xs">
+                <span className={SECTION_TITLE_CLASS}>解析中</span>
               </div>
-            )}
-            {actives.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-gray-700 dark:text-gray-200">解析任务</span>
-                  <span className="text-gray-400 dark:text-gray-500">
-                    服务器端 - 进行中 {actives.length - queuedCount} / 正在排队 {queuedCount}
-                  </span>
-                </div>
-                <div className="text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-700/30 rounded-lg px-3 py-2">
-                  解析大约需要 10-20 分钟，完成后结果将自动展示
-                </div>
-                {actives.map((item) => {
-                  const itemActive = ACTIVE_STATUSES.has(item.status);
-                  const itemDetail = parseStepDetail(item.current_step);
-                  const url = getTaskUrl(item);
-                  return (
-                    <div key={item.id} className="flex items-start gap-2">
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          {url ? (
-                            <Link
-                              to={url}
-                              onClick={() => setOpen(false)}
-                              className="font-medium text-gray-700 dark:text-gray-200 truncate hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
-                              title={taskLabel(item)}
-                            >
-                              {taskLabel(item)}
-                            </Link>
-                          ) : (
-                            <span
-                              className="font-medium text-gray-700 dark:text-gray-200 truncate"
-                              title={taskLabel(item)}
-                            >
-                              {taskLabel(item)}
-                            </span>
-                          )}
-                          <span className="shrink-0 text-gray-400 dark:text-gray-500">
-                            {getStepLabel(item.status, item.current_step)}
-                            {item.status !== 'queued' ? ` ${item.progress}%` : ''}
-                            {itemDetail && itemActive ? ` · ${itemDetail}` : ''}
-                          </span>
-                        </div>
-                        <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
-                          <div
-                            className={`h-2 rounded-full transition-all duration-500 relative ${
-                              item.status === 'queued'
-                                ? 'bg-gray-400 dark:bg-gray-500'
-                                : 'bg-primary-500'
-                            }`}
-                            style={{ width: `${item.status === 'queued' ? 0 : item.progress}%` }}
-                          >
-                            {itemActive && item.status !== 'queued' && (
-                              <span className="absolute right-0 top-0 h-2 w-8 bg-gradient-to-r from-transparent to-white/50 animate-pulse" />
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      {itemActive && (
-                        <button
-                          onClick={() => handleCancel(item.id)}
-                          className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-gray-400 dark:text-gray-500 hover:text-danger-600 dark:hover:text-danger-500 transition-colors"
-                          title="取消任务"
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M18 6L6 18M6 6l12 12" />
-                          </svg>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+              {runningTasks.length > 0 ? (
+                runningTasks.map((item) => (
+                  <TaskItem
+                    key={item.id}
+                    item={item}
+                    url={getTaskUrl(item)}
+                    onCancel={handleCancel}
+                    cancellingId={cancellingId}
+                  />
+                ))
+              ) : (
+                <div className={EMPTY_TEXT_CLASS}>暂无进行中的任务</div>
+              )}
+              {failedTasks.length > 0 && failedTasks.map((item) => (
+                <FailedTaskItem
+                  key={item.id}
+                  item={item}
+                  url={getTaskUrl(item)}
+                  onRemove={removeCompletedTask}
+                />
+              ))}
+            </div>
+
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
+              <div className="text-xs">
+                <span className={SECTION_TITLE_CLASS}>排队中</span>
               </div>
-            )}
-            {completedTasks.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-gray-700 dark:text-gray-200">已完成任务</span>
+              {queuedTasks.length > 0 ? (
+                queuedTasks.map((item) => (
+                  <QueuedTaskItem
+                    key={item.id}
+                    item={item}
+                    url={getTaskUrl(item)}
+                    onCancel={handleCancel}
+                    cancellingId={cancellingId}
+                  />
+                ))
+              ) : (
+                <div className={EMPTY_TEXT_CLASS}>暂无排队中的任务</div>
+              )}
+            </div>
+
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className={SECTION_TITLE_CLASS}>已完成</span>
+                {succeededTasks.length > 0 && (
                   <button
-                    onClick={() => clearCompletedTasks()}
-                    className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+                    onClick={() => clearSucceededTasks()}
+                    className="px-1.5 py-0.5 rounded text-gray-400 dark:text-gray-500 hover:bg-danger-50 dark:hover:bg-danger-900/30 hover:text-danger-600 dark:hover:text-danger-400 transition-colors"
                   >
                     清除记录
                   </button>
-                </div>
-                {completedTasks.map((item) => {
-                  const itemSucceeded = item.status === 'succeeded';
-                  const itemFailed = item.status === 'failed';
-                  const url = getTaskUrl(item);
-                  const inner = (
-                    <>
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span
-                          className={`font-medium truncate ${
-                            itemSucceeded
-                              ? 'text-success-600 dark:text-success-500'
-                              : 'text-danger-600 dark:text-danger-500'
-                          }`}
-                          title={taskLabel(item)}
-                        >
-                          {taskLabel(item)}
-                        </span>
-                        <span className={`shrink-0 ${itemSucceeded ? 'text-success-500' : 'text-danger-500'}`}>
-                          {STATUS_LABEL[item.status] || item.status}
-                        </span>
-                      </div>
-                      {itemFailed && item.error_message && (
-                        <div className="text-xs text-danger-600 dark:text-danger-500 mt-0.5 truncate">
-                          {item.error_message}
-                        </div>
-                      )}
-                    </>
-                  );
-                  return url ? (
-                    <Link
-                      key={item.id}
-                      to={url}
-                      onClick={() => setOpen(false)}
-                      className="block px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors"
-                    >
-                      {inner}
-                    </Link>
-                  ) : (
-                    <div key={item.id} className="px-2 py-1.5">
-                      {inner}
-                    </div>
-                  );
-                })}
+                )}
               </div>
-            )}
+              {succeededTasks.length > 0 ? (
+                succeededTasks.map((item) => (
+                  <CompletedTaskItem
+                    key={item.id}
+                    item={item}
+                    url={getTaskUrl(item)}
+                  />
+                ))
+              ) : (
+                <div className={EMPTY_TEXT_CLASS}>暂无已完成的任务</div>
+              )}
+            </div>
+
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-3">
+              <label className="flex items-center justify-between text-xs cursor-pointer">
+                <span className="text-gray-600 dark:text-gray-300">播放回放时自动开始解析</span>
+                <button
+                  onClick={() => setAutoParse(!autoParse)}
+                  className={`relative w-9 h-5 rounded-full transition-colors ${
+                    autoParse
+                      ? 'bg-primary-500'
+                      : 'bg-gray-300 dark:bg-gray-600'
+                  }`}
+                  role="switch"
+                  aria-checked={autoParse}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+                      autoParse ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </label>
+            </div>
           </div>
         </div>
       )}

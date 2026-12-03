@@ -43,6 +43,7 @@ export interface Task {
   retry_count: number;
   course_title?: string | null;
   teach_time_str?: string | null;
+  queue_position?: number | null;
 }
 
 export interface Transcript {

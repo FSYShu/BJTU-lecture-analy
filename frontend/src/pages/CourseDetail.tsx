@@ -8,7 +8,7 @@ import MindmapView from '@/components/Mindmap';
 import CourseSidebar from '@/components/CourseSidebar';
 import { getCourse, fetchReplays, parseReplay, fetchReplayStream } from '@/api/courses';
 import { getLectureOverview, listTranscripts } from '@/api';
-import { getTask } from '@/api/tasks';
+import { getTask, cancelTask } from '@/api/tasks';
 import { useTaskWatcher } from '@/hooks/useTask';
 import { toast } from '@/store/toast';
 import { useTaskStore } from '@/store/task';
@@ -41,10 +41,13 @@ export default function CourseDetail() {
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [loadingStream, setLoadingStream] = useState<number | null>(null);
   const [parseStarting, setParseStarting] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+
   const [splitRatio, setSplitRatio] = useState(0.66);
   const splitDragging = useRef(false);
   const setTask = useTaskStore((s) => s.setTask);
-  const parseQueueRef = useRef<Replay[]>([]);
+  const autoParse = useTaskStore((s) => s.autoParse);
+
 
   const courseRef = useRef<Course | null>(null);
   const replaysRef = useRef<Replay[]>([]);
@@ -104,7 +107,6 @@ export default function CourseDetail() {
 
   /** 发起解析：调 parseReplay 后写入全局 task store 并订阅。 */
   const startParse = async (r: Replay, force = false) => {
-    useTaskStore.getState().removeParseQueue(r.id);
     setParseStarting(true);
     try {
       const res: Task = await parseReplay(courseKey, r.id, force);
@@ -119,17 +121,24 @@ export default function CourseDetail() {
     }
   };
 
-  /** 入队解析：当前无任务在跑则立即解析，否则排队等终态后触发。 */
-  const enqueueParse = (r: Replay, force = false) => {
-    const current = useTaskStore.getState().task;
-    const running = current != null && ACTIVE_STATUSES.has(current.status);
-    if (running && !force) {
-      if (!parseQueueRef.current.some((q) => q.id === r.id)) {
-        parseQueueRef.current.push(r);
-        useTaskStore.getState().addParseQueue(r.id);
-      }
-      return;
+  /** 取消当前解析任务（乐观更新：先清除 UI，再异步调 API）。 */
+  const handleCancelParse = async () => {
+    const t = useTaskStore.getState().task;
+    if (!t) return;
+    setTask(null);
+    setActiveTaskId(null);
+    useTaskStore.getState().setActiveTasks(
+      useTaskStore.getState().activeTasks.filter((at) => at.id !== t.id),
+    );
+    try {
+      await cancelTask(t.id);
+    } catch {
+      /* 静默 */
     }
+  };
+
+  /** 入队解析：直接调后端，后端管理排队（返回 queued 状态）。 */
+  const enqueueParse = (r: Replay, force = false) => {
     if (!force) {
       const lid = r.lecture_id;
       if (lid) {
@@ -178,8 +187,7 @@ export default function CourseDetail() {
       if (t.status !== 'succeeded' && t.error_code !== 'CANCELLED') {
         toast.error(t.error_message || '解析失败');
       }
-      const next = parseQueueRef.current.shift();
-      if (next) void startParse(next);
+
     },
   });
 
@@ -222,8 +230,7 @@ export default function CourseDetail() {
     setLoadingReplays(true);
      
     setTask(null);
-    parseQueueRef.current = [];
-    useTaskStore.getState().clearParseQueue();
+
 
     const restoredSec = loadCurrentSec(courseKey);
     setCurrentSec(restoredSec);
@@ -310,11 +317,7 @@ export default function CourseDetail() {
             if (cancelled) return;
             const latest = overview?.task ?? null;
             watchTask(latest);
-            const hasResult = (overview?.keypoints?.length ?? 0) > 0 || !!overview?.summary || !!overview?.mindmap;
-            const isActive = latest && ACTIVE_STATUSES.has(latest.status);
-            if (!isActive && !hasResult) {
-              enqueueParse(first);
-            }
+
           }
         }
       })
@@ -361,6 +364,35 @@ export default function CourseDetail() {
     }
   }, [courseKey]);
 
+  const handlePlayerPlay = useCallback(() => {
+    setIsPlaying(true);
+    if (!autoParse) return;
+    const r = replays.find((rp) => rp.id === selectedReplayId);
+    if (!r || !r.lecture_id) return;
+    const current = useTaskStore.getState().task;
+    const isActive = current != null && ACTIVE_STATUSES.has(current.status) && current.lecture_id === r.lecture_id;
+    if (isActive) return;
+    const hasResult = keypoints.length > 0 || !!summary || !!mindmap;
+    if (hasResult) return;
+    enqueueParse(r);
+  }, [autoParse, selectedReplayId, replays, keypoints, summary, mindmap]);
+
+  const handlePlayerPause = useCallback(() => {
+    setIsPlaying(false);
+  }, []);
+
+  useEffect(() => {
+    if (!autoParse || !isPlaying) return;
+    const r = replays.find((rp) => rp.id === selectedReplayId);
+    if (!r || !r.lecture_id) return;
+    const current = useTaskStore.getState().task;
+    const isActive = current != null && ACTIVE_STATUSES.has(current.status) && current.lecture_id === r.lecture_id;
+    if (isActive) return;
+    const hasResult = keypoints.length > 0 || !!summary || !!mindmap;
+    if (hasResult) return;
+    enqueueParse(r);
+  }, [autoParse, isPlaying]);
+
   // 点击回放项：加载视频 + 对应 AI 解析
   const handleSelectReplay = async (r: Replay) => {
     if (loadingStream !== null) return;
@@ -397,11 +429,7 @@ export default function CourseDetail() {
       } else {
         setTask(null);
       }
-      const hasResult = (overview?.keypoints?.length ?? 0) > 0 || !!overview?.summary || !!overview?.mindmap;
-      const isActive = latest && ACTIVE_STATUSES.has(latest.status);
-      if (!isActive && !hasResult) {
-        enqueueParse(r);
-      }
+
     } else {
       setTranscripts([]);
       setKeypoints([]);
@@ -461,7 +489,7 @@ export default function CourseDetail() {
   return (
     <SeekContext.Provider value={seek}>
       <div className="flex gap-6 h-full overflow-hidden">
-        <CourseSidebar selectedReplayId={selectedReplayId} expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} replays={replays} />
+        <CourseSidebar selectedReplayId={selectedReplayId} expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} replays={replays} courseLoading={loadingReplays} />
         <div className="flex-1 min-w-0 space-y-6 py-6 pr-6 overflow-y-auto">
         <div className="flex items-center gap-4 min-w-0">
           {!course ? (
@@ -475,21 +503,33 @@ export default function CourseDetail() {
               <h1 className="text-2xl font-bold truncate">{course?.title ?? '课程详情'}</h1>
               {course && (
                 <span className="text-sm text-gray-500 dark:text-gray-400 shrink-0">
-                  {course.teacher_name} · {course.session_label}
+                  {course.teacher_name}
                 </span>
               )}
               <button
                 onClick={() => {
-                  const r = replays.find((rp) => rp.id === selectedReplayId);
-                  if (r) enqueueParse(r, hasParseResult);
+                  if (isCurrentReplayParsing) {
+                    handleCancelParse();
+                  } else {
+                    const r = replays.find((rp) => rp.id === selectedReplayId);
+                    if (r) enqueueParse(r, hasParseResult);
+                  }
                 }}
-                disabled={!selectedReplayId || parseStarting || isCurrentReplayParsing}
-                className="ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50 disabled:opacity-40 transition-colors"
-                title={hasParseResult ? "重新生成 AI 解析" : "生成 AI 解析"}
+                disabled={!selectedReplayId || parseStarting}
+                className={`ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-40 ${
+                  isCurrentReplayParsing
+                    ? 'bg-danger-50 dark:bg-danger-900/30 text-danger-600 dark:text-danger-300 hover:bg-danger-100 dark:hover:bg-danger-900/50'
+                    : 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50'
+                }`}
+                title={isCurrentReplayParsing ? "取消解析" : hasParseResult ? "重新生成 AI 解析" : "生成 AI 解析"}
               >
                 {parseStarting ? (
                   <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                  </svg>
+                ) : isCurrentReplayParsing ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="6" y="6" width="12" height="12" rx="2" />
                   </svg>
                 ) : hasParseResult ? (
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -499,7 +539,7 @@ export default function CourseDetail() {
                     <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
                   </svg>
                 ) : null}
-                {parseStarting ? '提交中...' : hasParseResult ? '重新生成' : '生成'}
+                {parseStarting ? '任务创建中...' : isCurrentReplayParsing ? '取消解析' : hasParseResult ? '重新生成' : '生成'}
               </button>
             </>
           )}
@@ -523,7 +563,7 @@ export default function CourseDetail() {
               </div>
             ) : (
               <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-800" style={{ colorScheme: 'light' }}>
-                <Player src={videoUrl} transcripts={transcripts} loading={false} initialTime={currentSec} onTimeUpdate={handleTimeUpdate} onSeekReady={(s) => setSeek(() => s)} />
+                <Player src={videoUrl} transcripts={transcripts} loading={false} initialTime={currentSec} onTimeUpdate={handleTimeUpdate} onSeekReady={(s) => setSeek(() => s)} onPlay={handlePlayerPlay} onPause={handlePlayerPause} />
               </div>
             )}
             {isLoading ? (

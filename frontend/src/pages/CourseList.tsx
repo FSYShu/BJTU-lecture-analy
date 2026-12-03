@@ -84,7 +84,7 @@ export default function CourseList() {
   useEffect(() => {
     load();
     const doSync = !sessionStorage.getItem('coursesSynced');
-    if (doSync) {
+    if (doSync && user) {
       syncCourses()
         .then(() => {
           sessionStorage.setItem('coursesSynced', '1');
@@ -92,7 +92,7 @@ export default function CourseList() {
         })
         .catch(() => toast.error('同步课程失败'));
     }
-  }, [load, refresh]);
+  }, [load, refresh, user]);
 
   const totalReplays = useMemo(
     () => Object.values(replayCounts).reduce((sum, n) => sum + n, 0),

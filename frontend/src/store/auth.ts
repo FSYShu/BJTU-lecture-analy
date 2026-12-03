@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { User } from '@/types';
+import { useTaskStore } from '@/store/task';
 
 interface AuthState {
   user: User | null;
@@ -28,6 +29,11 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('task-store');
+    useTaskStore.getState().setTask(null);
+    useTaskStore.getState().setActiveTasks([]);
+
+    useTaskStore.getState().clearSucceededTasks();
     set({ user: null, token: null });
   },
 }));
