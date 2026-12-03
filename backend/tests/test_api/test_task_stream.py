@@ -14,7 +14,7 @@ from app.services.task_stream import task_events
 
 
 def _make_task(db) -> ParseTask:
-    course = Course(title="SSE 测试课", video_url="https://example.com/c.m3u8", source="manual")
+    course = Course(title="SSE 测试课", source="manual")
     db.add(course)
     db.flush()
     task = ParseTask(course_id=course.id, status="queued", progress=0, current_step="queued")

@@ -70,12 +70,11 @@
 | --- | --- |
 | `PLATFORM_BASE_URL` | 北交大课程平台 API 根 |
 | `PLATFORM_CAS_LOGIN_URL` | SSO 登录入口（`mis.bjtu.edu.cn`，重定向到 `sso.bjtu.edu.cn`）|
-| `PLATFORM_USERNAME` | 后台自动登录用户名（pipeline 中 cas_login 使用）|
+| `PLATFORM_USERNAME` | 后台自动登录用户名（pipeline 中 sso_login 使用）|
 | `PLATFORM_PASSWORD` | 后台自动登录密码 |
 | `PLATFORM_VIDEO_FORMATS` | 优先下载格式（mp4,flv,hls）|
 | `PLATFORM_REQUEST_TIMEOUT` | 平台 API 请求超时（秒）|
-| `PLATFORM_CAPTCHA_MODE` | 验证码模式：manual（人工输入）/ playwright（自动识别），CAS 回退时使用 |
-| `PLATFORM_COOKIE_TTL` | SSO/CAS Cookie 有效期（秒），过期自动重新登录 |
+| `PLATFORM_COOKIE_TTL` | SSO Cookie 有效期（秒），过期自动重新登录 |
 
 > SSO 用户名/密码不在此配置，由用户在前端登录页手动输入，通过 API 传给后端 `sso_login(username, password)`。`PLATFORM_USERNAME`/`PLATFORM_PASSWORD` 仅用于后台 pipeline 自动登录。
 

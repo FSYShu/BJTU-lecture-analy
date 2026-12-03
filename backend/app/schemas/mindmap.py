@@ -8,7 +8,7 @@ class MindmapOut(BaseModel):
     id: int
     root_topic: str
     nodes: str
-    ai_generated: bool
+
     source_model: str | None = None
     generated_at: datetime
 

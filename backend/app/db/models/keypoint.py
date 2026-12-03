@@ -1,7 +1,7 @@
 """重点时间点表。对应 docs/04-data-model.md §6，FR-04。"""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -26,7 +26,7 @@ class Keypoint(Base):
     category: Mapped[str] = mapped_column(String(24))
     summary: Mapped[str | None] = mapped_column(Text)
     timestamp_sec: Mapped[float] = mapped_column(Float, nullable=False)
-    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+
     source_model: Mapped[str | None] = mapped_column(String(64))
     source_transcript_ids: Mapped[str | None] = mapped_column(Text)
-    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")

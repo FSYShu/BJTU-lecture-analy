@@ -60,7 +60,7 @@ def _student(db: Session, username: str = "student1") -> User:
 def _make_course(db: Session, **over) -> Course:
     data = {
         "title": "操作系统",
-        "video_url": "http://example.com/v.mp4",
+
         "source": "manual",
         "teacher_name": "王老师",
     }
@@ -75,11 +75,11 @@ def _make_course(db: Session, **over) -> Course:
 def _platform_course(db: Session, **over) -> Course:
     data = {
         "title": "数据结构",
-        "video_url": "",
+
         "source": "platform",
         "platform_course_id": "2026001",
         "course_num": "M1001",
-        "fz_id": "20260101",
+        "fz_id": "01",
         "platform_c_id": 8801,
     }
     data.update(over)
@@ -110,8 +110,8 @@ def _make_task(db: Session, course_id: int, status: str = "queued", **over) -> P
     return task
 
 
-def _grant(db: Session, course_id: int, user_id: int, granted_by: int, valid_until=None):
-    return authorization_service.grant(db, course_id, user_id, granted_by, valid_until)
+def _grant(db: Session, course_id: int, user_id: int, granted_by: int):
+    return authorization_service.grant(db, course_id, user_id, granted_by)
 
 
 def _stub_worker(monkeypatch) -> None:
@@ -286,16 +286,6 @@ class TestCourses:
         resp = client.get(f"{BASE}/courses", headers=_headers(token))
         assert resp.json() == []
 
-    def test_list_courses_student_expired_grant(self, client, db):
-        """TC-C-05 授权已过期（valid_until < now）学生不应再看到课程。"""
-        teacher = _teacher(db)
-        student = _student(db)
-        course = _make_course(db)
-        _grant(db, course.id, student.id, teacher.id, valid_until=datetime.now(timezone.utc) - timedelta(seconds=1))
-        token = _login(client, "student1", "pw123456")
-        resp = client.get(f"{BASE}/courses", headers=_headers(token))
-        assert resp.status_code == 200
-        assert resp.json() == []
 
     def test_list_courses_unauthenticated(self, client):
         """TC-C-06 未登录访问课程列表返回 401。"""
@@ -348,13 +338,12 @@ class TestCourses:
         token = _login(client, "teacher1", "pw123456")
         resp = client.post(
             f"{BASE}/courses/import",
-            json={"title": "计算机网络", "video_url": "http://example.com/cn.mp4", "duration_sec": 3600},
+            json={"title": "计算机网络", "video_url": "http://example.com/cn.mp4"},
             headers=_headers(token),
         )
         assert resp.status_code == 201
         body = resp.json()
         assert body["source"] == "manual"
-        assert body["duration_sec"] == 3600
 
     def test_import_course_missing_title(self, client, db):
         """TC-C-13 缺少必填 title 返回 422。"""
@@ -379,16 +368,6 @@ class TestCourses:
         )
         assert resp.status_code == 422
 
-    def test_import_course_negative_duration(self, client, db):
-        """TC-C-16 duration_sec 为负数（边界：-1）应返回 422。"""
-        _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
-        resp = client.post(
-            f"{BASE}/courses/import",
-            json={"title": "x", "video_url": "http://x/v.mp4", "duration_sec": -1},
-            headers=_headers(token),
-        )
-        assert resp.status_code == 422
 
     def test_import_course_unauthenticated(self, client):
         """TC-C-17 未登录导入课程返回 401。"""
@@ -401,7 +380,7 @@ class TestCourses:
         monkeypatch.setattr(settings, "platform_base_url", "http://platform.test")
         _stub_worker(monkeypatch)
         _teacher(db)
-        _platform_course(db, video_url="http://x/v.mp4")
+        _platform_course(db)
         token = _login(client, "teacher1", "pw123456")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code == 400
@@ -423,7 +402,8 @@ class TestCourses:
         _enable_ai(monkeypatch)
         _stub_worker(monkeypatch)
         _teacher(db)
-        _platform_course(db, video_url="http://x/v.mp4")
+        course = _platform_course(db)
+        _make_lecture(db, course.id, video_url="http://x/v.mp4")
         token = _login(client, "teacher1", "pw123456")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code == 201
@@ -444,7 +424,7 @@ class TestCourses:
         _stub_worker(monkeypatch)
         _teacher(db)
         _student(db)
-        _platform_course(db, video_url="http://x/v.mp4")
+        _platform_course(db)
         token = _login(client, "student1", "pw123456")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code in (403, 404)
@@ -510,22 +490,21 @@ class TestTasks:
         assert resp.status_code == 404
 
     def test_retry_failed_task(self, client, db, monkeypatch):
-        """TC-T-08 重试失败任务成功：retry_count+1、指向父任务、继承缓存路径。"""
+        """TC-T-08 重试失败任务成功：retry_count+1、原任务被重置、audio_cache_path 保留。"""
         _enable_ai(monkeypatch)
         _stub_worker(monkeypatch)
         _teacher(db)
         course = _make_course(db)
-        task = _make_task(db, course.id, status="failed", video_cache_path="/v.mp4", audio_cache_path="/a.wav")
+        task = _make_task(db, course.id, status="failed", audio_cache_path="/a.flac")
         token = _login(client, "teacher1", "pw123456")
         resp = client.post(f"{BASE}/tasks/{task.id}/retry", headers=_headers(token))
-        assert resp.status_code == 201
+        assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "queued"
         assert body["retry_count"] == 1
-        new_task = db.get(ParseTask, body["id"])
-        assert new_task.parent_task_id == task.id
-        assert new_task.video_cache_path == "/v.mp4"
-        assert new_task.audio_cache_path == "/a.wav"
+        assert body["id"] == task.id
+        retried = db.get(ParseTask, body["id"])
+        assert retried.audio_cache_path == "/a.flac"
 
     def test_retry_succeeded_task(self, client, db, monkeypatch):
         """TC-T-09 重试已成功任务返回 422 TASK_NOT_RETRYABLE。"""
@@ -836,44 +815,6 @@ class TestAdmin:
         assert len(body) == 1
         assert body[0]["error_code"] == "ASR_FAIL"
 
-    def test_grant_future_valid_until(self, client, db):
-        """TC-M-08 授权有效期在未来：学生可访问。"""
-        teacher = _teacher(db)
-        student = _student(db)
-        course = _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
-        client.post(
-            f"{BASE}/admin/authorizations",
-            json={
-                "course_id": course.id,
-                "user_id": student.id,
-                "valid_until": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
-            },
-            headers=_headers(token),
-        )
-        stoken = _login(client, "student1", "pw123456")
-        resp = client.get(f"{BASE}/courses/{course.id}/transcripts", headers=_headers(stoken))
-        assert resp.status_code == 200
-
-    def test_grant_expired_valid_until(self, client, db):
-        """TC-M-09 授权有效期已过：学生访问应返回 403 课程授权已过期。"""
-        teacher = _teacher(db)
-        student = _student(db)
-        course = _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
-        client.post(
-            f"{BASE}/admin/authorizations",
-            json={
-                "course_id": course.id,
-                "user_id": student.id,
-                "valid_until": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
-            },
-            headers=_headers(token),
-        )
-        stoken = _login(client, "student1", "pw123456")
-        resp = client.get(f"{BASE}/courses/{course.id}/transcripts", headers=_headers(stoken))
-        assert resp.status_code == 403
-
 
 class TestPlatform:
     def test_sso_login_new_user(self, client, db, monkeypatch):
@@ -1071,7 +1012,8 @@ class TestBlackboxFailures:
         monkeypatch.setattr(platform_api, "parse_worker_run", fake_worker)
 
         _teacher(db)
-        course = _make_course(db, video_url="http://broken/v.m3u8")
+        course = _make_course(db)
+        _make_lecture(db, course.id, video_url="http://broken/v.m3u8")
         token = _login(client, "teacher1", "pw123456")
         resp = client.post(f"{BASE}/courses/{course.id}/parse", headers=_headers(token))
         assert resp.status_code == 201
@@ -1085,7 +1027,7 @@ class TestBlackboxFailures:
         assert "音频提取失败" in body["error_message"]
 
     def test_asr_failure_then_retry_preserves_history(self, client, db, monkeypatch, engine):
-        """TC-B-04 ASR 服务异常时任务标记 failed（ASR_ERROR），重试生成新任务且历史保留。"""
+        """TC-B-04 ASR 服务异常时任务标记 failed（ASR_ERROR），重试重置原任务。"""
         _enable_ai(monkeypatch)
         self._patch_session_local(monkeypatch, engine)
 
@@ -1103,7 +1045,8 @@ class TestBlackboxFailures:
         monkeypatch.setattr(platform_api, "parse_worker_run", fake_worker)
 
         _teacher(db)
-        course = _make_course(db, video_url="http://example.com/v.mp4")
+        course = _make_course(db)
+        _make_lecture(db, course.id, video_url="http://example.com/v.mp4")
         token = _login(client, "teacher1", "pw123456")
 
         resp = client.post(f"{BASE}/courses/{course.id}/parse", headers=_headers(token))
@@ -1118,15 +1061,12 @@ class TestBlackboxFailures:
         assert "ASR 转写失败" in body["error_message"]
 
         resp = client.post(f"{BASE}/tasks/{original_task_id}/retry", headers=_headers(token))
-        assert resp.status_code == 201
-        new_task = resp.json()
-        assert new_task["status"] == "queued"
-        assert new_task["retry_count"] == 1
-        assert new_task["parent_task_id"] == original_task_id
+        assert resp.status_code == 200
+        retried = resp.json()
+        assert retried["id"] == original_task_id
+        assert retried["status"] == "queued"
+        assert retried["retry_count"] == 1
 
         resp = client.get(f"{BASE}/tasks/{original_task_id}", headers=_headers(token))
-        assert resp.json()["status"] == "failed"
-
-        resp = client.get(f"{BASE}/tasks/{new_task['id']}", headers=_headers(token))
         assert resp.json()["status"] == "failed"
         assert resp.json()["error_code"] == "ASR_ERROR"

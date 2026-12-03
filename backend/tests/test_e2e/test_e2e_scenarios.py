@@ -75,21 +75,20 @@ def _stub_worker_success(monkeypatch):
 
             s.add_all([
                 Transcript(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=0,
-                           text="今天讲操作系统进程管理", start_sec=0.0, end_sec=5.0, ai_generated=True),
+                           text="今天讲操作系统进程管理", start_sec=0.0, end_sec=5.0),
                 Transcript(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=1,
-                           text="进程是程序的一次执行", start_sec=5.0, end_sec=10.0, ai_generated=True),
+                           text="进程是程序的一次执行", start_sec=5.0, end_sec=10.0),
             ])
             s.add(Keypoint(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=0,
-                           title="进程与线程", category="concept", timestamp_sec=120.0, ai_generated=True))
+                           title="进程与线程", category="concept", timestamp_sec=120.0))
             s.add(Summary(task_id=task_id, course_id=course_id, lecture_id=lecture_id,
-                          overview="本讲介绍进程管理", ai_generated=True))
+                          overview="本讲介绍进程管理"))
             s.add(Mindmap(task_id=task_id, course_id=course_id, lecture_id=lecture_id,
-                          root_topic="进程管理", nodes='[{"module":"进程","knowledge_points":[{"name":"进程概念"}]}]',
-                          ai_generated=True))
+                          root_topic="进程管理", nodes='[{"module":"进程","knowledge_points":[{"name":"进程概念"}]}]'))
             s.commit()
             task_service.update_status(s, task_id, "succeeded", 100, "done")
-            from datetime import datetime, timezone
-            task.finished_at = datetime.now(timezone.utc)
+            from datetime import datetime
+            task.finished_at = datetime.now()
             s.commit()
         finally:
             s.close()
@@ -134,8 +133,8 @@ class TestE2E01StudentFullJourney:
         student.platform_cookies = json.dumps([{"name": "SESSION", "value": "abc"}])
         db.commit()
 
-        course = Course(title="操作系统", video_url="http://x/v.m3u8", source="platform",
-                        course_num="OS101", fz_id="20260101", platform_c_id=8801,
+        course = Course(title="操作系统", source="platform",
+                        course_num="OS101", fz_id="01", platform_c_id=8801,
                         teacher_name="王老师", platform_course_id="2026001")
         db.add(course)
         db.commit()
@@ -147,7 +146,7 @@ class TestE2E01StudentFullJourney:
         db.commit()
         db.refresh(lecture)
 
-        authorization_service.grant(db, course.id, student.id, teacher.id, valid_until=None)
+        authorization_service.grant(db, course.id, student.id, teacher.id)
 
         async def fake_fetch_replays(cookies, c_id):
             return [{"id": 9001, "teachTimeStr": "2026-03-01", "classRoom": "A101",
@@ -220,11 +219,16 @@ class TestE2E02FailureAndRecovery:
 
         teacher = create_user(db, "teacher1", "pw123456", role="teacher", display_name="教师")
 
-        course = Course(title="数据结构", video_url="http://broken/v.m3u8", source="manual",
+        course = Course(title="数据结构", source="manual",
                         teacher_name="李老师")
         db.add(course)
         db.commit()
         db.refresh(course)
+
+        lecture = Lecture(course_id=course.id, platform_replay_id=f"manual_{course.id}",
+                          video_url="http://broken/v.m3u8")
+        db.add(lecture)
+        db.commit()
 
         token = _login(client, "teacher1", "pw123456")
 
@@ -244,18 +248,15 @@ class TestE2E02FailureAndRecovery:
         _stub_worker_success(monkeypatch)
 
         resp = client.post(f"{BASE}/tasks/{original_task_id}/retry", headers=_headers(token))
-        assert resp.status_code == 201
-        new_task = resp.json()
-        assert new_task["status"] == "queued"
-        assert new_task["retry_count"] == 1
-        assert new_task["parent_task_id"] == original_task_id
-
-        resp = client.get(f"{BASE}/tasks/{new_task['id']}", headers=_headers(token))
         assert resp.status_code == 200
-        assert resp.json()["status"] == "succeeded"
+        retried = resp.json()
+        assert retried["id"] == original_task_id
+        assert retried["status"] == "queued"
+        assert retried["retry_count"] == 1
 
         resp = client.get(f"{BASE}/tasks/{original_task_id}", headers=_headers(token))
-        assert resp.json()["status"] == "failed"
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "succeeded"
 
 
 # ============================================================================ #
@@ -274,8 +275,8 @@ class TestE2E03UnauthorizedAccess:
         student_a = create_user(db, "student_a", "pw123456", role="student", display_name="学生A")
         student_b = create_user(db, "student_b", "pw123456", role="student", display_name="学生B")
 
-        course_a = Course(title="课程A", video_url="http://x/a.m3u8", source="manual",
-                          course_num="CA101", fz_id="20260101", teacher_name="王老师")
+        course_a = Course(title="课程A", source="manual",
+                          course_num="CA101", fz_id="01", teacher_name="王老师")
         db.add(course_a)
         db.commit()
         db.refresh(course_a)
@@ -286,7 +287,7 @@ class TestE2E03UnauthorizedAccess:
         db.commit()
         db.refresh(lecture_a)
 
-        authorization_service.grant(db, course_a.id, student_a.id, teacher.id, valid_until=None)
+        authorization_service.grant(db, course_a.id, student_a.id, teacher.id)
 
         token_b = _login(client, "student_b", "pw123456")
 

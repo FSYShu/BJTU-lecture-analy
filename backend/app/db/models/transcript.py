@@ -1,7 +1,7 @@
 """转写字幕表。对应 docs/04-data-model.md §5，FR-03，句级时间戳。"""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -19,8 +19,8 @@ class Transcript(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     start_sec: Mapped[float] = mapped_column(Float, nullable=False)
     end_sec: Mapped[float] = mapped_column(Float, nullable=False)
-    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+
     source_model: Mapped[str | None] = mapped_column(String(64))
-    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")
     revised_text: Mapped[str | None] = mapped_column(Text)
     revised_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))

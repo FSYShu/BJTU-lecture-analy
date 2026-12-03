@@ -7,8 +7,8 @@
     # HLS URL
     python scripts/test_pipeline_local.py "https://example.com/playlist.m3u8"
 
-    # 跳过音频提取，直接用已有 wav
-    python scripts/test_pipeline_local.py --wav storage/audios/5.wav
+    # 跳过音频提取，直接用已有 flac
+    python scripts/test_pipeline_local.py --flac storage/audios/5.flac
 
     # 只跑 ASR 不跑 LLM
     python scripts/test_pipeline_local.py path/to/video.ts --no-llm
@@ -55,7 +55,7 @@ def _llm_mindmap(text: str, course_title: str) -> dict:
 
 
 def extract_audio(source: str, out_path: str) -> str:
-    """用 ffmpeg 从视频文件或 HLS URL 提取音频 → 16kHz 单声道 WAV。"""
+    """用 ffmpeg 从视频文件或 HLS URL 提取音频 → 16kHz 单声道 FLAC。"""
     import ffmpeg
 
     out = Path(out_path)
@@ -68,7 +68,7 @@ def extract_audio(source: str, out_path: str) -> str:
     (
         ffmpeg.input(source, **input_kwargs)
         .audio
-        .output(str(out), acodec="pcm_s16le", ar="16000", ac=1)
+        .output(str(out), acodec="flac", ar="16000", ac=1, compression_level=8)
         .overwrite_output()
         .global_args("-loglevel", "warning")
         .run()
@@ -161,7 +161,7 @@ def run_llm(transcripts: list[dict], course_title: str = "测试课程", out_dir
 def main():
     parser = argparse.ArgumentParser(description="本地测试解析流程")
     parser.add_argument("source", nargs="?", help="视频文件路径或 HLS URL")
-    parser.add_argument("--wav", help="直接使用已有 WAV 文件，跳过音频提取")
+    parser.add_argument("--flac", help="直接使用已有 FLAC 文件，跳过音频提取")
     parser.add_argument("--no-llm", action="store_true", help="只跑 ASR，不跑 LLM")
     parser.add_argument("--no-asr", action="store_true", help="跳过 ASR（需配合 --transcripts）")
     parser.add_argument("--transcripts", help="已有转写 JSON 文件，跳过 ASR")
@@ -172,13 +172,13 @@ def main():
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    audio_path = args.wav
+    audio_path = args.flac
 
     # Step 1: 提取音频
     if not audio_path and not args.transcripts:
         if not args.source:
-            parser.error("需要提供 source 或 --wav 或 --transcripts")
-        audio_path = str(out_dir / "audio.wav")
+            parser.error("需要提供 source 或 --flac 或 --transcripts")
+        audio_path = str(out_dir / "audio.flac")
         extract_audio(args.source, audio_path)
 
     # Step 2: ASR 转写

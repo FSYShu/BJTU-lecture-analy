@@ -28,7 +28,7 @@ def test_parse_vtt_basic():
     first = sentences[0]
     assert first["start_sec"] == 0.0
     assert first["end_sec"] == 3.5
-    assert first["ai_generated"] is False
+
     assert first["source_model"] == "platform-vtt"
 
 
@@ -79,7 +79,7 @@ def test_map_zsd_infers_category_and_drops_out_of_range():
     assert by_title["考试常考点"]["category"] == "exam_point"
     assert by_title["例题：方波展开"]["category"] == "example"
     assert by_title["只有 sfm 字段"]["timestamp_sec"] == 65.0
-    assert by_title["课程介绍"]["ai_generated"] is False
+
     assert by_title["课程介绍"]["source_model"] == "platform-zsd"
     assert "越界知识点" not in by_title
 
@@ -87,17 +87,16 @@ def test_map_zsd_infers_category_and_drops_out_of_range():
 def test_align_keypoints_prefers_platform_within_tolerance():
     platform = [{
         "title": "傅里叶系数公式", "category": "formula", "summary": None,
-        "timestamp_sec": 21.0, "ai_generated": False, "source_model": "platform-zsd",
+        "timestamp_sec": 21.0, "source_model": "platform-zsd",
     }]
     ai = [
-        {"title": "傅里叶系数", "category": "formula", "summary": "重复", "timestamp_sec": 21.5, "ai_generated": True},
-        {"title": "Parseval 定理", "category": "exam_point", "summary": "补充", "timestamp_sec": 45.5, "ai_generated": True},
+        {"title": "傅里叶系数", "category": "formula", "summary": "重复", "timestamp_sec": 21.5},
+        {"title": "Parseval 定理", "category": "exam_point", "summary": "补充", "timestamp_sec": 45.5},
     ]
 
     merged = platform_assets.align_keypoints(ai, platform, tolerance_sec=2)
     assert [item["title"] for item in merged] == ["傅里叶系数公式", "Parseval 定理"]
     assert [item["seq_index"] for item in merged] == [0, 1]
-    assert merged[0]["ai_generated"] is False
 
 
 def test_align_keypoints_without_platform_keeps_sorted_ai():
@@ -108,4 +107,4 @@ def test_align_keypoints_without_platform_keeps_sorted_ai():
     merged = platform_assets.align_keypoints(ai, [])
     assert [item["title"] for item in merged] == ["前", "后"]
     assert [item["seq_index"] for item in merged] == [0, 1]
-    assert all(item["ai_generated"] is True for item in merged)
+

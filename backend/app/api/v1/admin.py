@@ -1,5 +1,5 @@
 """教师/管理员：授权管理与异常处理。P0-09/14，FR-13。"""
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -16,7 +16,6 @@ router = APIRouter()
 class GrantIn(BaseModel):
     course_id: int
     user_id: str
-    valid_until: datetime | None = None
 
 
 @router.get("/authorizations")
@@ -35,7 +34,6 @@ def list_authorizations(admin: User = Depends(require_role("teacher", "admin")),
             "user_id": a.user_id,
             "course_title": title,
             "student_name": user_id,
-            "is_revoked": a.is_revoked,
             "created_at": a.created_at.isoformat() if a.created_at else None,
         }
         for a, title, user_id in rows
@@ -44,14 +42,14 @@ def list_authorizations(admin: User = Depends(require_role("teacher", "admin")),
 
 @router.post("/authorizations", status_code=201)
 def grant(body: GrantIn, admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> dict:
-    auth = authorization_service.grant(db, body.course_id, body.user_id, admin.user_id, body.valid_until)
+    auth = authorization_service.grant(db, body.course_id, body.user_id, admin.user_id)
     return {"id": auth.id, "course_id": auth.course_id, "user_id": auth.user_id}
 
 
 @router.post("/authorizations/{auth_id}/revoke")
 def revoke(auth_id: int, admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> dict:
     authorization_service.revoke(db, auth_id)
-    return {"id": auth_id, "is_revoked": True}
+    return {"id": auth_id}
 
 
 @router.get("/tasks/failed", response_model=list[dict])

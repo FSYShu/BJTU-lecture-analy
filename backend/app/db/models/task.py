@@ -1,7 +1,7 @@
 """解析任务表。对应 docs/04-data-model.md §4，FR-07/14。"""
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -26,9 +26,8 @@ class ParseTask(Base):
     error_code: Mapped[str | None] = mapped_column(String(48))
     error_message: Mapped[str | None] = mapped_column(String(512))
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
-    parent_task_id: Mapped[int | None] = mapped_column(ForeignKey("parse_tasks.id"))
-    video_cache_path: Mapped[str | None] = mapped_column(String(512))
+
     audio_cache_path: Mapped[str | None] = mapped_column(String(512))
     started_at: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")

@@ -11,7 +11,7 @@ class KeypointOut(BaseModel):
     category: str | None = None
     summary: str | None = None
     timestamp_sec: float
-    ai_generated: bool
+
     source_model: str | None = None
     generated_at: datetime
 

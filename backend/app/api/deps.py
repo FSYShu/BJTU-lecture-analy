@@ -40,20 +40,17 @@ def require_role(*roles: str):
 def require_course_access(course_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
     if user.role in ("teacher", "admin"):
         return user
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now().replace(microsecond=0)
     stmt = select(CourseAuthorization).where(
         CourseAuthorization.course_id == course_id,
         CourseAuthorization.user_id == user.user_id,
-        CourseAuthorization.is_revoked == False,  # noqa: E712
         CourseAuthorization.valid_from <= now,
     )
     auth = db.execute(stmt).scalar_one_or_none()
     if auth is None:
         raise ForbiddenError("无权访问该课程")
-    if auth.valid_until is not None and auth.valid_until < now:
-        raise ForbiddenError("课程授权已过期")
     return user
 
 def require_lecture_access(

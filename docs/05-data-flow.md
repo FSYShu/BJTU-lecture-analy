@@ -40,7 +40,6 @@
 │   输入: 教师流 HLS URL (teaStreamHlsUrl，三路中音轨最清晰)             │
 │   动作: ffmpeg-python 拉 HLS → storage/videos/{task_id}.mp4            │
 │         ffmpeg 子进程注册到 proc_registry，取消时可终止                 │
-│   产物: video_cache_path                                              │
 │   状态: → downloading                                                  │
 │   失败: DOWNLOAD_FAIL / DOWNLOAD_TIMEOUT → failed                      │
 │   取消: proc_registry.terminate() 终止 ffmpeg；was_killed() 检测       │
@@ -48,7 +47,7 @@
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Step 3  音频提取+降噪    pipeline/steps/audio.py                      │
-│   输入: video_cache_path (教师流 mp4)                                 │
+│   输入: 教师流 mp4 (storage/videos)                                   │
 │   动作: ffmpeg 抽 16kHz 单声道 wav + highpass/afftdn 降噪             │
 │         → storage/audios/{task_id}.wav                                │
 │   产物: audio_cache_path                                              │
@@ -88,7 +87,7 @@
 │ Step 6  持久化结构化结果 pipeline/steps/persist.py                    │
 │   输入: 转写 + 重点 + 总结 + 导图                                      │
 │   动作: 事务写入 transcripts / keypoints / summaries / mindmaps       │
-│         全部带 ai_generated=1, source_model, generated_at              │
+│         全部带 source_model, generated_at                              │
 │         transcripts 按 lecture_id 共享（ASR 结果可复用）               │
 │         keypoints/summaries/mindmaps 按 lecture_id+user_id 隔离        │
 │   状态: → persisting → succeeded                                       │
@@ -104,9 +103,9 @@
 queued ──→ downloading ──→ extracting_audio ──→ asr_running ──→ llm_running ──→ persisting ──→ succeeded
    │            │                │                   │                │               │
    └────────────┴────────────────┴───────────────────┴────────────────┴───────────────┴──→ failed
-                                                                                     │
-                                                               用户发起重试 → 新建任务(parent_task_id=原任务)
-                                                               用户取消 → status=failed, error_code=CANCELLED
+                                                                                      │
+                                                                用户发起重试 → 重置原任务状态，从失败步骤重新开始
+                                                                用户取消 → status=failed, error_code=CANCELLED
 ```
 
 - 状态查询接口：`GET /api/v1/tasks/{id}` 返回 `status/progress/current_step/error_code/error_message`。
@@ -118,12 +117,11 @@ queued ──→ downloading ──→ extracting_audio ──→ asr_running �
 ```
 学生 → POST /api/v1/tasks/{id}/retry
       → 校验原任务 status='failed'
-      → 新建 parse_tasks(status='queued', parent_task_id=原任务.id, retry_count=原任务.retry_count+1)
-      → BackgroundTasks.add_task(parse_worker.run, new_task_id)
+      → 重置原任务 status='queued', retry_count+=1
+      → BackgroundTasks.add_task(parse_worker.run, task_id)
 ```
 
 - 重试复用已下载的视频/音频缓存（若仍存在），跳过 Step 1/2/3，从失败步骤重新开始。
-- 原失败任务记录保留，不丢失（NFR-06）。
 - **ASR 结果跨用户复用**：同一回放已有 transcript 时，跳过音频提取和 ASR，所有用户共享同一份转写结果。
 - **LLM 结果按用户隔离**：keypoints/summaries/mindmaps 按 `lecture_id + user_id` 独立存储，一个用户的解析不会覆盖另一个用户的结果。
 

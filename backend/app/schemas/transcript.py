@@ -10,7 +10,7 @@ class TranscriptOut(BaseModel):
     text: str
     start_sec: float
     end_sec: float
-    ai_generated: bool
+
     source_model: str | None = None
     generated_at: datetime
 
