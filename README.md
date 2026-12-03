@@ -10,7 +10,7 @@
 
 | 层 | 技术 |
 | --- | --- |
-| 前端 | React + TypeScript + Vite + Tailwind CSS + Video.js + markmap |
+| 前端 | React + TypeScript + Vite + Tailwind CSS + ArtPlayer + markmap |
 | 后端 | Python + FastAPI + BackgroundTasks（无重型消息队列）|
 | AI 能力 | 硅基流动 API（ASR: XingChenASR-V3.2-Ultra + LLM: DeepSeek / Qwen）|
 | 存储 | SQLite（业务库）+ 本地磁盘（视频/音频缓存，可选阿里云 OSS）|
@@ -60,12 +60,12 @@ cp .env.example .env
 ```bash
 cd backend
 uv sync                 # 按 pyproject.toml + uv.lock 安装锁定依赖
-uv run playwright install chromium   # 安装 Playwright 浏览器二进制（CAS 登录依赖）
+uv run playwright install chromium   # 安装 Playwright 浏览器二进制（SSO 登录依赖）
 uv run python scripts/init_db.py   # 初始化 SQLite 表
 uv run python run.py              # 启动后端（单进程 + ProactorEventLoop）
 ```
 
-> **Windows 注意**：不要用 `uvicorn --reload` 启动。reload 会强制 `WindowsSelectorEventLoop`，而 Playwright async API 依赖 `ProactorEventLoop` 的 subprocess 支持，二者冲突会导致 CAS 登录 500。`run.py` 已显式设置 `ProactorEventLoop` 并单进程启动；改代码后需手动重启（Ctrl+C 后重新运行）。
+> **Windows 注意**：不要用 `uvicorn --reload` 启动。reload 会强制 `WindowsSelectorEventLoop`，而 Playwright async API 依赖 `ProactorEventLoop` 的 subprocess 支持，二者冲突会导致 SSO 登录 500。`run.py` 已显式设置 `ProactorEventLoop` 并单进程启动；改代码后需手动重启（Ctrl+C 后重新运行）。
 
 API 文档：http://localhost:8000/docs
 
@@ -83,7 +83,7 @@ npm run dev
 
 - **主入口**：打开前端即跳转 SSO 统一身份认证（无验证码、SM2 加密）。输入学号/教工号 + 密码完成登录。
 - **管理员入口**：登录页右上角"管理员登录"链接 → `/login`（本系统账号密码登录）。
-- 登录成功后，后端按北交大学号自动创建本系统用户（role=teacher）并签发 JWT。
+- 登录成功后，后端按北交大学号自动创建本系统用户（role=student）并签发 JWT。
 
 ### 4. 一键容器化（可选，保证多电脑环境一致）
 
@@ -112,7 +112,7 @@ docker compose -f docker-compose.dev.yml up --build
 完整清单见 [`.env.example`](.env.example) 与 [`docs/07-env-vars.md`](docs/07-env-vars.md)。关键项：
 
 - `SILICONFLOW_*`：硅基流动 API 凭证与模型选择（ASR + LLM 共用）
-- `PLATFORM_*`：北京交通大学课程平台对接（CAS 登录 + API 1/2/3/6，含 `PLATFORM_CAS_LOGIN_URL`/`PLATFORM_VIDEO_SERVER` 等；CAS 用户名/密码由前端登录页输入）
+- `PLATFORM_*`：北京交通大学课程平台对接（SSO 登录 + API 1/2/3/6，含 `PLATFORM_CAS_LOGIN_URL`/`PLATFORM_VIDEO_SERVER` 等；SSO 用户名/密码由前端登录页输入）
 - `SECRET_KEY` / `JWT_*`：鉴权
 - `CACHE_RETENTION_DAYS` / `CLEANUP_AUDIO_AFTER_TASK`：缓存自动清理
 
@@ -124,7 +124,7 @@ docker compose -f docker-compose.dev.yml up --build
 - 重点时间点（核心概念/公式/例题/考点，点击跳转）
 - 分层课程总结（概览/章节要点/重点详解/复习提示）
 - 两级思维导图（课程主题—知识模块—知识点，节点可跳转）
-- Video.js 播放器（与字幕/重点/导图联动）
+- ArtPlayer 播放器（与字幕/重点/导图联动）
 - 课程级授权与访问控制
 - 结果持久化，刷新不丢失
 
@@ -160,10 +160,6 @@ bash scripts/deploy.sh          # 首次部署
 powershell scripts/run.ps1 -Docker    # Docker 模式（需 Docker Desktop）
 ```
 
-### 网络环境要求
-
-- **校外部署需 VPN**：北交大使用 **MotionPro**（Array Networks SSL VPN）。
-- **前端访问者需在校内网络或 VPN 环境下**：视频流由前端 `<video>` 直连学校服务器，不走本机带宽，但要求访问者网络可达 `lmt5.bjtu.edu.cn`。
 
 ### 其他
 
@@ -190,7 +186,7 @@ powershell scripts/run.ps1 -Docker    # Docker 模式（需 Docker Desktop）
 | [docs/09-p0-p1-roadmap.md](docs/09-p0-p1-roadmap.md) | P0/P1 模块划分 |
 | [docs/10-mvp-implementation-plan.md](docs/10-mvp-implementation-plan.md) | MVP 未实现内容、实现方案与完成状态 |
 | [docs/11-performance-optimization.md](docs/11-performance-optimization.md) | 全链路耗时与网络消耗优化 |
-| [docs/12-summary-and-detailed-design.md](docs/12-summary-and-detailed-design.md)                                                                            | 概要与详细设计文档             |
+| [docs/12-summary-and-detailed-design.md](docs/12-summary-and-detailed-design.md) | 概要与详细设计文档 |
 | [docs/13-black-box-test-report.md](docs/13-black-box-test-report.md) | 核心功能黑盒测试报告 |
 
 ## 核心约束

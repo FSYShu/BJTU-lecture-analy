@@ -14,7 +14,7 @@
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                        处理层 (Processing Layer)                     │
-│   视频下载 → 音频提取(ffmpeg) → 基硎降噪 → 人声音频                    │
+│   视频下载 → 音频提取(ffmpeg) → 基础降噪 → 人声音频                    │
 │   中间产物落 storage/videos、storage/audios，按保留天数自动清理       │
 └──────────────────────────┬──────────────────────────────────────────┘
                            │ 可供识别的人声音频
@@ -65,8 +65,8 @@
 ## 三、分层职责说明
 
 ### 输入层
-- **SSO 统一身份认证**：通过 Playwright 无头浏览器登录北交大统一身份认证（`mis.bjtu.edu.cn` → 重定向到 `sso.bjtu.edu.cn`），SSO 无验证码，密码经 SM2 加密提交。登录后 Cookie 导出给 httpx 复用。服务器需校内网络访问（校内部署直连，或 MotionPro VPN 按需拨号）。CAS 登录代码保留供回退。
-- **课程平台回放列表读取（P0-01/FR-17）**：CAS 登录后调用平台 API 1（`teachCalendar.shtml?method=toDisplyTeachCourses`）拉取课次列表，`cId` 写入 `courses.platform_course_id` 用于重复导入识别。
+- **SSO 统一身份认证**：通过 Playwright 无头浏览器登录北交大统一身份认证（`mis.bjtu.edu.cn` → 重定向到 `sso.bjtu.edu.cn`），SSO 无验证码，密码经 SM2 加密提交。登录后 Cookie 导出给 httpx 复用。服务器需校内网络访问（校内部署直连，或 MotionPro VPN 按需拨号）。
+- **课程平台回放列表读取（P0-01/FR-17）**：SSO 登录后调用平台 API 1（`teachCalendar.shtml?method=toDisplyTeachCourses`）拉取课次列表，`cId` 写入 `courses.platform_c_id` 用于重复导入识别。
 - **单条人工导入（P0-01/FR-01）**：学生/管理员提交一条授权视频 URL 作为备用方式，重复导入可识别。
 - **格式兼容（FR-19）**：MP4 / FLV / HLS（平台实际为 HLS），由 `pipeline/steps/download.py` 统一处理。
 
@@ -82,7 +82,7 @@
 
 ### 输出层
 - **持久化**：`pipeline/steps/persist.py` 将转写字幕、重点、总结、导图写入 SQLite（见 `docs/04-data-model.md`）。
-- **前端展示**：通过 FastAPI REST 接口返回，前端用 ArtPlayer 播放（配合 hls.js 处理 HLS 流）、markmap 渲染导图，所有 AI 生成内容带 `ai_generated=true` 标识。
+- **前端展示**：通过 FastAPI REST 接口返回，前端用 ArtPlayer 播放（配合 hls.js 处理 HLS 流）、markmap 渲染导图，所有 AI 生成内容前端固定展示 AI 标识。
 - **跳转联动**：字幕句 / 重点 / 导图节点均携带视频时间点，前端点击后调用 `player.currentTime(t)`，偏差 ≤ 2 秒（`TIMESTAMP_TOLERANCE_SEC`）。
 
 ## 四、关键架构决策
@@ -94,4 +94,5 @@
 | AI 能力 | 全部外部云 API | 无 GPU 依赖，按量付费，符合学生团队预算 |
 | 依赖锁定 | uv + pyproject.toml / package-lock.json | 多电脑协作部署一致性 |
 | 思维导图 | 两级结构 | 首版仅"课程主题—知识模块—知识点"，不做跨课程知识图谱 |
-| 失败隔离 | 单任务独立 try/except + 状态机 | 单任务失败不阻塞其他课程（NFR-05/06）|| 校内网络 | 服务器需访问 `lmt5.bjtu.edu.cn:8880` / `123.121.147.7:88` | 校内部署直连最优；校外则 MotionPro VPN 按需拨号（解析时连，下载完断）。视频流前端直连学校服务器，不走本机带宽 |
+| 失败隔离 | 单任务独立 try/except + 状态机 | 单任务失败不阻塞其他课程（NFR-05/06）|
+| 校内网络 | 服务器需访问 `lmt5.bjtu.edu.cn:8880` / `123.121.147.7:88` | 校内部署直连最优；校外则 MotionPro VPN 按需拨号（解析时连，下载完断）。视频流前端直连学校服务器，不走本机带宽 |

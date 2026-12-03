@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useTaskStore } from '@/store/task';
 import { useCourseListStore } from '@/store/courseListData';
-import { cancelTask, listActiveTasks } from '@/api/tasks';
+import { cancelTask, listActiveTasks, retryTask } from '@/api/tasks';
 import type { Task } from '@/types';
 
 const ACTIVE_STATUSES = new Set([
@@ -190,10 +190,12 @@ function QueuedTaskItem({ item, url, onCancel, cancellingId }: {
   return <div className="px-2 py-1.5">{inner}</div>;
 }
 
-function FailedTaskItem({ item, url, onRemove }: {
+function FailedTaskItem({ item, url, onRemove, onRetry, retryingId }: {
   item: Task;
   url: string | null;
   onRemove: (id: number) => void;
+  onRetry: (id: number) => void;
+  retryingId: number | null;
 }) {
   const inner = (
     <div className="flex items-start gap-2">
@@ -213,6 +215,23 @@ function FailedTaskItem({ item, url, onRemove }: {
           </div>
         )}
       </div>
+      <button
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRetry(item.id); }}
+        disabled={retryingId === item.id}
+        className="z-10 shrink-0 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-gray-700/40 text-gray-500 dark:text-gray-400 hover:bg-primary-50 dark:hover:bg-primary-900/30 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-50"
+        title="重试"
+      >
+        {retryingId === item.id ? (
+          <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+            <path d="M21 3v5h-5" />
+          </svg>
+        )}
+      </button>
       <button
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(item.id); }}
         className="z-10 shrink-0 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-gray-700/40 text-gray-500 dark:text-gray-400 hover:bg-danger-50 dark:hover:bg-danger-900/30 hover:text-danger-600 dark:hover:text-danger-400 transition-colors"
@@ -283,6 +302,7 @@ export default function TaskBadge() {
 
   const [open, setOpen] = useState(false);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
   const dismissTimer = useRef<number | undefined>(undefined);
   const prevTaskRef = useRef<Task | null>(null);
 
@@ -348,7 +368,7 @@ export default function TaskBadge() {
   const failedTasks = completedTasks.filter((t) => t.status === 'failed');
   const succeededTasks = completedTasks.filter((t) => t.status !== 'failed');
 
-  const focused = runningTasks[0] ?? queuedTasks[0] ?? terminalTask ?? completedTasks[0] ?? null;
+  const focused = runningTasks[0] ?? queuedTasks[0] ?? terminalTask ?? failedTasks[0] ?? succeededTasks[0] ?? null;
 
   const isFailed = focused?.status === 'failed';
   const isSucceeded = focused?.status === 'succeeded';
@@ -371,6 +391,22 @@ export default function TaskBadge() {
       /* 静默 */
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleRetry = async (id: number) => {
+    setRetryingId(id);
+    try {
+      const retried = await retryTask(id);
+      removeCompletedTask(id);
+      setTask(retried);
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 422 || status === 404) {
+        removeCompletedTask(id);
+      }
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -420,7 +456,9 @@ export default function TaskBadge() {
         <div className="absolute right-0 top-full pt-2 z-50">
           <div className="w-96 max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-lg p-4 space-y-3">
             <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
-
+            <div className="text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-700/30 rounded-lg px-3 py-2">
+              解析大约需要 10-20 分钟，完成后结果将自动展示
+            </div>
             <div className="space-y-2">
               <div className="text-xs">
                 <span className={SECTION_TITLE_CLASS}>解析中</span>
@@ -435,15 +473,17 @@ export default function TaskBadge() {
                     cancellingId={cancellingId}
                   />
                 ))
-              ) : (
-                <div className={EMPTY_TEXT_CLASS}>暂无进行中的任务</div>
-              )}
+              ) : failedTasks.length === 0 ? (
+                <div className={EMPTY_TEXT_CLASS}>暂无解析中的任务</div>
+              ) : null}
               {failedTasks.length > 0 && failedTasks.map((item) => (
                 <FailedTaskItem
                   key={item.id}
                   item={item}
                   url={getTaskUrl(item)}
                   onRemove={removeCompletedTask}
+                  onRetry={handleRetry}
+                  retryingId={retryingId}
                 />
               ))}
             </div>

@@ -1,7 +1,7 @@
 """课程总结表。对应 docs/04-data-model.md §7，FR-05，分层。"""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -19,6 +19,6 @@ class Summary(Base):
     chapter_points: Mapped[str | None] = mapped_column(Text)
     key_details: Mapped[str | None] = mapped_column(Text)
     review_hints: Mapped[str | None] = mapped_column(Text)
-    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+
     source_model: Mapped[str | None] = mapped_column(String(64))
-    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")

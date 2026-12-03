@@ -75,7 +75,7 @@ def download_video(url: str, task_id: int) -> str:
 
 
 def extract_audio_from_local_file(video_path: str, task_id: int, progress_callback=None) -> str:
-    """从本地视频文件提取音频 → 16kHz 单声道 WAV。
+    """从本地视频文件提取音频 → 16kHz 单声道 FLAC（无损压缩）。
 
     与 download_audio_from_url 类似，但输入是本地文件路径而非 URL，
     不需要网络重连参数。用于本地视频上传解析场景。
@@ -89,7 +89,7 @@ def extract_audio_from_local_file(video_path: str, task_id: int, progress_callba
 
     out_dir = Path(settings.audio_cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{task_id}.wav"
+    out_path = out_dir / f"{task_id}.flac"
 
     cmd = [
         "ffmpeg",
@@ -98,9 +98,11 @@ def extract_audio_from_local_file(video_path: str, task_id: int, progress_callba
         "-y",
         "-i", str(src),
         "-vn",
-        "-acodec", "pcm_s16le",
+        "-acodec", "flac",
         "-ar", "16000",
         "-ac", "1",
+        "-sample_fmt", "s16",
+        "-compression_level", "8",
         "-progress", "pipe:2",
         str(out_path),
     ]
@@ -169,7 +171,7 @@ def extract_audio_from_local_file(video_path: str, task_id: int, progress_callba
 
 @with_retry(max_attempts=2, exceptions=(TimeoutError, OSError), step_name="download_audio")
 def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> str:
-    """直接从 HLS/MP4 URL 提取音频 → 16kHz 单声道 WAV。
+    """直接从 HLS/MP4 URL 提取音频 → 16kHz 单声道 FLAC（无损压缩）。
 
     跳过完整视频下载和降噪处理，大幅减少 I/O 和 CPU 占用。
     对 HLS 流添加 rw_timeout（30s 无数据即退出）和自动重连，防止网络抖动卡死。
@@ -181,7 +183,7 @@ def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> s
 
     out_dir = Path(settings.audio_cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{task_id}.wav"
+    out_path = out_dir / f"{task_id}.flac"
 
     cmd = [
         "ffmpeg",
@@ -197,9 +199,11 @@ def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> s
         "-http_persistent", "1",
         "-i", url,
         "-vn",
-        "-acodec", "pcm_s16le",
+        "-acodec", "flac",
         "-ar", "16000",
         "-ac", "1",
+        "-sample_fmt", "s16",
+        "-compression_level", "8",
         "-progress", "pipe:2",
         str(out_path),
     ]

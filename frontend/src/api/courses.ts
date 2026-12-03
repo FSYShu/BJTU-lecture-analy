@@ -1,7 +1,7 @@
 import { client } from './client';
 import type { Course, Replay, Task } from '@/types';
 
-export const courseKey = (c: Course) => `${c.course_num}-${c.fz_id?.slice(-2)}`;
+export const courseKey = (c: Course) => `${c.course_num}-${c.fz_id}`;
 
 export const listCourses = () => client.get<Course[]>('/courses').then((r) => r.data);
 export const getCourse = (key: string) => client.get<Course>(`/courses/${key}`).then((r) => r.data);
@@ -17,12 +17,11 @@ export const syncCourses = () =>
   client.post<{ synced: number; total: number }>('/platform/sync-courses').then((r) => r.data);
 export const fetchReplays = (key: string) =>
   client.get<Replay[]>(`/platform/courses/${key}/replays`).then((r) => r.data);
-export const uploadVideo = (title: string, file: File, teacherName?: string, sessionLabel?: string) => {
+export const uploadVideo = (title: string, file: File, teacherName?: string) => {
   const form = new FormData();
   form.append('title', title);
   form.append('file', file);
   if (teacherName) form.append('teacher_name', teacherName);
-  if (sessionLabel) form.append('session_label', sessionLabel);
   return client.post<Task>('/platform/upload-video', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 300000,

@@ -12,7 +12,7 @@ class TaskOut(BaseModel):
     error_code: str | None = None
     error_message: str | None = None
     retry_count: int
-    parent_task_id: int | None = None
+
 
     class Config:
         from_attributes = True

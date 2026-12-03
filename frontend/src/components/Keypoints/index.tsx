@@ -34,13 +34,11 @@ export default function Keypoints({ keypoints, currentSec, onSeek }: KeypointsPr
     return id;
   }, [keypoints, currentSec]);
 
-  const hasAi = keypoints.some((k) => k.ai_generated);
-
   return (
     <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
       <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
         <span className="text-sm font-medium">重点列表</span>
-        {hasAi && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+        {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
       </div>
       <div className="h-64 overflow-y-auto">
         {keypoints.length === 0 ? (

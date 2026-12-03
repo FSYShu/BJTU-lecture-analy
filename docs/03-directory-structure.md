@@ -53,7 +53,7 @@ BJTU-lecture-analy/
 │   │   │       ├── user.py                  # 用户（user_id 主键）
 │   │   │       ├── course.py                # 课程
 │   │   │       ├── lecture.py               # 课次回放（每节回放独立解析）
-│   │   │       ├── authorization.py         # 课程授权（有效期/撤回）
+│   │   │       ├── authorization.py         # 课程授权
 │   │   │       ├── task.py                  # 解析任务
 │   │   │       ├── transcript.py            # 转写字幕（句级时间戳）
 │   │   │       ├── keypoint.py              # 重点时间点
@@ -128,7 +128,7 @@ BJTU-lecture-analy/
 │   │   │   ├── __init__.py
 │   │   │   ├── siliconflow_asr.py           # 硅基流动 ASR（XingChenASR，带时间戳转写）
 │   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（DeepSeek/Qwen）
-│   │   │   ├── platform.py                  # 课程平台对接（SSO/CAS登录 + API 1/2/3/6）
+│   │   │   ├── platform.py                  # 课程平台对接（SSO登录 + API 1/2/3/6）
 │   │   │   └── http_pool.py                 # HTTP 连接池（ASR/LLM 共享 keep-alive）
 │   │   │
 │   │   └── workers/                         # 【后台任务】
@@ -186,7 +186,6 @@ BJTU-lecture-analy/
 │       │       └── Quiz/                    # 复习题（P1-04）
 │       ├── pages/                           # 页面
 │       │   ├── MisLogin.tsx                 # SSO 登录（主入口）
-│       │   ├── CasLogin.tsx                 # CAS 登录（备用，功能同 MisLogin）
 │       │   ├── Login.tsx                    # 管理员本地登录（P0）
 │       │   ├── CourseList.tsx               # 课程回放列表（P0）
 │       │   ├── CourseDetail.tsx             # 课程详情：播放+字幕+重点+总结+导图（P0）
@@ -231,7 +230,7 @@ BJTU-lecture-analy/
 
 ### 顶层
 | 目录/文件 | 作用 |
-| --- | --- |
+| --- | --- | 
 | `docs/` | 全部原始参考资料（需求/PPT）+ 设计文档，供开发查阅，不参与运行 |
 | `backend/` | FastAPI 后端，承载全部业务逻辑、解析流水线、外部 API 调用 |
 | `frontend/` | React 前端，承载播放器、字幕、重点、总结、导图展示与跳转联动 |
@@ -241,7 +240,7 @@ BJTU-lecture-analy/
 
 ### backend 内部
 | 模块 | 职责 |
-| --- | --- |
+| --- | --- | 
 | `app/main.py` | FastAPI 入口，挂载路由、CORS、全局异常处理、日志初始化 |
 | `app/config.py` | 用 pydantic-settings 从 `.env` 加载配置，类型校验 |
 | `app/core/` | 横切关注点：日志、鉴权、异常、并发控制、缓存清理 |
@@ -257,7 +256,7 @@ BJTU-lecture-analy/
 
 ### frontend 内部
 | 模块 | 职责 |
-| --- | --- |
+| --- | --- | --- |
 | `api/` | axios 封装，统一 Token 注入与错误处理 |
 | `components/Player/` | ArtPlayer 封装 + hls.js，暴露 `currentTime(t)` 供跳转 |
 | `components/Subtitle/` | 字幕渲染，按播放进度联动，支持开关/字号 |

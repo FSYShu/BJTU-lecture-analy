@@ -2,10 +2,10 @@
 
 对应 docs/01-platform-feasibility-analysis.md §11.1 与 docs/10-mvp-implementation-plan.md A3：
 
-- ``parse_vtt``：平台 API 6 的 WebVTT → 句级转写（``ai_generated=False``、``source_model='platform-vtt'``）；
+- ``parse_vtt``：平台 API 6 的 WebVTT → 句级转写（``source_model='platform-vtt'``）；
 - ``vtt_coverage``：字幕覆盖时长占比，过低时回退 ASR 生成；
 - ``map_zsd``：平台 API 3 的知识点 → 重点时间点（``timestamp_sec = zsd_wait_time``、
-  ``source_model='platform-zsd'``、``ai_generated=False``，``category`` 按内容归类）；
+  ``source_model='platform-zsd'``，``category`` 按内容归类）；
 - ``align_keypoints``：平台知识点与 LLM 重点按 ``TIMESTAMP_TOLERANCE_SEC`` 去重后并存（平台优先）。
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ _CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # WebVTT
 # --------------------------------------------------------------------------- #
 def parse_vtt(vtt_text: str) -> list[dict]:
-    """WebVTT → ``[{text, start_sec, end_sec, ai_generated=False, source_model='platform-vtt'}]``。"""
+    """WebVTT → ``[{text, start_sec, end_sec, source_model='platform-vtt'}]``。"""
     cues: list[dict] = []
     current: dict | None = None
 
@@ -79,7 +79,7 @@ def parse_vtt(vtt_text: str) -> list[dict]:
             "text": text,
             "start_sec": round(start, 2),
             "end_sec": round(end, 2),
-            "ai_generated": False,
+
             "source_model": PLATFORM_VTT_SOURCE,
         })
 
@@ -144,7 +144,7 @@ def _to_seconds(value: str) -> float:
 # 平台知识点（zsd）
 # --------------------------------------------------------------------------- #
 def map_zsd(zsd_items: list[dict], duration_sec: float | None = None) -> list[dict]:
-    """平台 zsd → 重点时间点（``ai_generated=False``、``source_model='platform-zsd'``）。"""
+    """平台 zsd → 重点时间点（``source_model='platform-zsd'``）。"""
     out: list[dict] = []
     duration = float(duration_sec or 0.0)
 
@@ -166,7 +166,7 @@ def map_zsd(zsd_items: list[dict], duration_sec: float | None = None) -> list[di
             "category": _infer_category(title),
             "summary": None,
             "timestamp_sec": round(float(timestamp), 2),
-            "ai_generated": False,
+
             "source_model": PLATFORM_ZSD_SOURCE,
         })
 

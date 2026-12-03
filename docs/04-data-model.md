@@ -1,6 +1,6 @@
 # 04 · 关键数据模型设计（SQLite）
 
-> 对应产出清单第 4 项。SQLite 表设计覆盖：用户、课程、课次回放、课程授权、解析任务、转写字幕、重点时间点、课程总结、思维导图记录。所有 AI 生成内容均记录来源时间戳与 `ai_generated` 标识。
+> 对应产出清单第 4 项。SQLite 表设计覆盖：用户、课程、课次回放、课程授权、解析任务、转写字幕、重点时间点、课程总结、思维导图记录。所有 AI 生成内容均记录来源时间戳与来源模型，前端固定展示 AI 标识。
 
 ## 一、ER 关系总览
 
@@ -13,7 +13,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
                                         └── (课程元数据)
 ```
 
-- 一个 `course` 可被授权给多个 `user`（课程级授权，含有效期/撤回）。
+- 一个 `course` 可被授权给多个 `user`（课程级授权，撤回通过删除条目实现）。
 - 一个 `course` 可有多个 `lectures`（课次回放），每节回放独立解析。
 - 一个 `lecture` 可有多个 `parse_tasks`（重复解析/重试），但同一时刻仅一个进行中。
 - 一个 `parse_task` 成功后产出一组 `transcripts`（句级字幕）、`keypoints`（重点）、`summary`（分层总结，单条）、`mindmap`（两级导图，单条）。
@@ -27,12 +27,11 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | user_id | TEXT | PK | 学号/教工号（主键，SSO 登录后直接 upsert）|
 | role | TEXT | NOT NULL, CHECK in ('student','teacher','admin') | 角色 |
 | is_active | BOOLEAN | DEFAULT 1 | 是否启用 |
-| platform_user_id | INTEGER | | 平台内部用户 ID |
 | platform_cookies | TEXT | | 平台登录 cookies（JSON 字符串）|
 | cookies_updated_at | DATETIME | | cookies 更新时间 |
 | ve_user_id | INTEGER | | VE 课程平台用户 ID |
 
-- SSO 登录成功后按 `user_id` upsert 用户，role 默认 `teacher`（北交大师生均可看课程）。
+- SSO 登录成功后按 `user_id` upsert 用户，role 默认 `student`（北交大师生均可看课程）。
 - 不存储密码（SSO 认证由平台完成），管理员本地登录走 `auth_service` 单独路径。
 
 ### 2. courses — 课程
@@ -42,16 +41,11 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | id | INTEGER | PK, AUTOINCREMENT | 主键 |
 | title | TEXT | NOT NULL | 课程名 |
 | teacher_name | TEXT | | 授课教师 |
-| session_label | DATETIME | | 课次时间（从平台解析） |
-| duration_sec | INTEGER | | 回放时长（秒）|
-| video_url | TEXT | NOT NULL | 视频源地址（MP4/FLV/HLS）|
-| video_format | TEXT | CHECK in ('mp4','flv','hls') | 格式 |
 | source | TEXT | CHECK in ('platform','manual') | 来源：平台拉取/人工导入 |
 | platform_course_id | TEXT | | 课程平台原始 ID（用于去重）|
 | course_num | TEXT | | 课程编号 |
-| fz_id | TEXT | | 课序号 |
+| fz_id | TEXT | | 课序号（platform_course_id 最后两位）|
 | platform_c_id | INTEGER | | 平台 cId |
-| platform_replay_id | TEXT | | 平台回放 ID（rpId/videoId，API 3/6 入参）|
 | created_at | DATETIME | DEFAULT now | |
 
 - 唯一索引：`(platform_course_id)` 用于重复导入识别（FR-01）。
@@ -63,7 +57,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | id | INTEGER | PK, AUTOINCREMENT | 主键 |
 | course_id | INTEGER | FK→courses.id, NOT NULL | 所属课程 |
 | platform_replay_id | TEXT | NOT NULL | 平台回放 ID |
-| video_url | TEXT | | 视频源地址 |
+| video_url | TEXT | NOT NULL | 视频源地址（MP4/FLV/HLS）|
 | teach_time_str | TEXT | | 授课时间描述 |
 | class_room | TEXT | | 教室 |
 | course_between | TEXT | | 课程节次描述 |
@@ -82,13 +76,11 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | user_id | TEXT | FK→users.user_id, NOT NULL | 被授权用户（student）；teacher/admin 默认全权限 |
 | granted_by | TEXT | FK→users.user_id | 授权人（teacher/admin）|
 | valid_from | DATETIME | NOT NULL | 授权生效时间 |
-| valid_until | DATETIME | | 授权有效期截止，NULL 表示长期 |
-| is_revoked | BOOLEAN | DEFAULT 0 | 是否撤回 |
-| revoked_at | DATETIME | | 撤回时间 |
 | created_at | DATETIME | DEFAULT now | |
 
 - 复合唯一索引：`(course_id, user_id)`。
-- **鉴权查询**：用户访问课程时校验 `is_revoked=0 AND now BETWEEN valid_from AND valid_until`，否则 403（NFR-07）。
+- **鉴权查询**：用户访问课程时校验 `course_authorizations` 中存在匹配条目，否则 403（NFR-07）。
+- **授权撤回**：通过删除 `course_authorizations` 条目实现，撤回后学生立即失去访问权限。
 
 ### 5. parse_tasks — 解析任务（P0，FR-07/14）
 
@@ -104,15 +96,13 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | error_code | TEXT | | 失败错误码（如 `ASR_TIMEOUT`、`LLM_ERROR`、`DOWNLOAD_FAIL`、`CANCELLED`）|
 | error_message | TEXT | | 失败原因（前端展示）|
 | retry_count | INTEGER | DEFAULT 0 | 已重试次数 |
-| parent_task_id | INTEGER | FK→parse_tasks.id | 重试任务的父任务（保留原任务记录，NFR-06）|
-| video_cache_path | TEXT | | 下载视频本地路径（storage/videos）|
 | audio_cache_path | TEXT | | 提取音频本地路径（storage/audios）|
 | started_at | DATETIME | | 开始执行时间 |
 | finished_at | DATETIME | | 完成/失败时间 |
 | created_at | DATETIME | DEFAULT now | |
 
 - 索引：`(course_id, status)`、`(status)`、`(lecture_id)` 用于管理员监控。
-- **状态机**：`queued → downloading → extracting_audio → asr_running → llm_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（新建任务，`parent_task_id` 指向原任务）。
+- **状态机**：`queued → downloading → extracting_audio → asr_running → llm_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（重置原任务状态，从失败步骤重新开始）。
 - **取消机制**：用户取消时标记 `status=failed, error_code=CANCELLED`，`proc_registry.terminate()` 终止 ffmpeg 子进程，ASR 分片循环通过 `cancel_check` 回调检测取消信号。
 
 ### 6. transcripts — 转写字幕（P0，FR-03，句级时间戳）
@@ -127,7 +117,6 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | text | TEXT | NOT NULL | 句文本 |
 | start_sec | REAL | NOT NULL | 句起始时间（秒，浮点）|
 | end_sec | REAL | NOT NULL | 句结束时间（秒）|
-| ai_generated | BOOLEAN | DEFAULT 1 | AI 生成标识 |
 | source_model | TEXT | | 来源模型（如 `siliconflow-asr`）|
 | generated_at | DATETIME | DEFAULT now | AI 生成时间戳 |
 | revised_text | TEXT | | 人工校正文本（P1-01）|
@@ -150,15 +139,14 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | category | TEXT | CHECK in ('concept','formula','example','exam_point') | 类型：概念/公式/例题/考点 |
 | summary | TEXT | | 一句话摘要 |
 | timestamp_sec | REAL | NOT NULL | 对应视频时间点（秒）|
-| ai_generated | BOOLEAN | DEFAULT 1 | AI 生成标识 |
 | source_model | TEXT | | 来源模型（如 `deepseek-v3`）|
 | source_transcript_ids | TEXT | | 关联转写句 ID（JSON 数组，溯源）|
 | generated_at | DATETIME | DEFAULT now | |
 
 - 索引：`(course_id, timestamp_sec)`、`(course_id, category)`、`(lecture_id, user_id)`。
-- 约束：`0 ≤ timestamp_sec ≤ courses.duration_sec`（AC-03-03）。
+- 约束：`0 ≤ timestamp_sec ≤ lectures.duration_sec`（AC-03-03）。
 - **按用户隔离**：同一回放的不同用户解析结果独立存储，清除旧数据时按 `lecture_id + user_id` 删除，避免一个用户的解析覆盖另一个用户的结果。
-- **平台知识点复用**：平台 API 3 返回的已有知识点（zsd）可直接写入本表，设 `ai_generated=0, source_model='platform-zsd'`，与 LLM 生成的重点并存展示。
+- **平台知识点复用**：平台 API 3 返回的已有知识点（zsd）可直接写入本表，设 `source_model='platform-zsd'`，与 LLM 生成的重点并存展示。
 
 ### 8. summaries — 课程总结（P0，FR-05，分层）
 
@@ -173,7 +161,6 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | chapter_points | TEXT | | 章节要点（JSON 数组：[{chapter, points:[]}]) |
 | key_details | TEXT | | 重点详解（JSON 数组）|
 | review_hints | TEXT | | 复习提示（JSON 数组）|
-| ai_generated | BOOLEAN | DEFAULT 1 | AI 生成标识 |
 | source_model | TEXT | | 来源模型 |
 | generated_at | DATETIME | DEFAULT now | |
 
@@ -192,7 +179,6 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | user_id | TEXT | FK→users.user_id | 解析发起人（LLM 结果按用户隔离）|
 | root_topic | TEXT | NOT NULL | 中心节点：课程主题 |
 | nodes | TEXT | NOT NULL | 两级结构 JSON：[{module, knowledge_points:[{name, timestamp_sec}]}] |
-| ai_generated | BOOLEAN | DEFAULT 1 | AI 生成标识 |
 | source_model | TEXT | | 来源模型 |
 | generated_at | DATETIME | DEFAULT now | |
 

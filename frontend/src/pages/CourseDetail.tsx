@@ -168,12 +168,14 @@ export default function CourseDetail() {
         const prevStep = lastStepRef.current;
         lastStepRef.current = t.current_step ?? null;
         if (t.lecture_id && t.lecture_id === activeLectureId) {
-          if (prevStep === 'asr_running') {
+          const isLlm = t.current_step?.startsWith('llm');
+          const wasLlm = prevStep?.startsWith('llm');
+          if (isLlm && !wasLlm) {
             refreshBasic(t.lecture_id);
-          }
-          if (t.current_step?.startsWith('llm')) {
             refreshOverview(t.lecture_id);
-          } else if (prevStep !== 'asr_running') {
+          } else if (isLlm) {
+            refreshOverview(t.lecture_id);
+          } else {
             refreshBasic(t.lecture_id);
           }
         }
@@ -478,7 +480,7 @@ export default function CourseDetail() {
     document.body.style.userSelect = 'none';
   };
 
-  const videoUrl = replayVideoUrl || course?.video_url || '';
+  const videoUrl = replayVideoUrl || '';
   const isLoading = loadingReplays || loadingStream !== null;
   const hasParseResult = keypoints.length > 0 || !!summary || !!mindmap;
   const hasReplays = replays.length > 0;

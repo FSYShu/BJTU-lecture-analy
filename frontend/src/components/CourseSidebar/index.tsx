@@ -168,7 +168,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                   const isCurrent = key === currentKey;
                   const count = replayCounts[c.id] ?? 0;
                   const hasReplays = count > 0;
-                  const courseLabel = c.course_num && c.fz_id ? `${c.course_num}[${c.fz_id.slice(-2)}]` : c.course_num || '';
+                  const courseLabel = c.course_num && c.fz_id ? `${c.course_num}[${c.fz_id}]` : c.course_num || '';
                   const courseReplays = isCurrent ? replays : allReplays.filter((r) => r.course.id === c.id);
                   const displayReplays = isDateSearch
                     ? courseReplays.filter((r) => {

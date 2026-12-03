@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import wave
 from pathlib import Path
 
@@ -16,12 +18,21 @@ from app.config import settings
 from app.integrations import siliconflow_asr
 
 
-def _write_wav(path: Path, seconds: float, rate: int = 16000) -> Path:
-    with wave.open(str(path), "wb") as w:
+def _write_flac(path: Path, seconds: float, rate: int = 16000) -> Path:
+    """生成指定时长的静音 FLAC 文件，用于测试分片逻辑。"""
+    wav_tmp = Path(tempfile.mktemp(suffix=".wav"))
+    with wave.open(str(wav_tmp), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(rate)
         w.writeframes(b"\x00\x00" * int(rate * seconds))
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+         "-i", str(wav_tmp), "-acodec", "flac", "-ar", str(rate), "-ac", "1",
+         str(path)],
+        check=True, capture_output=True,
+    )
+    wav_tmp.unlink(missing_ok=True)
     return path
 
 
@@ -30,8 +41,8 @@ def _ok(payload: dict) -> httpx.Response:
 
 
 @pytest.fixture()
-def wav_file(tmp_path: Path) -> Path:
-    return _write_wav(tmp_path / "audio.wav", 1.0)
+def flac_file(tmp_path: Path) -> Path:
+    return _write_flac(tmp_path / "audio.flac", 1.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -101,7 +112,7 @@ def test_validate_is_monotonic_and_drops_blank():
 # --------------------------------------------------------------------------- #
 # 分片与端到端
 # --------------------------------------------------------------------------- #
-def test_transcribe_single_chunk(monkeypatch, wav_file):
+def test_transcribe_single_chunk(monkeypatch, flac_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_asr_chunk_seconds", 30)
     calls: list[str] = []
@@ -111,15 +122,15 @@ def test_transcribe_single_chunk(monkeypatch, wav_file):
         return _ok({"segments": [{"start": 0.0, "end": 0.5, "text": "你好。"}]})
 
     monkeypatch.setattr(siliconflow_asr, "_post", fake_post)
-    out = siliconflow_asr.transcribe(str(wav_file))
+    out = siliconflow_asr.transcribe(str(flac_file))
     assert out == [{"text": "你好。", "start_sec": 0.0, "end_sec": 0.5}]
-    assert calls == ["chunk_0000.wav"]
+    assert calls == ["chunk_0000.flac"]
 
 
 def test_transcribe_multi_chunk_offsets(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_asr_chunk_seconds", 1)
-    audio = _write_wav(tmp_path / "long.wav", 2.5)
+    audio = _write_flac(tmp_path / "long.flac", 2.5)
 
     def fake_post(client, path, data):
         return _ok({"segments": [{"start": 0.0, "end": 0.5, "text": "句子。"}]})
@@ -132,16 +143,16 @@ def test_transcribe_multi_chunk_offsets(monkeypatch, tmp_path):
 def test_transcribe_missing_file(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     with pytest.raises(RuntimeError):
-        siliconflow_asr.transcribe(str(tmp_path / "nope.wav"))
+        siliconflow_asr.transcribe(str(tmp_path / "nope.flac"))
 
 
-def test_transcribe_requires_api_key(monkeypatch, wav_file):
+def test_transcribe_requires_api_key(monkeypatch, flac_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "")
     with pytest.raises(RuntimeError):
-        siliconflow_asr.transcribe(str(wav_file))
+        siliconflow_asr.transcribe(str(flac_file))
 
 
-def test_transcribe_falls_back_to_plain_params(monkeypatch, wav_file):
+def test_transcribe_falls_back_to_plain_params(monkeypatch, flac_file):
     """接口拒绝 verbose_json 时退回基础参数（HTTP 400 → 重试一次）。"""
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_asr_chunk_seconds", 30)
@@ -155,14 +166,14 @@ def test_transcribe_falls_back_to_plain_params(monkeypatch, wav_file):
         return _ok({"text": "纯文本。"})
 
     monkeypatch.setattr(siliconflow_asr, "_post", fake_post)
-    out = siliconflow_asr.transcribe(str(wav_file))
+    out = siliconflow_asr.transcribe(str(flac_file))
     assert len(seen) == 2
     assert "response_format" in seen[0] and "response_format" not in seen[1]
     assert out[0]["text"] == "纯文本。"
 
 
 @respx.mock
-def test_transcribe_sends_bearer_token(monkeypatch, wav_file):
+def test_transcribe_sends_bearer_token(monkeypatch, flac_file):
     """用 respx 校验真实 httpx 请求：URL、鉴权头与 multipart 字段。"""
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
@@ -171,7 +182,7 @@ def test_transcribe_sends_bearer_token(monkeypatch, wav_file):
     route = respx.post("https://api.siliconflow.cn/v1/audio/transcriptions").mock(
         return_value=httpx.Response(200, json={"segments": [{"start": 0.0, "end": 1.0, "text": "测试。"}]})
     )
-    out = siliconflow_asr.transcribe(str(wav_file))
+    out = siliconflow_asr.transcribe(str(flac_file))
     assert route.called
     request = route.calls[0].request
     assert request.headers["authorization"] == "Bearer test-key"

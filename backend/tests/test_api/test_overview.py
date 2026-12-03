@@ -9,7 +9,7 @@ from app.db.models import Course, Keypoint, Lecture, ParseTask, Summary, Transcr
 
 def _seed(db, *, with_llm: bool = True):
     course = Course(
-        title="算法设计与分析", video_url="https://example.com/a.m3u8", source="platform"
+        title="算法设计与分析", source="platform"
     )
     db.add(course)
     db.flush()
@@ -77,7 +77,7 @@ def test_overview_returns_nulls_for_half_finished_parse(db):
 
 
 def test_overview_of_empty_lecture(db):
-    course = Course(title="空课次", video_url="https://example.com/b.m3u8", source="manual")
+    course = Course(title="空课次", source="manual")
     db.add(course)
     db.flush()
     lecture = Lecture(course_id=course.id, platform_replay_id="rp-empty")

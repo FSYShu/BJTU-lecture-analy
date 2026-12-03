@@ -10,7 +10,7 @@ class SummaryOut(BaseModel):
     chapter_points: str | None = None
     key_details: str | None = None
     review_hints: str | None = None
-    ai_generated: bool
+
     source_model: str | None = None
     generated_at: datetime
 

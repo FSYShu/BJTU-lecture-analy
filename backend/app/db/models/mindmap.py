@@ -1,7 +1,7 @@
 """思维导图表。对应 docs/04-data-model.md §8，FR-06，两级结构。"""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -17,6 +17,6 @@ class Mindmap(Base):
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"), index=True)
     root_topic: Mapped[str] = mapped_column(String(255), nullable=False)
     nodes: Mapped[str] = mapped_column(Text, nullable=False)
-    ai_generated: Mapped[bool] = mapped_column(Boolean, default=True)
+
     source_model: Mapped[str | None] = mapped_column(String(64))
-    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")

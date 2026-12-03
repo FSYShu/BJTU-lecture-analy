@@ -63,13 +63,31 @@ echo "  ✓ 镜像构建完成"
 
 # ---- 4. 启动新容器 ----
 echo ""
-echo "[4/5] 启动容器..."
+echo "[4/6] 启动容器..."
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 echo "  ✓ 容器已启动"
 
-# ---- 5. 等待健康检查 ----
+# ---- 5. 数据库迁移（如果迁移脚本非空）----
+MIGRATION_SCRIPT="backend/scripts/db_migration.py"
 echo ""
-echo "[5/5] 等待健康检查（最长 ${HEALTH_TIMEOUT}s）..."
+echo "[5/6] 检查数据库迁移脚本..."
+if [ -f "$MIGRATION_SCRIPT" ] && [ -s "$MIGRATION_SCRIPT" ]; then
+  echo "  → 发现迁移脚本，执行中..."
+  docker compose -f "$COMPOSE_FILE" exec -T backend python scripts/db_migration.py
+  if [ $? -eq 0 ]; then
+    echo "  ✓ 迁移完成，清空脚本内容"
+    > "$MIGRATION_SCRIPT"
+  else
+    echo "  ❌ 迁移失败！请检查迁移脚本"
+    exit 1
+  fi
+else
+  echo "  - 无迁移脚本（或已清空），跳过"
+fi
+
+# ---- 6. 等待健康检查 ----
+echo ""
+echo "[6/6] 等待健康检查（最长 ${HEALTH_TIMEOUT}s）..."
 DEADLINE=$(( $(date '+%s') + HEALTH_TIMEOUT ))
 HEALTHY=false
 while [ "$(date '+%s')" -lt "$DEADLINE" ]; do
