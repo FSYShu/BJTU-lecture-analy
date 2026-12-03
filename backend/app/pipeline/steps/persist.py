@@ -1,6 +1,6 @@
 """Step 6：持久化结构化结果。事务写入，失败回滚但原任务记录保留（A4-1）。
 
-- 转写/重点的来源标识（``ai_generated``、``source_model``）由生成方决定：
+- 转写/重点的来源标识（``source_model``）由生成方决定：
   ASR 结果写 ``siliconflow-asr``，平台 VTT/zsd 写 ``platform-vtt`` / ``platform-zsd``；
 - 时间戳越界丢弃并**告警**（docs/06:51、AC-03-03），``category`` 走白名单（docs/04:121）；
 - 重点的 ``source_transcript_ids`` 由本地 seq → 真实转写 id 换算（docs/04:126 溯源）；
@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 
 from loguru import logger
 from sqlalchemy.orm import Session
@@ -32,10 +32,11 @@ def save_results(
     mindmap: dict,
     lecture_id: int | None = None,
     user_id: str | None = None,
+    duration_sec: int | None = None,
 ) -> None:
     course = db.get(Course, course_id)
-    duration = float(course.duration_sec or 0)
-    now = datetime.now(timezone.utc)
+    duration = float(duration_sec or 0)
+    now = datetime.now().replace(microsecond=0)
 
     try:
         seq_to_id = _save_transcripts(db, task_id, course_id, transcripts, duration, now, lecture_id)
@@ -50,11 +51,11 @@ def save_results(
 
 def save_transcripts(
     db: Session, task_id: int, course_id: int, transcripts: list[dict], lecture_id: int | None = None,
+    duration_sec: int | None = None,
 ) -> dict[int, int]:
     """单独保存转写，返回 {seq_index: transcript.id} 供重点溯源。"""
-    course = db.get(Course, course_id)
-    duration = float(course.duration_sec or 0)
-    now = datetime.now(timezone.utc)
+    duration = float(duration_sec or 0)
+    now = datetime.now().replace(microsecond=0)
     try:
         seq_to_id = _save_transcripts(db, task_id, course_id, transcripts, duration, now, lecture_id)
         db.commit()
@@ -67,11 +68,11 @@ def save_transcripts(
 def save_keypoints(
     db: Session, task_id: int, course_id: int, keypoints: list[dict],
     seq_to_id: dict[int, int], lecture_id: int | None = None, user_id: str | None = None,
+    duration_sec: int | None = None,
 ) -> None:
     """单独保存重点。"""
-    course = db.get(Course, course_id)
-    duration = float(course.duration_sec or 0)
-    now = datetime.now(timezone.utc)
+    duration = float(duration_sec or 0)
+    now = datetime.now().replace(microsecond=0)
     try:
         _save_keypoints(db, task_id, course_id, keypoints, duration, now, seq_to_id, lecture_id, user_id)
         db.commit()
@@ -82,7 +83,7 @@ def save_keypoints(
 
 def save_summary(db: Session, task_id: int, course_id: int, summary: dict, lecture_id: int | None = None, user_id: str | None = None) -> None:
     """单独保存总结。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now().replace(microsecond=0)
     try:
         _save_summary(db, task_id, course_id, summary, now, lecture_id, user_id)
         db.commit()
@@ -97,7 +98,7 @@ def save_mindmap(
 ) -> None:
     """单独保存思维导图。"""
     course = db.get(Course, course_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now().replace(microsecond=0)
     try:
         _save_mindmap(db, task_id, course_id, mindmap, course, now, lecture_id, user_id)
         db.commit()
@@ -146,7 +147,7 @@ def _save_transcripts(
             text=text,
             start_sec=round(start, 2),
             end_sec=round(end, 2),
-            ai_generated=bool(item.get("ai_generated", True)),
+
             source_model=item.get("source_model") or settings.siliconflow_asr_model,
             generated_at=now,
         )
@@ -216,7 +217,7 @@ def _save_keypoints(
             category=category,
             summary=item.get("summary"),
             timestamp_sec=round(timestamp, 2),
-            ai_generated=bool(item.get("ai_generated", True)),
+
             source_model=item.get("source_model") or settings.siliconflow_model,
             source_transcript_ids=json.dumps(_resolve_source_ids(item, seq_to_id), ensure_ascii=False),
             generated_at=now,
@@ -265,7 +266,7 @@ def _save_summary(db: Session, task_id: int, course_id: int, summary: dict, now:
         chapter_points=json.dumps(summary.get("chapter_points", []), ensure_ascii=False),
         key_details=json.dumps(summary.get("key_details", []), ensure_ascii=False),
         review_hints=json.dumps(summary.get("review_hints", []), ensure_ascii=False),
-        ai_generated=True,
+
         source_model=settings.siliconflow_model,
         generated_at=now,
     ))
@@ -301,7 +302,7 @@ def _save_mindmap(
         user_id=user_id,
         root_topic=str(mindmap.get("root_topic") or (course.title if course else ""))[:255],
         nodes=json.dumps(mindmap.get("nodes", []), ensure_ascii=False),
-        ai_generated=True,
+
         source_model=settings.siliconflow_model,
         generated_at=now,
     ))

@@ -4,7 +4,7 @@
 
 - 固定错误码：步骤抛 ``StepError``，统一写入 ``parse_tasks.error_code``（docs/04:79）；
 - 整任务超时：每个步骤前检查 ``TASK_TOTAL_TIMEOUT`` 预算，超时标 ``TOTAL_TIMEOUT``（docs/06:23）；
-- 缓存复用：重试任务复用父任务已落库的转写/重点/总结/导图，避免重复消耗 ASR/LLM 额度（docs/05:115）；
+- 缓存复用：重试任务复用自身已落库的转写/重点/总结/导图，避免重复消耗 ASR/LLM 额度（docs/05:115）；
 - 平台字幕优先：平台 VTT 覆盖足够时直接用，否则走 ASR（docs/01:948）；
 - 部分失败降级：LLM 部分子任务失败时仍先落库已完成的部分，再把任务标记为 failed 供重试（docs/06:10）。
 """
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from loguru import logger
@@ -40,7 +40,7 @@ def run_pipeline(task_id: int) -> None:
 
     deadline = time.monotonic() + max(60, settings.task_total_timeout)
     try:
-        task.started_at = datetime.now(timezone.utc)
+        task.started_at = datetime.now().replace(microsecond=0)
         db.commit()
 
         user_id = task.initiated_by
@@ -50,9 +50,9 @@ def run_pipeline(task_id: int) -> None:
         _check_cancelled(db, task_id)
         task_service.update_status(db, task_id, "downloading", 2, "metadata")
         logger.info("[task={}] Step 1/6 元数据", task_id)
-        ctx = metadata.fetch_metadata(db, task.course_id)
+        ctx = metadata.fetch_metadata(db, task.course_id, task.lecture_id)
         course = ctx.course
-        reused = _load_parent_results(db, task)
+        reused = _load_existing_results(db, task)
 
         # ---------- 已有字幕则跳过音频提取与 ASR ----------
         db_transcripts: list[dict] = []
@@ -92,9 +92,9 @@ def run_pipeline(task_id: int) -> None:
                     task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
 
                 audio_path = download.download_audio_from_url(
-                    course.video_url, task.id, progress_callback=_on_audio_progress,
-                ) if course.video_url.startswith(("http://", "https://")) else download.extract_audio_from_local_file(
-                    course.video_url, task.id, progress_callback=_on_audio_progress,
+                    ctx.video_url, task.id, progress_callback=_on_audio_progress,
+                ) if ctx.video_url.startswith(("http://", "https://")) else download.extract_audio_from_local_file(
+                    ctx.video_url, task.id, progress_callback=_on_audio_progress,
                 )
                 task.audio_cache_path = audio_path
                 db.commit()
@@ -107,14 +107,14 @@ def run_pipeline(task_id: int) -> None:
             _check_cancelled(db, task_id)
             task_service.update_status(db, task_id, "asr_running", 37, "asr")
             if reused["transcripts"]:
-                logger.info("[task={}] Step 3/6 转写（复用父任务）", task_id)
+                logger.info("[task={}] Step 3/6 转写（复用已落库结果）", task_id)
             transcripts = reused["transcripts"] or _resolve_transcripts(ctx, audio_path, task_id, db, task_id)
             logger.info("[task={}] 转写完成：{} 句", task_id, len(transcripts))
             task_service.update_status(db, task_id, "asr_running", 67, "asr")
 
         # ---------- 转写完成立即落库 ----------
         if not reused["complete"] and not db_transcripts:
-            seq_to_id = persist.save_transcripts(db, task_id, task.course_id, transcripts, lecture_id=task.lecture_id)
+            seq_to_id = persist.save_transcripts(db, task_id, task.course_id, transcripts, lecture_id=task.lecture_id, duration_sec=ctx.duration_sec)
             logger.info("[task={}] 转写已落库：{} 句", task_id, len(transcripts))
 
         # ---------- Step 5 大模型语义解析（每子任务完成即落库） ----------
@@ -124,7 +124,7 @@ def run_pipeline(task_id: int) -> None:
         task_service.update_status(db, task_id, "llm_running", llm_start_pct, "llm|keypoints")
         failures: list[str] = []
         if reused["complete"]:
-            logger.info("[task={}] Step 4/6 LLM（复用父任务 {}）", task_id, task.parent_task_id)
+            logger.info("[task={}] Step 4/6 LLM（复用已落库结果）", task_id)
             _ensure_deadline(deadline)
             _check_cancelled(db, task_id)
             task_service.update_status(db, task_id, "persisting", 100, "persist")
@@ -169,7 +169,7 @@ def run_pipeline(task_id: int) -> None:
 
         _check_cancelled(db, task_id)
         task_service.update_status(db, task_id, "succeeded", 100, "done")
-        task.finished_at = datetime.now(timezone.utc)
+        task.finished_at = datetime.now().replace(microsecond=0)
         db.commit()
 
         if settings.cleanup_audio_after_task and audio_path:
@@ -253,7 +253,7 @@ def _reuse_cached(path: str | None) -> str | None:
 
 def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: Session = None, tid: int = None) -> list[dict]:
     """平台 VTT 覆盖足够时直接使用，否则调用 ASR（docs/01:948）。"""
-    duration = ctx.course.duration_sec or 0
+    duration = ctx.duration_sec or 0
     if ctx.vtt_sentences:
         coverage = platform_assets.vtt_coverage(ctx.vtt_sentences, duration)
         if coverage >= settings.vtt_min_coverage:
@@ -275,16 +275,13 @@ def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: 
                         cancel_check=lambda: _check_cancelled(db, tid))
 
 
-def _load_parent_results(db: Session, task: ParseTask) -> dict:
-    """重试任务复用父任务已落库的结果，实现"从失败步骤继续"。"""
+def _load_existing_results(db: Session, task: ParseTask) -> dict:
+    """重试任务复用自身已落库的结果，实现"从失败步骤继续"。"""
     empty = {"transcripts": [], "keypoints": [], "summary": {}, "mindmap": {}, "complete": False}
-    parent_id = task.parent_task_id
-    if not parent_id:
-        return empty
 
     transcript_rows = (
         db.query(Transcript)
-        .filter(Transcript.task_id == parent_id)
+        .filter(Transcript.task_id == task.id)
         .order_by(Transcript.seq_index)
         .all()
     )
@@ -293,25 +290,25 @@ def _load_parent_results(db: Session, task: ParseTask) -> dict:
 
     keypoint_rows = (
         db.query(Keypoint)
-        .filter(Keypoint.task_id == parent_id)
+        .filter(Keypoint.task_id == task.id)
         .order_by(Keypoint.timestamp_sec)
         .all()
     )
     summary_row = (
         db.query(Summary)
-        .filter(Summary.task_id == parent_id)
+        .filter(Summary.task_id == task.id)
         .order_by(Summary.generated_at.desc())
         .first()
     )
     mindmap_row = (
         db.query(Mindmap)
-        .filter(Mindmap.task_id == parent_id)
+        .filter(Mindmap.task_id == task.id)
         .order_by(Mindmap.generated_at.desc())
         .first()
     )
 
-    logger.info("[task={}] 复用父任务 {} 的结果：转写 {} 句 / 重点 {} 条 / 总结 {} / 导图 {}",
-                task.id, parent_id, len(transcript_rows), len(keypoint_rows),
+    logger.info("[task={}] 复用已落库结果：转写 {} 句 / 重点 {} 条 / 总结 {} / 导图 {}",
+                task.id, len(transcript_rows), len(keypoint_rows),
                 bool(summary_row), bool(mindmap_row))
 
     return {
@@ -328,7 +325,7 @@ def _transcript_to_dict(row: Transcript) -> dict:
         "text": row.text,
         "start_sec": row.start_sec,
         "end_sec": row.end_sec,
-        "ai_generated": row.ai_generated,
+
         "source_model": row.source_model,
     }
 
@@ -339,7 +336,7 @@ def _keypoint_to_dict(row: Keypoint) -> dict:
         "category": row.category,
         "summary": row.summary,
         "timestamp_sec": row.timestamp_sec,
-        "ai_generated": row.ai_generated,
+
         "source_model": row.source_model,
     }
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.models import Course
+from app.db.models import Course, Lecture
 from app.integrations import platform
 from app.pipeline.errors import StepError
 from app.pipeline.steps import platform_assets
@@ -27,24 +27,28 @@ class CourseContext:
 
     course: Course
     replay_id: str | None = None
+    duration_sec: int | None = None
+    video_url: str | None = None
     vtt_sentences: list[dict] = field(default_factory=list)
     zsd_items: list[dict] = field(default_factory=list)
     platform_error: str | None = None
 
 
-def fetch_metadata(db: Session, course_id: int) -> CourseContext:
+def fetch_metadata(db: Session, course_id: int, lecture_id: int | None = None) -> CourseContext:
     course = db.get(Course, course_id)
     if not course:
         raise StepError("INVALID_INPUT", f"课程不存在：id={course_id}", step="metadata")
 
-    # 人工导入的课程：video_url 已存在，无需访问课程平台
+    lecture = db.get(Lecture, lecture_id) if lecture_id else None
+
+    # 人工导入的课程：lecture.video_url 已存在，无需访问课程平台
     if course.source != "platform":
-        return CourseContext(course=course)
+        return CourseContext(course=course, video_url=lecture.video_url if lecture else None)
 
     # 平台课程但 video_url 已由 parse_replay 端点设置，无需再次拉取平台元数据
-    if course.video_url:
-        logger.info("[metadata] video_url 已存在，跳过平台元数据拉取")
-        return CourseContext(course=course)
+    if lecture and lecture.video_url:
+        logger.info("[metadata] lecture video_url 已存在，跳过平台元数据拉取")
+        return CourseContext(course=course, video_url=lecture.video_url)
 
     if not course.platform_course_id:
         raise StepError("PLATFORM_UNRECOGNIZED", "平台课程缺少 platform_course_id", step="metadata")
@@ -57,14 +61,19 @@ def fetch_metadata(db: Session, course_id: int) -> CourseContext:
     if not meta:
         raise StepError("PLATFORM_UNREACHABLE", "课程平台未返回元数据（检查 PLATFORM_BASE_URL 与登录凭证）", step="metadata")
 
-    entry = _select_replay(meta, course.platform_replay_id)
+    entry = _select_replay(meta, None)
     if entry is None:
         raise StepError("PLATFORM_UNRECOGNIZED", "课程平台未返回任何课次（回放）", step="metadata")
 
-    replay_id = _apply_meta(course, meta, entry)
+    replay_id, duration_sec = _apply_meta(course, lecture, meta, entry)
     db.commit()
 
-    ctx = CourseContext(course=course, replay_id=replay_id)
+    ctx = CourseContext(
+        course=course,
+        replay_id=replay_id,
+        duration_sec=duration_sec,
+        video_url=lecture.video_url if lecture else None,
+    )
     _prefetch_platform_assets(ctx, meta)
     return ctx
 
@@ -91,8 +100,8 @@ def _replay_id_of(entry: dict) -> str | None:
     return None
 
 
-def _apply_meta(course: Course, meta: dict, entry: dict) -> str | None:
-    """把平台元数据写入 courses：标题/教师/课次/时长/教师流地址/rpId。"""
+def _apply_meta(course: Course, lecture: Lecture | None, meta: dict, entry: dict) -> tuple[str | None, int | None]:
+    """把平台元数据写入 courses/lectures：标题/教师/教师流地址/rpId；返回 (replay_id, duration_sec)。"""
     target = meta.get("course") or {}
     replay = entry.get("replay") or {}
     stream_map = entry.get("stream_map") or {}
@@ -105,31 +114,25 @@ def _apply_meta(course: Course, meta: dict, entry: dict) -> str | None:
     if teacher:
         course.teacher_name = str(teacher)[:64]
 
-    label = replay.get("teachTimeStr") or replay.get("courseBetween") or target.get("courseBetween")
-    if label:
-        course.session_label = str(label)[:64]
-
+    duration_sec = None
     duration = _duration_seconds(replay) or _duration_seconds(target)
     if duration:
-        course.duration_sec = int(duration)
+        duration_sec = int(duration)
 
     video_url = (
         stream_map.get("teaStreamHlsUrl")
         or stream_map.get("teaStreamUrl")
         or stream_map.get("stuStreamHlsUrl")
     )
-    if video_url:
-        course.video_url = str(video_url)[:1024]
-        course.video_format = "hls"
+    if video_url and lecture:
+        lecture.video_url = str(video_url)[:1024]
 
     replay_id = _replay_id_of(entry)
-    if replay_id:
-        course.platform_replay_id = replay_id[:64]
 
     logger.info("[metadata] 平台课程已更新：title={} rpId={} duration={}s video_url={}",
-                course.title, course.platform_replay_id, course.duration_sec,
-                (course.video_url or "")[:60])
-    return replay_id
+                course.title, replay_id, duration_sec,
+                (lecture.video_url if lecture else "")[:60])
+    return replay_id, duration_sec
 
 
 def _duration_seconds(payload: dict) -> float | None:
@@ -158,7 +161,7 @@ def _prefetch_platform_assets(ctx: CourseContext, meta: dict) -> None:
     if not replay_id or not cookies:
         return
 
-    duration = ctx.course.duration_sec
+    duration = ctx.duration_sec
 
     try:
         vtt_text = asyncio.run(platform.get_subtitle_vtt(cookies, replay_id))

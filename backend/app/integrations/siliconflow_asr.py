@@ -6,9 +6,8 @@
 - 与 LLM 共用 ``SILICONFLOW_API_KEY`` / ``SILICONFLOW_BASE_URL``，Bearer Token 鉴权；
 - 与 LLM 共用同一个 httpx 连接池（``app/integrations/http_pool.py``），分片并行上传时复用
   keep-alive 连接，省掉每片一次的 TCP/TLS 握手；
-- 长回放音频（60–120 分钟）远超单次上传限制，按 ``SILICONFLOW_ASR_CHUNK_SECONDS`` /
-  ``SILICONFLOW_ASR_CHUNK_MAX_MB`` 切成 16kHz 单声道 WAV 分片，逐片转写后加上分片起始偏移，
-  拼回全局时间轴；
+- 长回放音频（60–120 分钟）远超单次上传限制，按 ``SILICONFLOW_ASR_CHUNK_SECONDS``
+  切成 16kHz 单声道 FLAC 分片，逐片转写后加上分片起始偏移，拼回全局时间轴；
 - 返回结构兼容 ``verbose_json`` 的 segments / words，以及仅有 text 的降级形态；
 - 输出前做时间戳校验：单调不减、``start_sec < end_sec``、空洞告警（AC-06-02、NFR-02）。
 
@@ -18,8 +17,8 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
-import wave
 
 from pathlib import Path
 from typing import Any
@@ -56,11 +55,11 @@ def transcribe(audio_path: str, progress_callback=None, cancel_check=None) -> li
         raise RuntimeError(f"音频文件不存在：{audio_path}")
     _ensure_credentials()
 
-    if _is_wave(path):
-        sentences = _transcribe_wave(path, progress_callback, cancel_check)
+    if _is_flac(path):
+        sentences = _transcribe_flac(path, progress_callback, cancel_check)
     else:
-        logger.warning("[asr] 输入不是 WAV，按整体上传处理：{}", path.name)
-        sentences = _transcribe_single(path, offset=0.0, chunk_end=_estimate_duration(path))
+        logger.warning("[asr] 输入不是 FLAC，按整体上传处理：{}", path.name)
+        sentences = _transcribe_single(path, offset=0.0, chunk_end=_probe_duration(str(path)))
 
     sentences = _validate(sentences)
     logger.info("[asr] 转写完成：{} 句，覆盖 {:.1f}s–{:.1f}s",
@@ -118,14 +117,27 @@ def _request_transcription(client: httpx.Client, path: Path) -> dict[str, Any]:
 
 
 def _post(client: httpx.Client, path: Path, data: dict[str, Any]) -> httpx.Response:
+    mime = _audio_mime(path)
     with path.open("rb") as fh:
         return client.post(
             _endpoint(),
             headers=_headers(),
             data=data,
-            files={"file": (path.name, fh, "audio/wav")},
+            files={"file": (path.name, fh, mime)},
             timeout=_timeout(),
         )
+
+
+def _audio_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    return {
+        ".flac": "audio/flac",
+        ".wav": "audio/wav",
+        ".mp3": "audio/mpeg",
+        ".opus": "audio/opus",
+        ".ogg": "audio/ogg",
+        ".m4a": "audio/mp4",
+    }.get(ext, "application/octet-stream")
 
 
 def _timeout() -> httpx.Timeout:
@@ -137,19 +149,28 @@ def _timeout() -> httpx.Timeout:
 # --------------------------------------------------------------------------- #
 # 分片
 # --------------------------------------------------------------------------- #
-def _is_wave(path: Path) -> bool:
+def _is_flac(path: Path) -> bool:
+    return path.suffix.lower() == ".flac" and path.is_file()
+
+
+def _probe_duration(source: str) -> float:
+    """用 ffprobe 获取媒体总时长（秒）。失败返回 0。"""
+    cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+           "-of", "default=noprint_wrappers=1:nokey=1"]
+    if source.startswith(("http://", "https://")):
+        cmd.extend(["-protocol_whitelist", "https,http,tcp,tls", "-rw_timeout", "30000000"])
+    cmd.append(source)
     try:
-        with wave.open(str(path), "rb") as w:
-            return w.getframerate() > 0 and w.getnchannels() > 0
-    except (wave.Error, EOFError, OSError):
-        return False
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return float(result.stdout.strip()) if result.returncode == 0 else 0.0
+    except Exception:
+        return 0.0
 
 
-
-def _transcribe_wave(path: Path, progress_callback=None, cancel_check=None) -> list[dict]:
+def _transcribe_flac(path: Path, progress_callback=None, cancel_check=None) -> list[dict]:
     """按分片并行转写并拼接全局时间轴。
 
-    生产者-消费者模式：逐片切割 WAV，切好即提交上传，无需等待全部分片落盘。
+    生产者-消费者模式：逐片切割 FLAC，切好即提交上传，无需等待全部分片落盘。
     有界队列实现背压，限制内存中待处理分片数，减少磁盘 IO 等待。
     cancel_check() 在分片提交前和完成后调用，抛异常时立即终止。
     """
@@ -244,64 +265,56 @@ def _transcribe_wave(path: Path, progress_callback=None, cancel_check=None) -> l
 
 
 def _count_chunks(audio_path: Path) -> int:
-    """读取 WAV 头部计算总分片数，供进度上报使用。"""
+    """用 ffprobe 获取时长，按 ``siliconflow_asr_chunk_seconds`` 计算总分片数。"""
     max_seconds = max(1, settings.siliconflow_asr_chunk_seconds)
-    max_bytes = max(1, settings.siliconflow_asr_chunk_max_mb) * 1024 * 1024
-
-    with wave.open(str(audio_path), "rb") as w:
-        rate = w.getframerate()
-        channels = w.getnchannels()
-        width = w.getsampwidth()
-        nframes = w.getnframes()
-
-    frame_bytes = max(1, channels * width)
-    by_time = int(max_seconds * rate)
-    by_size = int(max_bytes // frame_bytes)
-    frames_per_chunk = max(1, min(by_time, by_size))
-    return max(1, (nframes + frames_per_chunk - 1) // frames_per_chunk)
+    duration = _probe_duration(str(audio_path))
+    if duration <= 0:
+        return 1
+    return max(1, int(duration // max_seconds) + (1 if duration % max_seconds > 0 else 0))
 
 
 def _iter_chunks(audio_path: Path, tmpdir: Path):
-    """逐片切割 WAV 并落盘，yield (idx, chunk_path, start_sec, end_sec)。"""
+    """逐片切割 FLAC 并落盘，yield (idx, chunk_path, start_sec, end_sec)。
+
+    用 ffmpeg ``-ss`` + ``-t`` + ``-c copy`` 切割，无需重新编码，速度快且无损。
+    """
     max_seconds = max(1, settings.siliconflow_asr_chunk_seconds)
-    max_bytes = max(1, settings.siliconflow_asr_chunk_max_mb) * 1024 * 1024
+    duration = _probe_duration(str(audio_path))
+    if duration <= 0:
+        logger.warning("[asr] 无法获取音频时长，整片上传")
+        chunk_path = tmpdir / "chunk_0000.flac"
+        shutil.copy2(audio_path, chunk_path)
+        yield 0, chunk_path, 0.0, 0.0
+        return
 
-    with wave.open(str(audio_path), "rb") as w:
-        rate = w.getframerate()
-        channels = w.getnchannels()
-        width = w.getsampwidth()
-        frame_bytes = max(1, channels * width)
-        by_time = int(max_seconds * rate)
-        by_size = int(max_bytes // frame_bytes)
-        frames_per_chunk = max(1, min(by_time, by_size))
-        logger.info("[asr] 分片参数：{}Hz {}ch {}bit，每片 {} 帧（≈{:.0f}s）",
-                    rate, channels, width * 8, frames_per_chunk, frames_per_chunk / rate)
+    logger.info("[asr] 分片参数：每片 ≤{}s，总时长 {:.0f}s", max_seconds, duration)
 
-        index = 0
-        while True:
-            frames = w.readframes(frames_per_chunk)
-            if not frames:
-                break
-            start_sec = index * frames_per_chunk / rate
-            end_sec = start_sec + len(frames) / frame_bytes / rate
-            chunk_path = tmpdir / f"chunk_{index:04d}.wav"
-            with wave.open(str(chunk_path), "wb") as out:
-                out.setnchannels(channels)
-                out.setsampwidth(width)
-                out.setframerate(rate)
-                out.writeframes(frames)
-            yield index, chunk_path, start_sec, end_sec
-            index += 1
+    index = 0
+    start_sec = 0.0
+    while start_sec < duration:
+        end_sec = min(start_sec + max_seconds, duration)
+        chunk_path = tmpdir / f"chunk_{index:04d}.flac"
+
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", f"{start_sec:.3f}",
+            "-i", str(audio_path),
+            "-t", f"{end_sec - start_sec:.3f}",
+            "-c", "copy",
+            str(chunk_path),
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if result.returncode != 0:
+            raise RuntimeError(f"ffmpeg 切割分片 {index} 失败：{result.stderr[-300:]}")
+
+        yield index, chunk_path, start_sec, end_sec
+        start_sec = end_sec
+        index += 1
 
 
 def _transcribe_single(path: Path, offset: float, chunk_end: float) -> list[dict]:
     payload = _request_transcription(http_pool.get_client(), path)
     return _sentences_from_payload(payload, offset=offset, chunk_end=chunk_end)
-
-
-def _estimate_duration(path: Path) -> float:
-    """按 16kHz 单声道 16bit 估算音频时长（仅在非 WAV 兜底时使用）。"""
-    return max(0.0, path.stat().st_size / (16000 * 2))
 
 
 # --------------------------------------------------------------------------- #

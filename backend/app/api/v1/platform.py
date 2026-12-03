@@ -7,7 +7,7 @@ SSO 登录是系统主入口（无需预先持有本系统 Token）：/sso-login
 """
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile
@@ -35,7 +35,11 @@ router = APIRouter()
 
 
 def _upsert_lecture(db: Session, course_id: int, replay_id: int, **fields) -> Lecture:
-    """按 (course_id, platform_replay_id) 去重持久化回放，返回本地 Lecture。"""
+    """按 (course_id, platform_replay_id) 去重持久化回放，返回本地 Lecture。
+
+    video_url 为 nullable=False，创建新 Lecture 时若未提供则用空字符串占位，
+    后续 /stream 或 /parse 端点会获取真实地址并更新。
+    """
     existing = (
         db.query(Lecture)
         .filter(Lecture.course_id == course_id, Lecture.platform_replay_id == str(replay_id))
@@ -48,6 +52,8 @@ def _upsert_lecture(db: Session, course_id: int, replay_id: int, **fields) -> Le
         db.commit()
         db.refresh(existing)
         return existing
+    if "video_url" not in fields or fields.get("video_url") is None:
+        fields["video_url"] = ""
     lecture = Lecture(course_id=course_id, platform_replay_id=str(replay_id), **fields)
     db.add(lecture)
     db.commit()
@@ -100,9 +106,8 @@ def _normalize_cookies(raw: list | dict) -> list[dict]:
 #         db.commit()
 #         db.refresh(user)
 #
-#     user.platform_user_id = platform_user_id
 #     user.platform_cookies = json.dumps(cookies, ensure_ascii=False)
-#     user.cookies_updated_at = datetime.now(timezone.utc)
+#     user.cookies_updated_at = datetime.now()
 #     db.commit()
 #     db.refresh(user)
 #
@@ -124,9 +129,9 @@ async def sso_login(
     SM2 加密并提交表单。登录成功后按北交大学号 upsert 本系统用户、
     持久化 cookies 并签发 JWT。课程同步由 /sync-courses 单独完成。
     """
-    cookies, platform_user_id = await platform.sso_login(body.username, body.password)
+    cookies = await platform.sso_login(body.username, body.password)
 
-    uid = str(platform_user_id)
+    uid = body.username
     user = db.get(User, uid)
     if user is None:
         user = User(
@@ -138,9 +143,8 @@ async def sso_login(
         db.commit()
         db.refresh(user)
 
-    user.platform_user_id = platform_user_id
     user.platform_cookies = json.dumps(cookies, ensure_ascii=False)
-    user.cookies_updated_at = datetime.now(timezone.utc)
+    user.cookies_updated_at = datetime.now().replace(microsecond=0)
     db.commit()
     db.refresh(user)
 
@@ -166,20 +170,19 @@ async def sync_courses(
 
         raise AppError(code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400)
 
-    from datetime import datetime, timezone
 
     cookies = _normalize_cookies(json.loads(user.platform_cookies))
     courses, updated_cookies, ve_user_id = await platform.sync_courses_from_ve(cookies)
 
     user.platform_cookies = json.dumps(updated_cookies, ensure_ascii=False)
-    user.cookies_updated_at = datetime.now(timezone.utc)
+    user.cookies_updated_at = datetime.now().replace(microsecond=0)
     if ve_user_id:
         user.ve_user_id = ve_user_id
     db.commit()
 
     synced = 0
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now().replace(microsecond=0)
     for c in courses:
         course = course_service.import_from_platform(
             db,
@@ -187,9 +190,9 @@ async def sync_courses(
             {
                 "title": c.get("courseName") or c.get("courseId") or str(c["cId"]),
                 "course_num": c.get("courseId"),
-                "fz_id": c.get("xkhId"),
+                "fz_id": (c.get("xkhId") or "")[-2:],
                 "platform_c_id": c.get("cId") or None,
-                "video_url": "",
+                "teacher_name": c.get("teacher_name"),
             },
         )
         existing_auth = db.query(CourseAuthorization).filter(
@@ -202,8 +205,16 @@ async def sync_courses(
                 user_id=user.user_id,
                 granted_by=user.user_id,
                 valid_from=now,
-                is_revoked=False,
             ))
+        for r in c.get("replays", []):
+            _upsert_lecture(
+                db, course.id, r["id"],
+                video_url=r.get("video_url") or "",
+                duration_sec=r.get("duration_sec"),
+                teach_time_str=r.get("teachTimeStr"),
+                class_room=r.get("classRoom"),
+                course_between=r.get("courseBetween"),
+            )
         synced += 1
     db.commit()
     logger.info("[api] 用户 {} 同步平台课程 {} 门到本地", user.user_id, synced)
@@ -285,8 +296,7 @@ async def get_replay_stream(
     lecture = _upsert_lecture(db, course.id, replay_id)
     if not force and lecture.video_url:
         logger.info("[api] get_replay_stream: lecture video_url 已存在，跳过浏览器调用：{}...", lecture.video_url[:80])
-        course.video_url = lecture.video_url
-        db.commit()
+
         return ReplayStreamOut(video_url=lecture.video_url)
 
     if not user.platform_cookies:
@@ -303,7 +313,7 @@ async def get_replay_stream(
         raise AppError(code="NO_VIDEO_STREAM", message="未能获取视频流地址", status_code=400)
 
     lecture.video_url = video_url
-    course.video_url = video_url
+
     if extracted_uid and not user.ve_user_id:
         user.ve_user_id = extracted_uid
         logger.info("[api] get_replay_stream: 保存提取到的 ve_user_id={}", extracted_uid)
@@ -324,7 +334,7 @@ async def parse_replay(
 ):
     """获取指定课次的视频流 URL 并开始解析。
 
-    若 course.video_url 已存在（用户先点击回放项调用了 /stream），
+    若 lecture.video_url 已存在（用户先点击回放项调用了 /stream），
     直接复用，跳过浏览器调用以节省时间。
     """
     from app.core.exceptions import AppError
@@ -343,8 +353,7 @@ async def parse_replay(
     lecture = _upsert_lecture(db, course.id, replay_id)
     if lecture.video_url:
         logger.info("[api] parse_replay: lecture video_url 已存在，跳过浏览器调用：{}...", lecture.video_url[:80])
-        course.video_url = lecture.video_url
-        db.commit()
+
     else:
         cookies = _normalize_cookies(json.loads(user.platform_cookies))
 
@@ -361,14 +370,14 @@ async def parse_replay(
 
         logger.info("[api] parse_replay: video_url={}...", video_url[:80])
         lecture.video_url = video_url
-        course.video_url = video_url
+
 
         if extracted_uid and not user.ve_user_id:
             user.ve_user_id = extracted_uid
             logger.info("[api] parse_replay: 保存提取到的 ve_user_id={}", extracted_uid)
         db.commit()
 
-    task_service.ensure_parse_ready(course)
+    task_service.ensure_parse_ready(course, lecture)
 
     if not force:
         active = task_service.find_active_task(db, lecture_id=lecture.id, user_id=user.user_id)
@@ -394,7 +403,7 @@ async def upload_video(
     title: str = Form(...),
     file: UploadFile = File(...),
     teacher_name: str | None = Form(default=None),
-    session_label: str | None = Form(default=None),
+
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -424,9 +433,7 @@ async def upload_video(
     course = Course(
         title=title,
         teacher_name=teacher_name,
-        session_label=session_label,
-        video_url=str(saved_path),
-        video_format=suffix.lstrip("."),
+
         source="upload",
     )
     db.add(course)
@@ -442,7 +449,7 @@ async def upload_video(
     db.commit()
     db.refresh(lecture)
 
-    task_service.ensure_parse_ready(course)
+    task_service.ensure_parse_ready(course, lecture)
     task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id)
 
     import threading

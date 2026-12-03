@@ -18,8 +18,8 @@
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
 | 单任务失败影响其他课程 | `workers/parse_worker.py` 每个任务独立 `try/except`，异常仅更新自身 `parse_tasks` 状态，不抛出到 BackgroundTasks 调度层 | workers |
-| 失败可重试 | `POST /api/v1/tasks/{id}/retry` 新建任务，`parent_task_id` 指向原任务；复用已下载视频缓存，从失败步骤重新开始 | api/v1/tasks.py + services/task_service.py |
-| 已缓存结果不丢失 | `pipeline/steps/persist.py` 用数据库事务，失败回滚但原任务记录保留；重试新建任务而非覆盖 | pipeline/steps/persist.py |
+| 失败可重试 | `POST /api/v1/tasks/{id}/retry` 重置原任务状态，从失败步骤重新开始；复用已下载视频缓存 | api/v1/tasks.py + services/task_service.py |
+| 已缓存结果不丢失 | `pipeline/steps/persist.py` 用数据库事务，失败回滚；重试重置原任务而非新建 | pipeline/steps/persist.py |
 | 长视频超时 | `TASK_TOTAL_TIMEOUT` 整体超时控制；超时标记 `failed`，`error_code=TOTAL_TIMEOUT` | pipeline/orchestrator.py |
 | 并发上限 | `TASK_MAX_CONCURRENT` 限制 BackgroundTasks 并发，超出排队 | config + workers |
 | 任务取消不及时 | `POST /api/v1/tasks/{id}/cancel` 标记 `CANCELLED`；`proc_registry.terminate()` 终止 ffmpeg 子进程；ASR 分片循环通过 `cancel_check` 回调在分片边界检测取消信号，立即终止 | api/v1/tasks.py + pipeline/proc_registry.py + integrations/siliconflow_asr.py |
@@ -28,10 +28,10 @@
 
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
-| 未授权访问课程 | `api/deps.py` 提供 `require_course_access(course_id, user)` 依赖：校验 `course_authorizations` 中 `is_revoked=0 AND now BETWEEN valid_from AND valid_until`，否则 403 | api/deps.py |
+| 未授权访问课程 | `api/deps.py` 提供 `require_course_access(course_id, user)` 依赖：校验 `course_authorizations` 中存在匹配条目，否则 403 | api/deps.py |
 | 越权查看视频/转写/解析结果 | 所有 `transcripts/keypoints/summaries/mindmaps` 接口先过 `require_course_access`；查询 SQL 带 `course_id` 过滤，AC-04-06/AC-06-07 保证不返回其他课程数据 | api/v1/* |
 | Token 伪造/过期 | `core/security.py` JWT 签发/校验；`SECRET_KEY` 强随机；过期返回 401 | core/security.py |
-| 授权撤回 | `authorization_service.revoke()` 置 `is_revoked=1, revoked_at=now`；被撤回课程对学生立即不可见（FR-13）| services/authorization_service.py |
+| 授权撤回 | `authorization_service.revoke()` 删除 `course_authorizations` 条目；被撤回课程对学生立即不可见（FR-13）| services/authorization_service.py |
 | 角色越权 | 路由级 `require_role('teacher','admin')` 依赖，管理员接口单独校验 | api/deps.py |
 
 ## 四、资源清理
@@ -48,8 +48,8 @@
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
 | 大模型生成课程未出现的信息 | `pipeline/steps/llm.py` Prompt 明确"仅基于以下转写文本生成，不得引入外部知识"；结果记录 `source_transcript_ids` 溯源 | pipeline/steps/llm.py |
-| AI 内容无标识 | 所有 AI 生成记录 `ai_generated=1, source_model, generated_at`；响应 schema 强制返回这些字段，前端展示"AI 生成"标识 | db/models + schemas + 前端 |
-| 重点时间点越界 | 持久化前校验 `0 ≤ timestamp_sec ≤ duration_sec`，越界丢弃并告警（AC-03-03）| pipeline/steps/persist.py |
+| AI 内容无标识 | 所有 AI 生成记录 `source_model, generated_at`；响应 schema 强制返回这些字段，前端固定展示"AI 生成"标识 | db/models + schemas + 前端 |
+| 重点时间点越界 | 持久化前校验 `0 ≤ timestamp_sec ≤ lectures.duration_sec`，越界丢弃并告警（AC-03-03）| pipeline/steps/persist.py |
 | 跳转偏差超 2 秒 | ASR 句级时间戳与视频对齐；前端跳转用 `player.currentTime(t)`；`TIMESTAMP_TOLERANCE_SEC=2` 作为校验阈值（NFR-02）| integrations/siliconflow_asr.py + 前端 |
 
 ## 六、安全与合规
@@ -58,14 +58,14 @@
 | --- | --- | --- |
 | 密钥硬编码 | 全部走 `.env`，`.env` 被 `.gitignore` 排除；`.env.example` 仅占位 | config.py + .gitignore |
 | 数据最小化 | 不采集与回放解析无关的学生行为数据（NFR-08）；MVP 不做行为埋点 | — |
-| 版权合规 | 只处理已授权课程（`course_authorizations` 校验）；支持有效期与撤回（NFR-12）| authorization_service |
+| 版权合规 | 只处理已授权课程（`course_authorizations` 校验）；授权撤回通过删除条目实现（NFR-12）| authorization_service |
 | 日志审计 | 关键操作（登录/授权/撤回/任务创建/重试/取消）写审计日志，含 user_id + 时间 | core/logging.py |
 
 ## 七、课程平台与 VPN 对接风险
 
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
-| SSO 登录失败 | `integrations/platform.py` 的 `sso_login()` 通过 Playwright 模拟登录 `mis.bjtu.edu.cn`（重定向到 `sso.bjtu.edu.cn`）；密码经 SM2 加密；登录失败标记 `SSO_FAIL`；CAS 登录代码保留供回退 | integrations/platform.py |
+| SSO 登录失败 | `integrations/platform.py` 的 `sso_login()` 通过 Playwright 模拟登录 `mis.bjtu.edu.cn`（重定向到 `sso.bjtu.edu.cn`）；密码经 SM2 加密；登录失败标记 `SSO_FAIL` | integrations/platform.py |
 | SSO Cookie 过期 | `platform.py` 缓存 Cookie 并记录获取时间，超过 `PLATFORM_COOKIE_TTL` 自动重新登录；API 返回 302 跳转登录页时触发重新登录 | integrations/platform.py |
 | VPN 断连（MotionPro）| 平台 API 请求超时/连接失败时标记 `PLATFORM_UNREACHABLE`；运维层面需保证 VPN 拨号脚本存活（systemd/守护进程）| integrations/platform.py |
 | 校外访问限制 | 视频流服务器 `lmt5.bjtu.edu.cn:8880` 仅校内可达；前端 `<video>` 直连学校服务器，校外用户无法播放——部署文档需注明"前端访问者需在校内网络或 VPN 环境下" | 前端 + 部署文档 |

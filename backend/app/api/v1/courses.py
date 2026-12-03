@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.db.models import Course, CourseAuthorization, ParseTask, User
+from app.db.models import Course, CourseAuthorization, Lecture, ParseTask, User
 from app.db.session import get_db
 from app.schemas.course import CourseImportIn, CourseOut
 from app.schemas.task import TaskOut
@@ -43,7 +43,8 @@ def start_parse(course_key: str, bg: BackgroundTasks, user: User = Depends(get_c
     accessible = course_service.get_accessible_course(db, user, course.id)
     if not accessible:
         raise HTTPException(404, "课程不存在或未授权")
-    task_service.ensure_parse_ready(course)
+    lecture = db.query(Lecture).filter(Lecture.course_id == course.id).first()
+    task_service.ensure_parse_ready(course, lecture)
 
     active = task_service.find_active_task(db, course_id=course.id, user_id=user.user_id)
     if active:

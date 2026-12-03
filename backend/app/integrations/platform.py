@@ -41,11 +41,27 @@ def _cookies_to_dict(cookies: list[dict]) -> dict[str, str]:
     return {c["name"]: c["value"] for c in cookies}
 
 
-async def _submit_login(page, username: str) -> tuple[list[dict], int]:
-    """点击登录按钮并等待跳转，返回 (完整 Cookie 对象列表, user_id)。
+def _compute_duration_sec(class_begin_time: str | None, class_end_time: str | None) -> int | None:
+    """从 classBeginTime 和 classEndTime 计算课次时长（秒）。
+
+    时间格式如 "2026-09-07 10:30:00"，用 datetime.fromisoformat 解析后取差值。
+    """
+    if not class_begin_time or not class_end_time:
+        return None
+    try:
+        from datetime import datetime
+
+        begin = datetime.fromisoformat(class_begin_time)
+        end = datetime.fromisoformat(class_end_time)
+        return int((end - begin).total_seconds())
+    except (ValueError, TypeError):
+        return None
+
+
+async def _submit_login(page, username: str) -> list[dict]:
+    """点击登录按钮并等待跳转，返回完整 Cookie 对象列表。
 
     仅完成 CAS 认证并导出 cookies，不导航到 VE 课程平台。
-    user_id 直接取用户输入的学号/教工号（即 CAS 登录用户名）。
     课程同步由 sync_courses_from_ve() 单独完成。
     """
 
@@ -239,13 +255,12 @@ async def cas_login(
             await browser.close()
 
 
-async def sso_login(username: str, password: str) -> tuple[list[dict], int]:
-    """SSO 统一身份认证登录（无验证码），返回 (完整 Cookie 对象列表, user_id)。
+async def sso_login(username: str, password: str) -> list[dict]:
+    """SSO 统一身份认证登录（无验证码），返回完整 Cookie 对象列表。
 
     访问 mis.bjtu.edu.cn 自动重定向到 sso.bjtu.edu.cn 登录页，
     通过页面内置 doLogin() 函数完成 SM2 加密并提交表单，
     登录成功后重定向回 mis.bjtu.edu.cn，导出 cookies。
-    user_id 直接取用户输入的学号/教工号。
     """
     from loguru import logger
 
@@ -313,9 +328,8 @@ async def sso_login(username: str, password: str) -> tuple[list[dict], int]:
                     status_code=400,
                 )
 
-            user_id = int(username)
             cookies = await page.context.cookies()
-            return cookies, user_id
+            return cookies
         finally:
             await browser.close()
 
@@ -326,6 +340,7 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
     登录后异步调用：设置 cookies（保留原始 domain）到浏览器 context，
     访问 mis /module/module/28/ 触发 SSO 跳转获取 VE session，
     等待 .courseItem DOM 渲染后提取课程数据。
+    随后用 httpx 调 API 1/2 获取每门课程的回放列表（含 teacherName、duration_sec、video_url）。
     返回 (课程列表, 更新后的完整 cookies, VE 内部用户 ID)。
     """
     from loguru import logger
@@ -334,6 +349,10 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
         from playwright.async_api import async_playwright
     except ImportError as exc:
         raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
+
+    courses: list[dict] = []
+    updated_cookies: list[dict] = cookies
+    ve_user_id: int | None = None
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(
@@ -377,9 +396,51 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
 
             updated_cookies = await context.cookies()
 
-            return courses, updated_cookies, None
+            ve_user_id = await _extract_user_id_from_page(page)
+            if ve_user_id:
+                logger.info("[platform] 同步课程时提取到 ve_user_id={}", ve_user_id)
         finally:
             await browser.close()
+
+    cookie_dict = _cookies_to_dict(updated_cookies)
+    sem = asyncio.Semaphore(10)
+
+    async def _fetch_replay_stream(r: dict) -> dict:
+        duration_sec = _compute_duration_sec(r.get("classBeginTime"), r.get("classEndTime"))
+        video_url = None
+        if ve_user_id:
+            try:
+                async with sem:
+                    stream_map = await get_stream_map(cookie_dict, r["id"], ve_user_id)
+                video_url = stream_map.get("teaStreamHlsUrl") or stream_map.get("stuStreamHlsUrl")
+            except Exception as e:
+                logger.warning("[platform] 获取视频流失败: courseSchedId={}, error={}", r.get("id"), e)
+        return {**r, "duration_sec": duration_sec, "video_url": video_url}
+
+    for course in courses:
+        c_id = course.get("cId")
+        if not c_id:
+            course["teacher_name"] = None
+            course["replays"] = []
+            continue
+        try:
+            replays = await list_replay_courses(cookie_dict, c_id)
+            if replays:
+                course["teacher_name"] = replays[0].get("teacherName")
+            else:
+                course["teacher_name"] = None
+            enhanced = await asyncio.gather(
+                *[_fetch_replay_stream(r) for r in replays],
+                return_exceptions=True,
+            )
+            course["replays"] = [r for r in enhanced if not isinstance(r, Exception)]
+            logger.info("[platform] 课程 cId={} 获取 {} 个回放", c_id, len(course["replays"]))
+        except Exception as e:
+            logger.warning("[platform] 获取回放列表失败: cId={}, error={}", c_id, e)
+            course["teacher_name"] = None
+            course["replays"] = []
+
+    return courses, updated_cookies, ve_user_id
 
 
 async def get_stream_map_via_browser(

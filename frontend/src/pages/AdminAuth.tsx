@@ -8,7 +8,6 @@ interface Authorization {
   user_id: number;
   course_title?: string;
   student_name?: string;
-  is_revoked: boolean;
   created_at: string;
 }
 
@@ -90,14 +89,13 @@ export default function AdminAuth() {
             <tr className="bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-left">
               <th className="px-4 py-2 font-medium">课程</th>
               <th className="px-4 py-2 font-medium">学生</th>
-              <th className="px-4 py-2 font-medium">状态</th>
               <th className="px-4 py-2 font-medium">操作</th>
             </tr>
           </thead>
           <tbody>
             {auths.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-gray-400 dark:text-gray-500">暂无授权记录</td>
+                <td colSpan={3} className="px-4 py-8 text-center text-gray-400 dark:text-gray-500">暂无授权记录</td>
               </tr>
             ) : (
               auths.map((a) => (
@@ -105,14 +103,7 @@ export default function AdminAuth() {
                   <td className="px-4 py-2">{a.course_title ?? a.course_id}</td>
                   <td className="px-4 py-2">{a.student_name ?? a.user_id}</td>
                   <td className="px-4 py-2">
-                    <span className={`text-xs px-1.5 py-0.5 rounded ${a.is_revoked ? 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-300' : 'bg-success-100 text-success-700 dark:bg-success-700/30 dark:text-success-500'}`}>
-                      {a.is_revoked ? '已撤销' : '有效'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2">
-                    {!a.is_revoked && (
-                      <button className="text-sm text-danger-600 dark:text-danger-500 hover:underline" onClick={() => revoke(a.id)}>撤销</button>
-                    )}
+                    <button className="text-sm text-danger-600 dark:text-danger-500 hover:underline" onClick={() => revoke(a.id)}>撤销</button>
                   </td>
                 </tr>
               ))

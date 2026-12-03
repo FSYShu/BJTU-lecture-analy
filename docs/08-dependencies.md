@@ -34,7 +34,7 @@ dependencies = [
     # 工具
     "python-multipart>=0.0.9",   # FastAPI 表单/文件上传
     "tenacity>=8.2,<9",          # 重试策略
-    # 浏览器自动化（SSO 登录 + CAS 回退）
+    # 浏览器自动化（SSO 登录）
     "playwright>=1.64",
 ]
 

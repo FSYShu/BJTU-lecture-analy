@@ -53,7 +53,7 @@ ACTIVE_TASK_STATUSES = (
 def list_active_tasks(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[ActiveTaskOut]:
-    """列出当前用户发起的排队中/进行中的解析任务，供右上角进度弹窗展示。"""
+    """列出当前用户发起的排队中/解析中的任务，供右上角进度弹窗展示。"""
     running_count = (
         db.query(ParseTask)
         .filter(
@@ -127,7 +127,7 @@ async def stream_task(task_id: int, user: User = Depends(get_current_user)) -> S
     )
 
 
-@router.post("/{task_id}/retry", response_model=TaskOut, status_code=201)
+@router.post("/{task_id}/retry", response_model=TaskOut)
 def retry_task(task_id: int, bg: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ParseTask:
     original = db.get(ParseTask, task_id)
     if not original:
@@ -135,11 +135,12 @@ def retry_task(task_id: int, bg: BackgroundTasks, user: User = Depends(get_curre
     course = db.get(Course, original.course_id)
     if course is None:
         raise HTTPException(404, "任务对应的课程不存在")
-    task_service.ensure_parse_ready(course)
-    new_task = task_service.retry_task(db, task_id, user.user_id)
+    lecture = db.get(Lecture, original.lecture_id) if original.lecture_id else None
+    task_service.ensure_parse_ready(course, lecture)
+    task = task_service.retry_task(db, task_id, user.user_id)
     import threading
-    threading.Thread(target=parse_worker_run, args=(new_task.id,), daemon=True).start()
-    return new_task
+    threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()
+    return task
 
 @router.post("/{task_id}/cancel", response_model=TaskOut)
 def cancel_task(task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ParseTask:

@@ -7,7 +7,7 @@ from pathlib import Path
 from app.config import settings
 from app.core.security import hash_password
 from app.db.init_db import init_db
-from app.db.models import Course, Keypoint, Mindmap, ParseTask, Summary, Transcript, User
+from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
 from app.db.session import SessionLocal
 
 DEMO_VIDEO = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
@@ -31,17 +31,23 @@ def seed() -> None:
             db.flush()
 
         courses_data = [
-            {"title": "高等数学 · 第3讲", "teacher_name": "张教授", "session_label": "傅里叶变换", "video_url": DEMO_VIDEO},
-            {"title": "线性代数 · 第5讲", "teacher_name": "李教授", "session_label": "特征值与特征向量", "video_url": DEMO_VIDEO},
-            {"title": "数据结构 · 第2讲", "teacher_name": "王教授", "session_label": "二叉树遍历", "video_url": DEMO_VIDEO},
+            {"title": "高等数学 · 第3讲", "teacher_name": "张教授", "video_url": DEMO_VIDEO},
+            {"title": "线性代数 · 第5讲", "teacher_name": "李教授", "video_url": DEMO_VIDEO},
+            {"title": "数据结构 · 第2讲", "teacher_name": "王教授", "video_url": DEMO_VIDEO},
         ]
         courses = []
         for cd in courses_data:
             c = Course(
                 title=cd["title"], teacher_name=cd["teacher_name"],
-                session_label=cd["session_label"], video_url=cd["video_url"], source="manual",
+                source="manual",
             )
             db.add(c)
+            db.flush()
+            lec = Lecture(
+                course_id=c.id, platform_replay_id=f"manual_{c.id}",
+                video_url=cd["video_url"],
+            )
+            db.add(lec)
             db.flush()
             courses.append(c)
 
@@ -63,7 +69,7 @@ def seed() -> None:
             ]
             for i, (s, e, txt) in enumerate(subs):
                 db.add(Transcript(task_id=task.id, course_id=target.id, seq_index=i, text=txt,
-                                  start_sec=s, end_sec=e, ai_generated=True, source_model="siliconflow-asr"))
+                                  start_sec=s, end_sec=e, source_model="siliconflow-asr"))
 
             kps = [
                 ("傅里叶变换的定义", "concept", 13.0, "将时域函数分解为频域成分的积分变换。"),
@@ -74,7 +80,7 @@ def seed() -> None:
             ]
             for i, (title, cat, ts, summ) in enumerate(kps):
                 db.add(Keypoint(task_id=task.id, course_id=target.id, seq_index=i, title=title,
-                                category=cat, summary=summ, timestamp_sec=ts, ai_generated=True, source_model="deepseek-v3"))
+                                category=cat, summary=summ, timestamp_sec=ts, source_model="deepseek-v3"))
 
             db.add(Summary(
                 task_id=task.id, course_id=target.id,
@@ -82,13 +88,13 @@ def seed() -> None:
                 chapter_points='[{"chapter": "傅里叶级数回顾"},{"chapter": "傅里叶变换定义"},{"chapter": "傅里叶系数求解"},{"chapter": "奇偶函数简化"},{"chapter": "Parseval 定理"}]',
                 key_details='["傅里叶系数 an、bn 的积分表达式", "奇函数只有正弦项，偶函数只有余弦项", "方波展开系数按 1/n 衰减", "Parseval 定理的能量守恒"]',
                 review_hints='["重点掌握傅里叶系数求解", "理解频谱的物理意义", "熟练奇偶函数的简化技巧"]',
-                ai_generated=True, source_model="deepseek-v3",
+                source_model="deepseek-v3",
             ))
 
             db.add(Mindmap(
                 task_id=task.id, course_id=target.id, root_topic="傅里叶变换",
                 nodes='[{"module": "基本概念", "knowledge_points": [{"name": "傅里叶变换定义", "timestamp_sec": 13.0}, {"name": "频谱", "timestamp_sec": 54.3}]}, {"module": "系数求解", "knowledge_points": [{"name": "傅里叶系数公式", "timestamp_sec": 21.0}, {"name": "奇偶函数简化", "timestamp_sec": 29.0}]}, {"module": "应用", "knowledge_points": [{"name": "方波展开", "timestamp_sec": 37.2}, {"name": "Parseval 定理", "timestamp_sec": 45.5}]}]',
-                ai_generated=True, source_model="deepseek-v3",
+                source_model="deepseek-v3",
             ))
 
         db.commit()

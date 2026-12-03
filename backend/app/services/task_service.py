@@ -2,7 +2,7 @@
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.models import Course, Keypoint, Mindmap, ParseTask, Summary, Transcript
+from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript
 from app.db.models.task import TASK_STATUSES
 
 
@@ -16,7 +16,7 @@ ACTIVE_TASK_STATUSES = (
 )
 
 
-def ensure_parse_ready(course: Course) -> None:
+def ensure_parse_ready(course: Course, lecture: Lecture | None = None) -> None:
     """建任务前的配置前置校验（docs/10 A4-2）。
 
     缺凭证时立刻返回可读错误，而不是等流水线跑到 ASR/LLM 步骤才失败——
@@ -35,7 +35,8 @@ def ensure_parse_ready(course: Course) -> None:
     if missing:
         raise AppError("AI_CREDENTIALS_MISSING", "解析任务缺少必要配置：" + "、".join(missing), 400)
 
-    if not (course.video_url or "").strip():
+    video_url = lecture.video_url if lecture else None
+    if not (video_url or "").strip():
         raise AppError("VIDEO_URL_MISSING", "课程缺少视频地址，无法开始解析", 400)
 
 
@@ -91,29 +92,27 @@ def find_active_task(
 
 
 def retry_task(db: Session, failed_task_id: int, user_id: int) -> ParseTask:
-    """失败任务重试：新建任务并指向父任务，同时带上已下载的视频/音频缓存。
+    """失败任务重试：直接重置原任务状态，复用已落库的转写/音频缓存。
 
-    缓存路径带到新任务后，``orchestrator`` 会跳过 Step 2/3，
-    并复用父任务已落库的解析结果，避免重复消耗 ASR/LLM 额度（docs/05:115）。
+    重置原任务而非新建任务，避免产生重复任务记录。orchestrator 会自动
+    复用该任务已落库的转写结果和 audio_cache_path，跳过已完成的步骤。
     """
-    original = db.get(ParseTask, failed_task_id)
-    if not original or original.status != "failed":
-        from app.core.exceptions import AppError
+    from app.core.exceptions import AppError
+
+    task = db.get(ParseTask, failed_task_id)
+    if not task or task.status != "failed":
         raise AppError("TASK_NOT_RETRYABLE", "仅失败任务可重试", 422)
-    new_task = ParseTask(
-        course_id=original.course_id,
-        lecture_id=original.lecture_id,
-        initiated_by=user_id,
-        status="queued",
-        retry_count=original.retry_count + 1,
-        parent_task_id=original.id,
-        video_cache_path=original.video_cache_path,
-        audio_cache_path=original.audio_cache_path,
-    )
-    db.add(new_task)
+    task.status = "queued"
+    task.progress = 0
+    task.current_step = None
+    task.error_code = None
+    task.error_message = None
+    task.retry_count = task.retry_count + 1
+    task.started_at = None
+    task.finished_at = None
     db.commit()
-    db.refresh(new_task)
-    return new_task
+    db.refresh(task)
+    return task
 
 
 def get_latest_task_by_course(db: Session, course_id: int) -> ParseTask | None:
@@ -201,12 +200,12 @@ def update_status(db: Session, task_id: int, status: str, progress: int | None =
 
 
 def mark_failed(db: Session, task_id: int, error_code: str, error_message: str) -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
     task = db.get(ParseTask, task_id)
     if not task:
         return
     task.status = "failed"
     task.error_code = error_code
     task.error_message = error_message
-    task.finished_at = datetime.now(timezone.utc)
+    task.finished_at = datetime.now().replace(microsecond=0)
     db.commit()

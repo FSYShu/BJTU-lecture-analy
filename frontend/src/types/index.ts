@@ -7,15 +7,12 @@ export interface Course {
   id: number;
   title: string;
   teacher_name?: string;
-  session_label?: string;
-  duration_sec?: number;
-  video_url?: string;
-  video_format?: string;
+
+  source: string;
   platform_course_id?: string;
   course_num?: string;
   fz_id?: string;
   platform_c_id?: number;
-  source: string;
 }
 
 export interface Replay {
@@ -52,7 +49,7 @@ export interface Transcript {
   text: string;
   start_sec: number;
   end_sec: number;
-  ai_generated: boolean;
+
   source_model?: string;
   generated_at: string;
 }
@@ -64,7 +61,7 @@ export interface Keypoint {
   category?: string;
   summary?: string;
   timestamp_sec: number;
-  ai_generated: boolean;
+
   source_model?: string;
   generated_at: string;
 }
@@ -75,7 +72,7 @@ export interface Summary {
   chapter_points?: string;
   key_details?: string;
   review_hints?: string;
-  ai_generated: boolean;
+
   source_model?: string;
   generated_at: string;
 }
@@ -84,7 +81,7 @@ export interface Mindmap {
   id: number;
   root_topic: string;
   nodes: string;
-  ai_generated: boolean;
+
   source_model?: string;
   generated_at: string;
 }

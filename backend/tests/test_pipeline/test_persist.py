@@ -11,8 +11,8 @@ from app.pipeline.errors import StepError
 from app.pipeline.steps import persist
 
 
-def _fixtures(db, duration: int = 600) -> tuple[Course, ParseTask]:
-    course = Course(title="信号与系统", video_url="http://example.com/a.m3u8", duration_sec=duration, source="manual")
+def _fixtures(db, duration: int = 600) -> tuple[Course, ParseTask, int]:
+    course = Course(title="信号与系统", source="manual")
     db.add(course)
     db.commit()
     db.refresh(course)
@@ -21,14 +21,14 @@ def _fixtures(db, duration: int = 600) -> tuple[Course, ParseTask]:
     db.add(task)
     db.commit()
     db.refresh(task)
-    return course, task
+    return course, task, duration
 
 
 def test_save_results_writes_all_tables(db_session):
-    course, task = _fixtures(db_session)
+    course, task, duration = _fixtures(db_session)
     transcripts = [
         {"text": "平台字幕一", "start_sec": 0.0, "end_sec": 2.0,
-         "ai_generated": False, "source_model": "platform-vtt"},
+         "source_model": "platform-vtt"},
         {"text": "ASR 字幕二", "start_sec": 2.0, "end_sec": 4.0},
     ]
     keypoints = [
@@ -47,12 +47,12 @@ def test_save_results_writes_all_tables(db_session):
         "nodes": [{"module": "傅里叶", "knowledge_points": [{"name": "定义", "timestamp_sec": 3.0}]}],
     }
 
-    persist.save_results(db_session, task.id, course.id, transcripts, keypoints, summary, mindmap)
+    persist.save_results(db_session, task.id, course.id, transcripts, keypoints, summary, mindmap, duration_sec=duration)
 
     rows = db_session.query(Transcript).order_by(Transcript.seq_index).all()
     assert [row.seq_index for row in rows] == [0, 1]
-    assert rows[0].source_model == "platform-vtt" and rows[0].ai_generated is False
-    assert rows[1].source_model == settings.siliconflow_asr_model and rows[1].ai_generated is True
+    assert rows[0].source_model == "platform-vtt"
+    assert rows[1].source_model == settings.siliconflow_asr_model
 
     saved_keypoints = db_session.query(Keypoint).all()
     assert len(saved_keypoints) == 1
@@ -65,25 +65,24 @@ def test_save_results_writes_all_tables(db_session):
     assert db_session.query(Mindmap).count() == 1
 
 
-def test_save_results_keeps_platform_keypoints_not_ai_generated(db_session):
-    course, task = _fixtures(db_session)
+def test_save_results_keeps_platform_keypoints_source_model(db_session):
+    course, task, duration = _fixtures(db_session)
     keypoints = [{
         "title": "平台打点", "category": "exam_point", "summary": None, "timestamp_sec": 30.0,
-        "ai_generated": False, "source_model": "platform-zsd",
+        "source_model": "platform-zsd",
     }]
-    persist.save_results(db_session, task.id, course.id, [], keypoints, {}, {})
+    persist.save_results(db_session, task.id, course.id, [], keypoints, {}, {}, duration_sec=duration)
 
     saved = db_session.query(Keypoint).one()
-    assert saved.ai_generated is False
     assert saved.source_model == "platform-zsd"
     assert json.loads(saved.source_transcript_ids) == []
 
 
 def test_save_results_skips_empty_summary_and_mindmap(db_session):
-    course, task = _fixtures(db_session)
+    course, task, duration = _fixtures(db_session)
     transcripts = [{"text": "只有字幕", "start_sec": 0.0, "end_sec": 1.0}]
 
-    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {})
+    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {}, duration_sec=duration)
 
     assert db_session.query(Transcript).count() == 1
     assert db_session.query(Summary).count() == 0
@@ -91,10 +90,10 @@ def test_save_results_skips_empty_summary_and_mindmap(db_session):
 
 
 def test_save_results_clamps_transcript_end_to_duration(db_session):
-    course, task = _fixtures(db_session, duration=600)
+    course, task, duration = _fixtures(db_session, duration=600)
     transcripts = [{"text": "越界字幕", "start_sec": 599.0, "end_sec": 900.0}]
 
-    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {})
+    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {}, duration_sec=duration)
 
     row = db_session.query(Transcript).one()
     assert row.start_sec == 599.0
@@ -102,20 +101,20 @@ def test_save_results_clamps_transcript_end_to_duration(db_session):
 
 
 def test_save_results_drops_transcript_starting_past_duration(db_session):
-    course, task = _fixtures(db_session, duration=600)
+    course, task, duration = _fixtures(db_session, duration=600)
     transcripts = [
         {"text": "正常", "start_sec": 0.0, "end_sec": 1.0},
         {"text": "完全越界", "start_sec": 700.0, "end_sec": 800.0},
     ]
 
-    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {})
+    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {}, duration_sec=duration)
 
     rows = db_session.query(Transcript).all()
     assert [row.text for row in rows] == ["正常"]
 
 
 def test_save_results_wraps_failure_as_persist_fail(db_session, monkeypatch):
-    course, task = _fixtures(db_session)
+    course, task, duration = _fixtures(db_session)
 
     def boom(*args, **kwargs):
         raise RuntimeError("数据库写入失败")
@@ -123,7 +122,7 @@ def test_save_results_wraps_failure_as_persist_fail(db_session, monkeypatch):
     monkeypatch.setattr(persist, "_save_transcripts", boom)
 
     with pytest.raises(StepError) as excinfo:
-        persist.save_results(db_session, task.id, course.id, [], [], {}, {})
+        persist.save_results(db_session, task.id, course.id, [], [], {}, {}, duration_sec=duration)
 
     assert excinfo.value.code == "PERSIST_FAIL"
     assert db_session.query(Transcript).count() == 0

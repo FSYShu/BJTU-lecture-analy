@@ -68,7 +68,7 @@ export default function MindmapView({ mindmap, onSeek }: MindmapProps) {
         <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">思维导图</span>
-            {mindmap.ai_generated && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+            <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
           </div>
           <button
               onClick={() => setIsFullscreen(true)}
@@ -92,7 +92,7 @@ export default function MindmapView({ mindmap, onSeek }: MindmapProps) {
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">思维导图</h3>
-                {mindmap.ai_generated && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+                <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
               </div>
               <button
                 onClick={() => setIsFullscreen(false)}
