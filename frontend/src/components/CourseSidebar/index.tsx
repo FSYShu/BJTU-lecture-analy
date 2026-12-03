@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { courseKey } from '@/api/courses';
 import { useTaskStore } from '@/store/task';
@@ -12,15 +12,29 @@ interface CourseSidebarProps {
   onExpandedChange: (v: boolean) => void;
   replays?: Replay[];
   showReplays?: boolean;
+  courseLoading?: boolean;
 }
 
-export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, expanded, onExpandedChange, replays: replaysProp, showReplays = true }: CourseSidebarProps) {
+const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'persisting']);
+
+export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, expanded, onExpandedChange, replays: replaysProp, showReplays = true, courseLoading = false }: CourseSidebarProps) {
   const { courseKey: currentKey = '' } = useParams<{ courseKey: string }>();
   const [searchParams] = useSearchParams();
   const urlReplayId = searchParams.get('replay');
   const selectedReplayId = selectedReplayIdProp != null ? String(selectedReplayIdProp) : urlReplayId;
-  const parseQueue = useTaskStore((s) => s.parseQueue);
-  const currentTask = useTaskStore((s) => s.task);
+  const activeTasks = useTaskStore((s) => s.activeTasks);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [hasScrollbar, setHasScrollbar] = useState(false);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const check = () => setHasScrollbar(el.scrollHeight > el.clientHeight);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [expanded]);
 
   const { courses, replayCounts, latestReplayDate, allReplays, loaded, loading, load } = useCourseListStore();
   const { searchQuery, sortKey, setSearchQuery, setSortKey } = useCourseUIStore();
@@ -69,10 +83,14 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
     return list;
   }, [courses, searchQuery, sortKey, latestReplayDate, replayCounts, allReplays]);
 
+  const isReplayQueued = (r: Replay): boolean => {
+    if (!r.lecture_id) return false;
+    return activeTasks.some((t) => t.lecture_id === r.lecture_id && t.status === 'queued');
+  };
+
   const isReplayParsing = (r: Replay): boolean => {
-    if (!currentTask || !r.lecture_id) return false;
-    return currentTask.lecture_id === r.lecture_id &&
-      !['succeeded', 'failed'].includes(currentTask.status);
+    if (!r.lecture_id) return false;
+    return activeTasks.some((t) => t.lecture_id === r.lecture_id && ACTIVE_STATUSES.has(t.status) && t.status !== 'queued');
   };
 
   const dateDigits = searchQuery.trim().replace(/\D/g, '');
@@ -83,11 +101,11 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
       <div
         className={`h-full flex flex-col transition-all duration-300 overflow-hidden ${
           expanded
-            ? 'w-80 border-r border-gray-200 dark:border-gray-700/50 bg-gray-100/50 dark:bg-gray-800/50 backdrop-blur-sm'
+            ? 'w-[21rem] border-r border-gray-200 dark:border-gray-700/50 bg-gray-100/50 dark:bg-gray-800/50 backdrop-blur-sm'
             : 'w-0'
         }`}
       >
-        <div className="min-w-[20rem] h-full flex flex-col">
+        <div className="min-w-[21rem] h-full flex flex-col">
           <div className="flex items-center px-4 py-3">
             <div className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-500 dark:text-primary-400">
@@ -133,7 +151,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
               </button>
             </div>
           </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-3 sidebar-scroll">
+          <div ref={scrollRef} className={`flex-1 overflow-y-auto pl-2 pb-3 sidebar-scroll ${hasScrollbar ? '' : 'pr-2'}`}>
             {loading && !loaded ? (
               <div className="h-full flex flex-col items-center justify-center gap-3">
                 <div className="w-8 h-8 border-[3px] border-primary-200 border-t-primary-600 rounded-full animate-spin" />
@@ -196,7 +214,12 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                           <span className="text-sm text-gray-400 dark:text-gray-500">
                             {c.teacher_name || ''}
                           </span>
-                          {replayCounts[c.id] != null && (
+                          {isCurrent && courseLoading && (
+                            <svg className="animate-spin ml-auto text-primary-500 dark:text-primary-400" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                            </svg>
+                          )}
+                          {replayCounts[c.id] != null && !((isCurrent && courseLoading)) && (
                             <span className={`text-xs ml-auto ${
                               isCurrent
                                 ? 'text-primary-500 dark:text-primary-400'
@@ -208,7 +231,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                         </div>
                       </Link>
                       {showReplayList && (
-                        <div className="ml-3 mt-0.5 mb-1 border-l border-gray-200 dark:border-gray-700 pl-2 space-y-0.5">
+                        <div className="ml-1 mt-0.5 mb-1 border-l border-gray-200 dark:border-gray-700 pl-2 space-y-0.5">
                           {displayReplays.map((r) => {
                             const rawDate = r.teach_time_str || r.class_begin_time?.split(' ')[0] || '';
                             const digits = rawDate.replace(/\D/g, '');
@@ -217,7 +240,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                               : rawDate || '—';
                             const section = r.course_between?.replace(/^\d{4}[-/]?\d{2}[-/]?\d{2}[\s·]*/, '') || '';
                             const isActive = selectedReplayId === String(r.id);
-                            const isQueued = parseQueue.includes(r.id);
+                            const isQueued = isReplayQueued(r);
                             const isParsing = isReplayParsing(r);
                             return (
                               <Link
@@ -226,11 +249,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                 className={`block px-2 py-1.5 rounded transition-all ${
                                   isActive
                                     ? 'bg-primary-100 dark:bg-primary-900/40 font-medium'
-                                    : isQueued
-                                      ? 'bg-amber-50 dark:bg-amber-900/20'
-                                      : isParsing
-                                        ? 'bg-blue-50 dark:bg-blue-900/20'
-                                        : 'hover:bg-gray-100 dark:hover:bg-gray-700/40'
+                                    : 'hover:bg-gray-100 dark:hover:bg-gray-700/40'
                                 }`}
                               >
                                 <span className={`text-base ${isActive ? 'text-primary-700 dark:text-primary-300' : 'text-gray-700 dark:text-gray-200'}`}>
@@ -247,7 +266,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                   </span>
                                 )}
                                 {(isQueued || isParsing) && (
-                                  <div className="mt-0.5">
+                                  <span className="ml-1.5">
                                     {isQueued && (
                                       <span className="text-xs text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-800/40 px-1.5 py-0.5 rounded">
                                         排队中
@@ -258,7 +277,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                         解析中
                                       </span>
                                     )}
-                                  </div>
+                                  </span>
                                 )}
                               </Link>
                             );

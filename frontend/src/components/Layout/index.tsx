@@ -80,7 +80,7 @@ export default function Layout() {
         <Outlet />
       </main>
       <footer className="h-10 border-t border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 flex items-center justify-center relative text-xs text-gray-400 dark:text-gray-500">
-        <span>AI 生成内容仅供参考 · v1.1.0</span>
+        <span>AI 生成内容仅供参考 · v1.1.1</span>
         <button
           onClick={toggle}
           title={isDark ? '切换到浅色模式' : '切换到深色模式'}
