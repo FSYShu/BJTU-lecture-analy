@@ -8,6 +8,7 @@ FROM python:3.12-slim AS base
 # 系统依赖：ffmpeg（音视频处理）+ Playwright Chromium 运行时依赖
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    tzdata \
     # Playwright Chromium 依赖
     libnss3 \
     libnspr4 \
@@ -47,6 +48,7 @@ COPY scripts ./scripts
 # 运行时环境
 ENV PYTHONUNBUFFERED=1
 ENV APP_ENV=prod
+ENV TZ=Asia/Shanghai
 EXPOSE 8000
 
 # 启动命令
