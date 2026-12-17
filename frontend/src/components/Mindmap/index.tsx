@@ -8,9 +8,11 @@ import { SeekContext } from '@/components/Player';
 interface MindmapProps {
   mindmap: Mindmap;
   onSeek?: (t: number) => void;
+  onRegenerate?: () => void;
+  regenerating?: boolean;
 }
 
-export default function MindmapView({ mindmap, onSeek }: MindmapProps) {
+export default function MindmapView({ mindmap, onSeek, onRegenerate, regenerating }: MindmapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const mmRef = useRef<Markmap | null>(null);
   const onSeekRef = useRef(onSeek);
@@ -70,16 +72,38 @@ export default function MindmapView({ mindmap, onSeek }: MindmapProps) {
             <span className="text-sm font-medium">思维导图</span>
             <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
           </div>
-          <button
-              onClick={() => setIsFullscreen(true)}
-              className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
-              title="全屏显示"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
-              </svg>
+          <div className="flex items-center gap-3">
+            {onRegenerate && (
+              <button
+                onClick={onRegenerate}
+                disabled={regenerating}
+                className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-40"
+                title="重新生成思维导图"
+              >
+                {regenerating ? (
+                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                  </svg>
+                ) : (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 2v6h-6" />
+                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+                    <path d="M3 22v-6h6" />
+                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+                  </svg>
+                )}
+              </button>
+            )}
+            <button
+                onClick={() => setIsFullscreen(true)}
+                className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                title="全屏显示"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
+                </svg>
             </button>
-
+          </div>
         </div>
         <div className="p-2">
           <svg ref={svgRef} className="w-full h-[32rem]" />

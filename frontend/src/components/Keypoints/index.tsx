@@ -9,6 +9,8 @@ interface KeypointsProps {
   /** 当前播放位置：用于高亮正在讲的那条重点，跳转后能立刻看到落点。 */
   currentSec?: number;
   onSeek?: (t: number) => void;
+  onRegenerate?: () => void;
+  regenerating?: boolean;
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -22,7 +24,7 @@ const CATEGORY_STYLE: Record<string, string> = {
   exam_point: 'bg-orange-50 text-orange-600 dark:bg-orange-900/40 dark:text-orange-300',
 };
 
-export default function Keypoints({ keypoints, currentSec, onSeek }: KeypointsProps) {
+export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate, regenerating }: KeypointsProps) {
   const seek = useContext(SeekContext) ?? onSeek;
   // 接口按 timestamp_sec 升序返回，取最后一条「已经开始讲」的即当前重点
   const activeId = useMemo(() => {
@@ -36,9 +38,32 @@ export default function Keypoints({ keypoints, currentSec, onSeek }: KeypointsPr
 
   return (
     <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
-      <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
-        <span className="text-sm font-medium">重点列表</span>
-        {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+      <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium">重点列表</span>
+          {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+        </div>
+        {onRegenerate && (
+          <button
+            onClick={onRegenerate}
+            disabled={regenerating}
+            className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-40"
+            title="重新生成重点列表"
+          >
+            {regenerating ? (
+              <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 2v6h-6" />
+                <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+                <path d="M3 22v-6h6" />
+                <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+              </svg>
+            )}
+          </button>
+        )}
       </div>
       <div className="h-64 overflow-y-auto">
         {keypoints.length === 0 ? (

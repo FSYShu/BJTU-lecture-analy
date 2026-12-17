@@ -73,7 +73,7 @@ echo ""
 echo "[5/6] 检查数据库迁移脚本..."
 if [ -f "$MIGRATION_SCRIPT" ] && [ -s "$MIGRATION_SCRIPT" ]; then
   echo "  → 发现迁移脚本，执行中..."
-  docker compose -f "$COMPOSE_FILE" exec -T backend python scripts/db_migration.py
+  docker compose -f "$COMPOSE_FILE" exec -T backend uv run python scripts/db_migration.py
   if [ $? -eq 0 ]; then
     echo "  ✓ 迁移完成，清空脚本内容"
     > "$MIGRATION_SCRIPT"

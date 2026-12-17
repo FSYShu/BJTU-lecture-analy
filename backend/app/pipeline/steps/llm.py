@@ -170,3 +170,43 @@ def link_source_transcripts(
             seqs = [nearest]
         keypoint["source_transcript_seqs"] = seqs[:5]
     return keypoints
+
+# 单项子任务映射，供 run_single_llm 复用已有的重试逻辑
+_SINGLE_LLM_JOBS: dict[str, tuple[str, Callable[[str, str], Any]]] = {
+    "keypoints": ("重点时间点", _extract_keypoints),
+    "summary": ("课程总结", _generate_summary),
+    "mindmap": ("思维导图", _generate_mindmap),
+}
+
+
+def run_single_llm(
+    target: str,
+    transcripts: list[dict],
+    course: Course,
+    task_id: int,
+    cancel_check: Callable[[], None] | None = None,
+) -> Any:
+    """单独运行某一个 LLM 子任务（重点/总结/导图），用于"重新生成"功能。
+
+    与 run_llm 不同，只执行 target 指定的那一个子任务，而非三个并行。
+    复用已有的 @with_retry 重试逻辑。
+    """
+    if target not in _SINGLE_LLM_JOBS:
+        raise ValueError(f"未知的 LLM 子任务：{target}")
+
+    text = format_transcript(transcripts)
+    if not text:
+        raise StepError("LLM_ERROR", "转写为空，无法生成解析结果", step="llm")
+
+    label, func = _SINGLE_LLM_JOBS[target]
+    if cancel_check:
+        cancel_check()
+
+    started = time.monotonic()
+    logger.info("[llm] 单项重新生成：{}，转写 {} 字", label, len(text))
+    result = func(text, course.title)
+    logger.info("[llm] {} 重新生成完成，耗时 {:.1f}s", label, time.monotonic() - started)
+
+    if target == "keypoints":
+        result = link_source_transcripts(result, transcripts)
+    return result

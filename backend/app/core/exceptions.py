@@ -40,6 +40,7 @@ class ExternalAPIError(AppError):
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
+        logger.warning("[api] 业务异常: {} - {}", exc.code, exc.message)
         return JSONResponse(
             status_code=exc.status_code,
             content={"code": exc.code, "message": exc.message},
