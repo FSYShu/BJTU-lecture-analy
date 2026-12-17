@@ -10,7 +10,7 @@ import threading
 from loguru import logger
 
 from app.config import settings
-from app.pipeline.orchestrator import run_pipeline
+from app.pipeline.orchestrator import run_pipeline, run_regeneration
 
 # BackgroundTasks 在线程池中执行，用信号量实现进程内并发上限 + 排队
 _task_slots = threading.BoundedSemaphore(max(1, settings.task_max_concurrent))
@@ -18,7 +18,7 @@ _running = 0
 _running_lock = threading.Lock()
 
 
-def run(task_id: int) -> None:
+def run(task_id: int, regenerate_target: str | None = None) -> None:
     logger.info("[worker] 解析任务 {} 进入队列（并发上限 {}）", task_id, settings.task_max_concurrent)
     with _task_slots:
         # 排队期间被取消的任务不应再启动：直接跳过，避免取消后仍输出解析日志
@@ -27,7 +27,10 @@ def run(task_id: int) -> None:
             return
         _mark_started(task_id)
         try:
-            run_pipeline(task_id)
+            if regenerate_target:
+                run_regeneration(task_id, regenerate_target)
+            else:
+                run_pipeline(task_id)
         finally:
             _mark_finished(task_id)
 

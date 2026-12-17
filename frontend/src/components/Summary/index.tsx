@@ -1,6 +1,12 @@
 import type { Summary } from '@/types';
 
-export default function SummaryView({ summary }: { summary: Summary }) {
+interface SummaryProps {
+  summary: Summary;
+  onRegenerate?: () => void;
+  regenerating?: boolean;
+}
+
+export default function SummaryView({ summary, onRegenerate, regenerating }: SummaryProps) {
   let chapters: any[] = [];
   let details: any[] = [];
   let hints: any[] = [];
@@ -10,9 +16,32 @@ export default function SummaryView({ summary }: { summary: Summary }) {
 
   return (
     <div className="flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 min-h-0 flex-1">
-      <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700 shrink-0">
-        <span className="text-sm font-medium">课程总结</span>
-        <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
+      <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium">课程总结</span>
+          <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
+        </div>
+        {onRegenerate && (
+          <button
+            onClick={onRegenerate}
+            disabled={regenerating}
+            className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-40"
+            title="重新生成课程总结"
+          >
+            {regenerating ? (
+              <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 2v6h-6" />
+                <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+                <path d="M3 22v-6h6" />
+                <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+              </svg>
+            )}
+          </button>
+        )}
       </div>
       <div className="p-4 space-y-4 overflow-y-auto">
       {summary.overview && (

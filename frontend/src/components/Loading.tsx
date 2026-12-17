@@ -37,29 +37,30 @@ const PERIOD_ROWS = ['1-2节', '3-4节', '5-6节', '7-8节', '9-10节', '11节']
 const DISPLAY_WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
 
 // 主页骨架屏。匹配主页实际布局：左侧课程侧栏 + 右侧欢迎横幅 + 课程表。
-export function HomeSkeleton() {
+export function HomeSkeleton({ animated = true }: { animated?: boolean }) {
+  const pulse = animated ? 'animate-pulse' : '';
   return (
     <div className="flex h-full overflow-hidden">
       {/* 左侧课程侧栏骨架 */}
       <div className="w-80 shrink-0 border-r border-gray-200 dark:border-gray-700/50 bg-gray-50/80 dark:bg-gray-800/50 p-4 space-y-3">
         <div className="flex items-center gap-2">
-          <Skeleton className="h-5 w-5 rounded" />
-          <Skeleton className="h-5 w-20" />
+          <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-5 w-5`} />
+          <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-5 w-20`} />
         </div>
-        <Skeleton className="h-10 w-full rounded-lg" />
+        <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded-lg h-10 w-full`} />
         <div className="flex gap-1">
-          <Skeleton className="h-7 w-20 rounded" />
-          <Skeleton className="h-7 w-16 rounded" />
-          <Skeleton className="h-7 w-16 rounded" />
+          <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-7 w-20`} />
+          <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-7 w-16`} />
+          <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-7 w-16`} />
         </div>
         <div className="space-y-1 mt-2">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="px-3 py-3 rounded-xl">
-              <Skeleton className="h-5 w-full" />
+              <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-5 w-full`} />
               <div className="flex items-center gap-2 mt-1.5">
-                <Skeleton className="h-4 w-16 rounded" />
-                <Skeleton className="h-3 w-20" />
-                <Skeleton className="h-3 w-8 ml-auto" />
+                <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-4 w-16`} />
+                <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-3 w-20`} />
+                <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-3 w-8 ml-auto`} />
               </div>
             </div>
           ))}
@@ -69,20 +70,20 @@ export function HomeSkeleton() {
       {/* 右侧内容骨架 */}
       <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-6">
         {/* 欢迎横幅骨架 */}
-        <div className="rounded-2xl overflow-hidden bg-gray-200 dark:bg-gray-700 p-8 h-[160px] animate-pulse">
+        <div className={`rounded-2xl overflow-hidden bg-gray-200 dark:bg-gray-700 p-8 h-[160px] ${pulse}`}>
           <div className="flex items-center justify-between h-full">
             <div className="space-y-3">
-              <Skeleton className="h-8 w-64 bg-gray-300 dark:bg-gray-600" />
-              <Skeleton className="h-5 w-40 bg-gray-300 dark:bg-gray-600" />
-              <Skeleton className="h-5 w-56 bg-gray-300 dark:bg-gray-600" />
+              <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded h-8 w-64`} />
+              <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded h-5 w-40`} />
+              <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded h-5 w-56`} />
               <div className="flex gap-4 mt-4">
-                <Skeleton className="h-5 w-24 bg-gray-300 dark:bg-gray-600" />
-                <Skeleton className="h-5 w-24 bg-gray-300 dark:bg-gray-600" />
+                <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded h-5 w-24`} />
+                <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded h-5 w-24`} />
               </div>
             </div>
             <div className="flex flex-col gap-3">
-              <Skeleton className="h-12 w-32 rounded-xl bg-gray-300 dark:bg-gray-600" />
-              <Skeleton className="h-12 w-32 rounded-xl bg-gray-300 dark:bg-gray-600" />
+              <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded-xl h-12 w-32`} />
+              <div className={`${pulse} bg-gray-300 dark:bg-gray-600 rounded-xl h-12 w-32`} />
             </div>
           </div>
         </div>
@@ -90,15 +91,15 @@ export function HomeSkeleton() {
         {/* 课程表骨架 */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <Skeleton className="h-6 w-20" />
-            <Skeleton className="h-4 w-16" />
+            <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-6 w-20`} />
+            <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-4 w-16`} />
           </div>
           <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25 dark:bg-gray-800 overflow-hidden">
             <div className="grid" style={{ gridTemplateColumns: `80px repeat(${DISPLAY_WEEKDAYS.length}, 1fr)` }}>
               <div className="p-2 border-b border-gray-200 dark:border-gray-700" />
               {DISPLAY_WEEKDAYS.map((wd) => (
                 <div key={wd} className="p-2 text-center border-b border-l border-gray-200 dark:border-gray-700">
-                  <Skeleton className="h-5 w-8 mx-auto" />
+                  <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-5 w-8 mx-auto`} />
                 </div>
               ))}
               {PERIOD_ROWS.map((label, i) => (
@@ -107,10 +108,10 @@ export function HomeSkeleton() {
                     <div className="h-5 border-b border-gray-200 dark:border-gray-600 col-span-full" />
                   )}
                   <div className="p-2 border-b border-gray-100 dark:border-gray-700/50 flex items-center justify-center">
-                    <Skeleton className="h-5 w-14" />
+                    <div className={`${pulse} bg-gray-200 dark:bg-gray-700 rounded h-5 w-14`} />
                   </div>
                   {DISPLAY_WEEKDAYS.map((wd) => (
-                    <div key={wd} className="border-b border-gray-100 dark:border-gray-700/50 border-l border-gray-100 dark:border-gray-700/50 h-[80px] animate-pulse bg-gray-50 dark:bg-gray-700/30" />
+                    <div key={wd} className={`border-b border-gray-100 dark:border-gray-700/50 border-l border-gray-100 dark:border-gray-700/50 h-[80px] ${pulse} bg-gray-50 dark:bg-gray-700/30`} />
                   ))}
                 </div>
               ))}

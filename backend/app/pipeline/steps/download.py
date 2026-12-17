@@ -74,11 +74,12 @@ def download_video(url: str, task_id: int) -> str:
     return str(out_path)
 
 
-def extract_audio_from_local_file(video_path: str, task_id: int, progress_callback=None) -> str:
+def extract_audio_from_local_file(video_path: str, task_id: int, audio_id: str | None = None, progress_callback=None) -> str:
     """从本地视频文件提取音频 → 16kHz 单声道 FLAC（无损压缩）。
 
     与 download_audio_from_url 类似，但输入是本地文件路径而非 URL，
     不需要网络重连参数。用于本地视频上传解析场景。
+    audio_id 用于音频文件命名（优先使用 replay_id 以跨任务复用）。
     """
     if not video_path:
         raise ValueError("视频文件路径为空，无法提取音频")
@@ -89,7 +90,7 @@ def extract_audio_from_local_file(video_path: str, task_id: int, progress_callba
 
     out_dir = Path(settings.audio_cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{task_id}.flac"
+    out_path = out_dir / f"{audio_id or task_id}.flac"
 
     cmd = [
         "ffmpeg",
@@ -170,12 +171,13 @@ def extract_audio_from_local_file(video_path: str, task_id: int, progress_callba
 
 
 @with_retry(max_attempts=2, exceptions=(TimeoutError, OSError), step_name="download_audio")
-def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> str:
+def download_audio_from_url(url: str, task_id: int, audio_id: str | None = None, progress_callback=None) -> str:
     """直接从 HLS/MP4 URL 提取音频 → 16kHz 单声道 FLAC（无损压缩）。
 
     跳过完整视频下载和降噪处理，大幅减少 I/O 和 CPU 占用。
     对 HLS 流添加 rw_timeout（30s 无数据即退出）和自动重连，防止网络抖动卡死。
     用 subprocess 直接调 ffmpeg + -progress pipe:2 实时输出进度日志。
+    audio_id 用于音频文件命名（优先使用 replay_id 以跨任务复用）。
     progress_callback(out_time: str, speed: str, size_kb: int) 用于上报进度。
     """
     if not url:
@@ -183,7 +185,7 @@ def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> s
 
     out_dir = Path(settings.audio_cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{task_id}.flac"
+    out_path = out_dir / f"{audio_id or task_id}.flac"
 
     cmd = [
         "ffmpeg",
@@ -223,8 +225,8 @@ def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> s
             errors="replace",
         )
         proc_registry.register(task_id, proc)
-        last_log = time.monotonic()
         progress_data: dict[str, str] = {}
+        last_logged_size_kb = 0
         for line in proc.stderr:
             line = line.strip()
             if not line or "=" not in line:
@@ -232,14 +234,15 @@ def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> s
             key, _, value = line.partition("=")
             progress_data[key] = value
             if key == "progress":
-                now = time.monotonic()
                 out_time = progress_data.get("out_time", "N/A")
                 speed = progress_data.get("speed", "N/A")
                 total_size = int(progress_data.get("total_size", 0)) // 1024
-                logger.info(
-                    "[task={}] ffmpeg 进度: time={} speed={}x size={}KB total_sec={:.1f}",
-                    task_id, out_time, speed, total_size, total_sec,
-                )
+                if total_size - last_logged_size_kb >= 1024 or total_size == 0:
+                    logger.info(
+                        "[task={}] ffmpeg 进度: time={} speed={}x size={}KB total_sec={:.1f}",
+                        task_id, out_time, speed, total_size, total_sec,
+                    )
+                    last_logged_size_kb = total_size
                 if progress_callback:
                     try:
                         progress_callback(out_time, speed, total_size, total_sec)
@@ -247,7 +250,6 @@ def download_audio_from_url(url: str, task_id: int, progress_callback=None) -> s
                         raise
                     except Exception:  # noqa: BLE001
                         pass
-                last_log = now
                 progress_data = {}
         proc.wait()
         if proc.returncode != 0:

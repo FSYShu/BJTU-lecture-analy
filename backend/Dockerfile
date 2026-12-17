@@ -1,6 +1,6 @@
 # ============================================================
 # 交大课录智析 · 后端 Dockerfile
-# 基于 uv + FastAPI + Playwright（CAS 登录）
+# 基于 uv + FastAPI + Playwright（SSO 登录）+ 混合 ASR
 # ============================================================
 
 FROM python:3.12-slim AS base
@@ -8,6 +8,7 @@ FROM python:3.12-slim AS base
 # 系统依赖：ffmpeg（音视频处理）+ Playwright Chromium 运行时依赖
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    tzdata \
     # Playwright Chromium 依赖
     libnss3 \
     libnspr4 \
@@ -35,7 +36,7 @@ WORKDIR /app
 # 依赖层（利用 Docker 缓存：仅 pyproject.toml/uv.lock 变化时重建）
 COPY pyproject.toml uv.lock ./
 COPY README.md ./
-RUN uv sync --frozen --no-dev
+RUN uv sync --no-dev
 
 # Playwright 浏览器安装（Chromium）
 RUN uv run playwright install chromium
@@ -47,6 +48,7 @@ COPY scripts ./scripts
 # 运行时环境
 ENV PYTHONUNBUFFERED=1
 ENV APP_ENV=prod
+ENV TZ=Asia/Shanghai
 EXPOSE 8000
 
 # 启动命令

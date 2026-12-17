@@ -13,10 +13,8 @@ interface SsoLoginOut {
 
 export default function ReLoginModal() {
   const visible = useReLoginStore((s) => s.visible);
-  const hide = useReLoginStore((s) => s.hide);
   const drainRetries = useReLoginStore((s) => s.drainRetries);
   const setAuth = useAuthStore((s) => s.setAuth);
-  const logout = useAuthStore((s) => s.logout);
   const user = useAuthStore((s) => s.user);
 
   const [username, setUsername] = useState('');
@@ -53,15 +51,8 @@ export default function ReLoginModal() {
     }
   };
 
-  const handleCancel = () => {
-    hide();
-    setPassword('');
-    setError('');
-    logout();
-  };
-
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/10 backdrop-blur-sm">
       <div className="bg-gray-25 dark:bg-gray-800 rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4 space-y-4">
         <h3 className="text-lg font-bold text-center">平台登录已过期</h3>
         <p className="text-sm text-gray-500 dark:text-gray-400 text-center -mt-2">
@@ -89,22 +80,13 @@ export default function ReLoginModal() {
 
         {error && <div className="text-sm text-danger-600 dark:text-danger-500">{error}</div>}
 
-        <div className="flex gap-3">
-          <button
-            className="flex-1 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-md py-2.5 font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-            onClick={handleCancel}
-            disabled={submitting}
-          >
-            取消
-          </button>
-          <button
-            className={`flex-1 bg-primary-600 text-white rounded-md py-2.5 font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${submitting ? 'animate-pulse' : ''}`}
-            disabled={submitting || !username || !password}
-            onClick={submit}
-          >
-            {submitting ? '正在登录...' : '重新登录'}
-          </button>
-        </div>
+        <button
+          className={`w-full bg-primary-600 text-white rounded-md py-2.5 font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${submitting ? 'animate-pulse' : ''}`}
+          disabled={submitting || !username || !password}
+          onClick={submit}
+        >
+          {submitting ? '正在登录...' : '重新登录'}
+        </button>
       </div>
     </div>
   );

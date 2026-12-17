@@ -19,7 +19,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import Keypoint, Mindmap, ParseTask, Summary, Transcript
+from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript
 from app.db.session import SessionLocal
 from app.pipeline.errors import StepError, error_code_for, error_message_for
 from app.pipeline.steps import asr, audio, download, llm, metadata, persist, platform_assets
@@ -52,6 +52,8 @@ def run_pipeline(task_id: int) -> None:
         logger.info("[task={}] Step 1/6 元数据", task_id)
         ctx = metadata.fetch_metadata(db, task.course_id, task.lecture_id)
         course = ctx.course
+        lecture = db.get(Lecture, task.lecture_id) if task.lecture_id else None
+        audio_id = lecture.platform_replay_id if lecture else str(task.id)
         reused = _load_existing_results(db, task)
 
         # ---------- 已有字幕则跳过音频提取与 ASR ----------
@@ -77,7 +79,7 @@ def run_pipeline(task_id: int) -> None:
             # ---------- Step 2+3 直接从 URL 提取音频（跳过完整视频下载） ----------
             _check_cancelled(db, task_id)
             task_service.update_status(db, task_id, "extracting_audio", 2, "audio")
-            audio_path = _reuse_cached(task.audio_cache_path)
+            audio_path = _reuse_cached(task.audio_cache_path) or _find_audio_by_replay_id(audio_id)
             if not audio_path:
                 logger.info("[task={}] Step 2/6 提取音频（ffmpeg 16kHz WAV）", task_id)
 
@@ -92,9 +94,9 @@ def run_pipeline(task_id: int) -> None:
                     task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
 
                 audio_path = download.download_audio_from_url(
-                    ctx.video_url, task.id, progress_callback=_on_audio_progress,
+                    ctx.video_url, task.id, audio_id=audio_id, progress_callback=_on_audio_progress,
                 ) if ctx.video_url.startswith(("http://", "https://")) else download.extract_audio_from_local_file(
-                    ctx.video_url, task.id, progress_callback=_on_audio_progress,
+                    ctx.video_url, task.id, audio_id=audio_id, progress_callback=_on_audio_progress,
                 )
                 task.audio_cache_path = audio_path
                 db.commit()
@@ -251,6 +253,18 @@ def _reuse_cached(path: str | None) -> str | None:
     return None
 
 
+def _find_audio_by_replay_id(replay_id: str) -> str | None:
+    """按 replay_id 查找已下载的音频文件，实现跨任务复用。"""
+    candidate = Path(settings.audio_cache_dir) / f"{replay_id}.flac"
+    try:
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            logger.info("[pipeline] 复用 replay_id 音频文件：{}", candidate)
+            return str(candidate)
+    except OSError:
+        pass
+    return None
+
+
 def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: Session = None, tid: int = None) -> list[dict]:
     """平台 VTT 覆盖足够时直接使用，否则调用 ASR（docs/01:948）。"""
     duration = ctx.duration_sec or 0
@@ -366,3 +380,180 @@ def _loads(value: str | None) -> list:
     except (TypeError, ValueError):
         return []
     return parsed if isinstance(parsed, list) else [parsed]
+
+# --------------------------------------------------------------------------- #
+# 单项重新生成（transcript / keypoints / summary / mindmap）
+# --------------------------------------------------------------------------- #
+def run_regeneration(task_id: int, target: str) -> None:
+    """单独重新生成某一项（字幕/重点/总结/导图）。
+
+    - target="transcript"：查找已有音频 → ASR → 保存字幕
+    - target="keypoints"/"summary"/"mindmap"：加载已有字幕 → LLM → 保存结果
+      若字幕不存在则先级联触发字幕重新生成
+    """
+    db: Session = SessionLocal()
+    task = db.get(ParseTask, task_id)
+    if not task:
+        logger.error("[task={}] 任务不存在", task_id)
+        db.close()
+        return
+
+    try:
+        task.started_at = datetime.now().replace(microsecond=0)
+        db.commit()
+
+        lecture = db.get(Lecture, task.lecture_id) if task.lecture_id else None
+        course = db.get(Course, task.course_id)
+        if not lecture or not course:
+            raise StepError("INVALID_INPUT", "缺少 lecture 或 course", step="orchestrator")
+
+        if target == "transcript":
+            _regenerate_transcript(db, task, lecture, course)
+        elif target in ("keypoints", "summary", "mindmap"):
+            # 没有字幕时先级联生成字幕
+            has_transcripts = db.query(Transcript).filter(
+                Transcript.lecture_id == lecture.id
+            ).first() is not None
+            if not has_transcripts:
+                logger.info("[task={}] 字幕不存在，先重新生成字幕", task_id)
+                _regenerate_transcript(db, task, lecture, course)
+            _regenerate_llm_item(db, task, lecture, course, target)
+        else:
+            raise StepError("INVALID_INPUT", f"未知的重新生成目标：{target}", step="orchestrator")
+
+        _check_cancelled(db, task_id)
+        task_service.update_status(db, task_id, "succeeded", 100, "done")
+        task.finished_at = datetime.now().replace(microsecond=0)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            logger.warning("[task={}] 回滚失败", task_id)
+        current = db.get(ParseTask, task_id)
+        if current:
+            db.refresh(current)
+        is_cancelled = (
+            (current is not None and current.status == "failed" and current.error_code == "CANCELLED")
+            or (isinstance(exc, StepError) and exc.code == "CANCELLED")
+        )
+        if is_cancelled:
+            logger.info("[task={}] 用户取消", task_id)
+        else:
+            logger.exception("[task={}] 重新生成失败", task_id)
+            task_service.mark_failed(db, task_id, error_code_for(exc), error_message_for(exc))
+    finally:
+        db.close()
+
+
+def _regenerate_transcript(
+    db: Session, task: ParseTask, lecture: Lecture, course: Course,
+) -> None:
+    """重新生成字幕：查找已有音频 → 下载音频（若需要）→ ASR → 保存字幕。"""
+    audio_id = lecture.platform_replay_id
+    task_id = task.id
+
+    # 1. 查找已有音频（先检查 task.audio_cache_path，再检查 replay_id 命名）
+    audio_path = _reuse_cached(task.audio_cache_path) or _find_audio_by_replay_id(audio_id)
+
+    # 2. 没有音频则下载
+    if not audio_path:
+        if not lecture.video_url:
+            raise StepError(
+                "VIDEO_URL_MISSING",
+                "缺少视频地址，无法下载音频。请先播放回放以获取视频流",
+                step="download_audio",
+            )
+        task_service.update_status(db, task_id, "extracting_audio", 2, "audio")
+        logger.info("[task={}] 重新生成字幕：下载音频", task_id)
+
+        def _on_audio_progress(out_time: str, speed: str, size_kb: int, total_sec: float = 0):
+            _check_cancelled(db, task_id)
+            detail = f"audio|{out_time}|{speed}x|{size_kb}KB"
+            out_sec = _parse_out_time(out_time)
+            if total_sec > 0:
+                sub_pct = min(35, int(out_sec / total_sec * 35))
+            else:
+                sub_pct = min(35, int(out_sec / 3600 * 35))
+            task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
+
+        audio_path = download.download_audio_from_url(
+            lecture.video_url, task_id, audio_id=audio_id, progress_callback=_on_audio_progress,
+        ) if lecture.video_url.startswith(("http://", "https://")) else download.extract_audio_from_local_file(
+            lecture.video_url, task_id, audio_id=audio_id, progress_callback=_on_audio_progress,
+        )
+        task.audio_cache_path = audio_path
+        db.commit()
+        logger.info("[task={}] 音频下载完成：{}", task_id, audio_path)
+
+    task_service.update_status(db, task_id, "extracting_audio", 37, "audio")
+
+    # 3. ASR 转写
+    task_service.update_status(db, task_id, "asr_running", 37, "asr")
+    ctx = CourseContext(
+        course=course,
+        video_url=lecture.video_url,
+        duration_sec=lecture.duration_sec,
+    )
+    transcripts = _resolve_transcripts(ctx, audio_path, task_id, db, task_id)
+    logger.info("[task={}] ASR 完成：{} 句", task_id, len(transcripts))
+    task_service.update_status(db, task_id, "asr_running", 67, "asr")
+
+    # 4. 保存字幕
+    persist.save_transcripts(
+        db, task_id, task.course_id, transcripts,
+        lecture_id=task.lecture_id, duration_sec=ctx.duration_sec,
+    )
+    logger.info("[task={}] 字幕已落库：{} 句", task_id, len(transcripts))
+    task_service.update_status(db, task_id, "persisting", 100, "persist")
+
+
+def _regenerate_llm_item(
+    db: Session, task: ParseTask, lecture: Lecture, course: Course, target: str,
+) -> None:
+    """重新生成单个 LLM 子任务（keypoints/summary/mindmap）。"""
+    task_id = task.id
+    user_id = task.initiated_by
+
+    # 1. 加载已有字幕
+    transcript_rows = (
+        db.query(Transcript)
+        .filter(Transcript.lecture_id == lecture.id)
+        .order_by(Transcript.start_sec)
+        .all()
+    )
+    if not transcript_rows:
+        raise StepError("TRANSCRIPT_MISSING", "字幕不存在，无法生成解析结果", step="llm")
+
+    transcripts = [_transcript_to_dict(r) for r in transcript_rows]
+    seq_to_id = {i: r.id for i, r in enumerate(transcript_rows)}
+    logger.info("[task={}] 加载已有字幕 {} 句", task_id, len(transcripts))
+
+    # 2. 运行单个 LLM 子任务
+    task_service.update_status(db, task_id, "llm_running", 67, f"llm|{target}")
+    result = llm.run_single_llm(
+        target, transcripts, course, task_id,
+        cancel_check=lambda: _check_cancelled(db, task_id),
+    )
+
+    # 3. 保存结果
+    if target == "keypoints":
+        persist.save_keypoints(
+            db, task_id, task.course_id, result, seq_to_id,
+            lecture_id=task.lecture_id, user_id=user_id,
+        )
+        logger.info("[task={}] 重点已落库：{} 条", task_id, len(result))
+    elif target == "summary":
+        persist.save_summary(
+            db, task_id, task.course_id, result,
+            lecture_id=task.lecture_id, user_id=user_id,
+        )
+        logger.info("[task={}] 总结已落库", task_id)
+    elif target == "mindmap":
+        persist.save_mindmap(
+            db, task_id, task.course_id, result,
+            lecture_id=task.lecture_id, user_id=user_id,
+        )
+        logger.info("[task={}] 导图已落库", task_id)
+
+    task_service.update_status(db, task_id, "persisting", 100, "persist")

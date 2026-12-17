@@ -82,9 +82,10 @@ export default function CourseList() {
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
 
   useEffect(() => {
+    if (!user) return;
     load();
     const doSync = !sessionStorage.getItem('coursesSynced');
-    if (doSync && user) {
+    if (doSync) {
       syncCourses()
         .then(() => {
           sessionStorage.setItem('coursesSynced', '1');
@@ -138,6 +139,7 @@ export default function CourseList() {
       .slice(0, 5);
   }, [allReplays]);
 
+  if (!user) return <HomeSkeleton animated={false} />;
   if (loading && !loaded) return <HomeSkeleton />;
   if (!loaded) return <HomeSkeleton />;
   if (error) return <ErrorBanner message={error} />;

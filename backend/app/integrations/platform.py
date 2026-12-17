@@ -10,8 +10,7 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import secrets
+
 import time
 
 import httpx
@@ -21,11 +20,6 @@ from app.config import settings
 _TEACH_CALENDAR = "/back/rp/common/teachCalendar.shtml"
 _QXKT = "/webservices/qxkt.shtml"
 
-_CAPTCHA_SESSION_TTL = 300  # 验证码会话有效期（秒），超时需重新初始化
-
-# 内存态验证码会话：session_key -> Playwright 句柄（init 阶段暂存，submit 阶段消费后销毁）。
-# MVP 单实例进程内即可；多实例部署时应迁移到 Redis 等共享存储。
-_captcha_sessions: dict[str, dict] = {}
 
 
 def _client(cookies: dict | None = None) -> httpx.AsyncClient:
@@ -58,208 +52,13 @@ def _compute_duration_sec(class_begin_time: str | None, class_end_time: str | No
         return None
 
 
-async def _submit_login(page, username: str) -> list[dict]:
-    """点击登录按钮并等待跳转，返回完整 Cookie 对象列表。
-
-    仅完成 CAS 认证并导出 cookies，不导航到 VE 课程平台。
-    课程同步由 sync_courses_from_ve() 单独完成。
-    """
-
-    dialog_text = ""
-
-    async def _on_dialog(dialog):
-        nonlocal dialog_text
-        dialog_text = dialog.message
-        await dialog.dismiss()
-
-    page.on("dialog", _on_dialog)
-
-    await page.click('button:has-text("登录")')
-    try:
-        await page.wait_for_url("**/mis.bjtu.edu.cn/home/**", timeout=10000)
-    except Exception:
-        from app.core.exceptions import AppError
-
-        if dialog_text:
-            raise AppError(code="CAS_LOGIN_FAILED", message=dialog_text, status_code=400)
-
-        error_text = await page.evaluate(
-            """() => {
-                const body = document.body.innerText || '';
-                const patterns = [
-                    /验证码[^\\n]{0,20}/,
-                    /密码[^\\n]{0,20}错误/,
-                    /用户名[^\\n]{0,20}错误/,
-                    /账号[^\\n]{0,20}错误/,
-                    /登录失败[^\\n]{0,20}/,
-                    /错误[^\\n]{0,30}/,
-                ];
-                for (const p of patterns) {
-                    const m = body.match(p);
-                    if (m) return m[0];
-                }
-                return '';
-            }"""
-        )
-        raise AppError(
-            code="CAS_LOGIN_FAILED",
-            message=error_text or "登录失败，请检查账号密码和验证码",
-            status_code=400,
-        )
-
-    user_id = int(username)
-    cookies = await page.context.cookies()
-    return cookies, user_id
-
-
-async def _recognize_captcha(page, attempts: int = 3) -> str:
-    """截图验证码并用 ddddocr 识别；识别失败则点击验证码刷新后重试。"""
-    try:
-        import ddddocr
-    except ImportError as exc:
-        raise RuntimeError("OCR 模式需安装 ddddocr：pip install ddddocr") from exc
-
-    ocr = ddddocr.DdddOcr(show_ad=False)
-    for _ in range(attempts):
-        captcha_img = await page.query_selector('img[alt="captcha"]')
-        if captcha_img is None:
-            raise RuntimeError("CAS 页面未找到验证码图片")
-        code = ocr.classification(await captcha_img.screenshot())
-        if code:
-            return code
-        await captcha_img.click()  # 识别失败刷新验证码
-        await page.wait_for_timeout(500)
-    return ""
-
-
-async def init_cas_captcha() -> tuple[str, str]:
-    """打开 CAS 登录页并截图验证码，返回 (captcha_image_base64, session_key)。
-
-    manual 模式第一步：仅打开页面抓取验证码图片，不填写账号密码。
-    账号密码与验证码在 submit_cas_captcha 一次性提交。
-    """
-    from playwright.async_api import async_playwright
-
-    p = await async_playwright().start()
-    browser = None
-    try:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
-        )
-        page = await browser.new_page()
-        await page.goto(settings.platform_cas_login_url, wait_until="domcontentloaded")
-
-        captcha_img = await page.query_selector('img[alt="captcha"]')
-        if captcha_img is None:
-            raise RuntimeError("CAS 页面未找到验证码图片")
-        png = await captcha_img.screenshot()
-
-        session_key = secrets.token_urlsafe(32)
-        _captcha_sessions[session_key] = {
-            "p": p,
-            "browser": browser,
-            "page": page,
-            "created_at": time.monotonic(),
-        }
-        return base64.b64encode(png).decode(), session_key
-    except Exception:
-        if browser is not None:
-            await browser.close()
-        await p.stop()
-        raise
-
-
-async def submit_cas_captcha(
-    session_key: str, username: str, password: str, captcha_code: str
-) -> tuple[list[dict], int]:
-    """用 session_key 恢复页面，填入账号密码与验证码完成登录，返回 (完整 Cookie 对象列表, user_id)。
-
-    manual 模式第二步：消费 init_cas_captcha 返回的 session_key，
-    一次性填入账号、密码、验证码后提交登录。仅完成 CAS 认证，不加载课程。
-    """
-    session = _captcha_sessions.pop(session_key, None)
-    expired = (
-        session is not None
-        and time.monotonic() - session["created_at"] > _CAPTCHA_SESSION_TTL
-    )
-    if session is None or expired:
-        if session is not None:
-            await session["browser"].close()
-            await session["p"].stop()
-        raise RuntimeError("验证码会话不存在或已过期，请重新初始化")
-
-    p = session["p"]
-    browser = session["browser"]
-    page = session["page"]
-    try:
-        if not username or not password:
-            raise RuntimeError("CAS 用户名/密码未提供")
-        if not captcha_code:
-            raise RuntimeError("验证码不能为空")
-        await page.fill('#id_loginname', username)
-        await page.fill('#id_password', password)
-        await page.fill('#id_captcha_1', captcha_code)
-        return await _submit_login(page, username)
-    finally:
-        await browser.close()
-        await p.stop()
-
-
-async def cas_login(
-    username: str = "",
-    password: str = "",
-    captcha_code: str | None = None,
-    session_key: str | None = None,
-) -> tuple[list[dict], int]:
-    """CAS 登录，返回 (完整 Cookie 对象列表, user_id) 供后续复用。
-
-    凭证优先取参数，其次回退 settings.platform_username/password（后台自动登录）。
-    验证码策略：
-    - manual（MVP 默认）：配合 init_cas_captcha/submit_cas_captcha 两步走，
-      或直接传入 captcha_code 一次性完成登录。
-    - ocr：截图后 ddddocr 自动识别（失败重试 3 次）。
-    Cookie 有效期由 PLATFORM_COOKIE_TTL 控制，过期需重新登录。
-    """
-    username = username or settings.platform_username
-    password = password or settings.platform_password
-    if not username or not password:
-        raise RuntimeError("CAS 用户名/密码未提供")
-
-    if session_key:
-        return await submit_cas_captcha(session_key, username, password, captcha_code or "")
-
-    try:
-        from playwright.async_api import async_playwright
-    except ImportError as exc:
-        raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
-
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
-        )
-        try:
-            page = await browser.new_page()
-            await page.goto(settings.platform_cas_login_url, wait_until="domcontentloaded")
-            await page.fill('#id_loginname', username)
-            await page.fill('#id_password', password)
-
-            if settings.platform_captcha_mode == "ocr":
-                captcha_code = await _recognize_captcha(page)
-            if captcha_code:
-                await page.fill('#id_captcha_1', captcha_code)
-
-            return await _submit_login(page, username)
-        finally:
-            await browser.close()
-
 
 async def sso_login(username: str, password: str) -> list[dict]:
     """SSO 统一身份认证登录（无验证码），返回完整 Cookie 对象列表。
 
     访问 mis.bjtu.edu.cn 自动重定向到 sso.bjtu.edu.cn 登录页，
-    通过页面内置 doLogin() 函数完成 SM2 加密并提交表单，
+    使用页面 sm2 库加密密码；若 sm2 库未加载则重试等待。
+    不调用 doLogin()（避免 config.sm2 依赖），直接填写表单提交。
     登录成功后重定向回 mis.bjtu.edu.cn，导出 cookies。
     """
     from loguru import logger
@@ -272,6 +71,9 @@ async def sso_login(username: str, password: str) -> list[dict]:
     if not username or not password:
         raise RuntimeError("SSO 用户名/密码未提供")
 
+    _SM2_MAX_RETRIES = 3
+    _SM2_WAIT_TIMEOUT = 10000  # 每次等待 sm2 库加载的超时（毫秒）
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(
             headless=True,
@@ -279,21 +81,68 @@ async def sso_login(username: str, password: str) -> list[dict]:
         )
         try:
             page = await browser.new_page()
-            logger.info("[platform] SSO 登录：访问 {}", settings.platform_cas_login_url)
-            await page.goto(settings.platform_cas_login_url, wait_until="domcontentloaded", timeout=30000)
+            logger.info("[platform] SSO 登录：访问 {}", settings.platform_sso_login_url)
+            await page.goto(settings.platform_sso_login_url, wait_until="domcontentloaded", timeout=30000)
             logger.info("[platform] SSO 登录：已跳转到 {}", page.url)
 
-            await page.wait_for_function("typeof doLogin === 'function'", timeout=10000)
+            # 等待登录表单存在于 DOM（表单容器 visibility:hidden，不能等 visible）
+            await page.wait_for_selector("#loginForm input[name='username']", state="attached", timeout=10000)
 
-            await page.evaluate(
-                """(args) => doLogin({
-                    username: args[0],
-                    password: args[1],
-                    type: 'username_password'
-                })""",
-                [username, password],
+            # 从页面提取 SM2 公钥（config.sm2 或内联 ssoConfig JSON）
+            public_key = await page.evaluate(
+                """() => {
+                    if (window.config?.sm2?.publicKey) return window.config.sm2.publicKey;
+                    for (const script of document.querySelectorAll('script:not([src])')) {
+                        const m = script.textContent.match(
+                            /"sm2"\\s*:\\s*\\{[^}]*"publicKey"\\s*:\\s*"([^"]+)"/
+                        );
+                        if (m) return m[1];
+                    }
+                    return null;
+                }"""
             )
-            logger.info("[platform] SSO 登录：已调用 doLogin 提交表单")
+            if not public_key:
+                raise RuntimeError("SSO 登录：无法从页面提取 SM2 公钥")
+
+            # 等待页面 sm2 库加载，最多重试 _SM2_MAX_RETRIES 次
+            sm2_ready = False
+            for attempt in range(1, _SM2_MAX_RETRIES + 1):
+                try:
+                    await page.wait_for_function(
+                        "typeof sm2 !== 'undefined' && typeof sm2.encrypt === 'function'",
+                        timeout=_SM2_WAIT_TIMEOUT,
+                    )
+                    sm2_ready = True
+                    logger.info("[platform] SSO 登录：页面 sm2 库已加载（第 {} 次尝试）", attempt)
+                    break
+                except Exception:
+                    logger.warning(
+                        "[platform] SSO 登录：第 {} 次等待 sm2 库超时，{}",
+                        attempt,
+                        "重新加载页面重试" if attempt < _SM2_MAX_RETRIES else "已达最大重试次数",
+                    )
+                    if attempt < _SM2_MAX_RETRIES:
+                        await page.reload(wait_until="domcontentloaded", timeout=30000)
+                        await page.wait_for_selector(
+                            "#loginForm input[name='username']", state="attached", timeout=10000
+                        )
+
+            if not sm2_ready:
+                raise RuntimeError("SSO 登录：页面 sm2 库多次重试后仍未加载，请检查网络或页面状态")
+
+            # 用页面 sm2.encrypt 加密（格式与服务器完全兼容）
+            await page.evaluate(
+                """(args) => {
+                    const encryptedPassword = sm2.encrypt(args[1], args[2]);
+                    const form = document.getElementById('loginForm');
+                    form.querySelector("input[name='username']").value = args[0];
+                    form.querySelector("input[name='password']").value = encryptedPassword;
+                    form.querySelector("input[name='loginType']").value = 'username_password';
+                    form.querySelector("input[name='submit']").click();
+                }""",
+                [username, password, public_key],
+            )
+            logger.info("[platform] SSO 登录：页面 sm2 加密完成，已提交表单")
 
             try:
                 await page.wait_for_function(
@@ -306,7 +155,12 @@ async def sso_login(username: str, password: str) -> list[dict]:
 
                 error_text = await page.evaluate(
                     """() => {
-                        if (typeof error !== 'undefined' && error) return String(error);
+                        if (typeof error !== 'undefined' && error) {
+                            if (typeof error === 'string') return error;
+                            if (error.message) return String(error.message);
+                            if (error.error) return String(error.error);
+                            try { return JSON.stringify(error); } catch(e) { return String(error); }
+                        }
                         const body = document.body.innerText || '';
                         const patterns = [
                             /密码[^\\n]{0,20}错误/,
@@ -322,9 +176,10 @@ async def sso_login(username: str, password: str) -> list[dict]:
                         return '';
                     }"""
                 )
+                logger.warning("[platform] SSO 登录失败: error_text={}, url={}", error_text, page.url)
                 raise AppError(
                     code="SSO_LOGIN_FAILED",
-                    message=error_text or "登录失败，请检查账号密码",
+                    message=str(error_text) if error_text else "登录失败，请检查账号密码",
                     status_code=400,
                 )
 
@@ -405,15 +260,21 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
     cookie_dict = _cookies_to_dict(updated_cookies)
     sem = asyncio.Semaphore(10)
 
+    stream_fail_count = 0
+    stream_total = 0
+
     async def _fetch_replay_stream(r: dict) -> dict:
+        nonlocal stream_fail_count, stream_total
         duration_sec = _compute_duration_sec(r.get("classBeginTime"), r.get("classEndTime"))
         video_url = None
         if ve_user_id:
+            stream_total += 1
             try:
                 async with sem:
                     stream_map = await get_stream_map(cookie_dict, r["id"], ve_user_id)
                 video_url = stream_map.get("teaStreamHlsUrl") or stream_map.get("stuStreamHlsUrl")
             except Exception as e:
+                stream_fail_count += 1
                 logger.warning("[platform] 获取视频流失败: courseSchedId={}, error={}", r.get("id"), e)
         return {**r, "duration_sec": duration_sec, "video_url": video_url}
 
@@ -440,6 +301,50 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
             course["teacher_name"] = None
             course["replays"] = []
 
+    if stream_total > 0 and stream_fail_count == stream_total:
+        logger.warning(
+            "[platform] ve_user_id={} 导致所有视频流获取失败（{}/{}），可能是学号而非 VE 内部 ID，弃用",
+            ve_user_id, stream_fail_count, stream_total,
+        )
+        ve_user_id = None
+
+    if not ve_user_id:
+        first_replay = None
+        first_course_c_id = None
+        for course in courses:
+            if course.get("replays"):
+                first_replay = course["replays"][0]
+                first_course_c_id = course.get("cId")
+                break
+        if first_replay and first_course_c_id:
+            try:
+                logger.info("[platform] ve_user_id 缺失，通过浏览器方式提取")
+                stream_map, extracted_uid = await get_stream_map_via_browser(
+                    updated_cookies, first_replay["id"], None, first_course_c_id
+                )
+                if extracted_uid:
+                    ve_user_id = extracted_uid
+                    logger.info("[platform] 通过浏览器方式提取到 ve_user_id={}", ve_user_id)
+                    first_replay["video_url"] = stream_map.get("teaStreamHlsUrl") or stream_map.get("stuStreamHlsUrl")
+
+                    async def _refetch(r: dict):
+                        try:
+                            async with sem:
+                                sm = await get_stream_map(cookie_dict, r["id"], ve_user_id)
+                            r["video_url"] = sm.get("teaStreamHlsUrl") or sm.get("stuStreamHlsUrl")
+                        except Exception as e:
+                            logger.warning("[platform] 重新获取视频流失败: courseSchedId={}, error={}", r.get("id"), e)
+
+                    refetch_tasks = []
+                    for course in courses:
+                        for r in course.get("replays", []):
+                            if r.get("video_url") is None and r is not first_replay:
+                                refetch_tasks.append(_refetch(r))
+                    if refetch_tasks:
+                        await asyncio.gather(*refetch_tasks, return_exceptions=True)
+            except Exception as e:
+                logger.warning("[platform] 通过浏览器方式提取 ve_user_id 失败: {}", e)
+
     return courses, updated_cookies, ve_user_id
 
 
@@ -461,7 +366,6 @@ async def get_stream_map_via_browser(
     from app.core.exceptions import AppError
 
     # 策略 0：已知 ve_user_id 时直接走 HTTP API 2，无需浏览器。
-    # 回放页的 load 事件可能长期不结束，走 Playwright 会超时并导致播放失败。
     if ve_user_id:
         try:
             stream_map = await get_stream_map(
@@ -472,6 +376,7 @@ async def get_stream_map_via_browser(
                 return stream_map, None
         except Exception as e:
             logger.warning("[platform] API 2 直连失败: {}，尝试浏览器方式", e)
+        ve_user_id = None
 
     try:
         from playwright.async_api import async_playwright
@@ -547,7 +452,11 @@ async def get_stream_map_via_browser(
 
             if "res" not in data:
                 logger.error("[platform] API 2 响应异常: {}", data)
-                raise RuntimeError(f"平台返回异常响应: {data}")
+                from app.core.exceptions import ExternalAPIError
+                raise ExternalAPIError(
+                    code="PLATFORM_STREAM_ERROR",
+                    message=f"平台返回异常: {data.get('message', '未知错误')}",
+                )
             return data["res"]["streamMap"], extracted_uid
         finally:
             await browser.close()
@@ -800,87 +709,18 @@ async def _get_stream_map_via_ui(
 
 
 async def _extract_user_id_from_page(page) -> int | None:
-    """从当前页面上下文 aggressively 提取 VE 平台内部用户 ID。
+    """从回放页 AJAX 请求中提取 VE 平台内部用户 ID。
 
-    依次尝试：URL 参数 → window 全局变量 → cookies → localStorage →
-    script 标签内联代码 → 点击课程项进入详情页再提取。
-    排除 teacherId 值（容易与 userId 混淆）。
+    只有平台自己发出的 AJAX 请求中的 userId 才是可靠的 VE 内部 ID。
+    URL 参数、window 全局变量、cookies、localStorage、script 标签等位置
+    可能包含学号而非 VE 内部 ID，不可靠，已移除。
     """
     from loguru import logger
-
-    teacher_ids = await page.evaluate(
-        """() => {
-            const ids = new Set();
-            try {
-                const scripts = document.querySelectorAll('script');
-                for (const s of scripts) {
-                    const text = s.textContent || '';
-                    const m = text.match(/teacherId['"]?\\s*[:=]\\s*['"]?(\\d{1,10})/);
-                    if (m) ids.add(parseInt(m[1]));
-                }
-            } catch(e) {}
-            return Array.from(ids);
-        }"""
-    )
-    if teacher_ids:
-        logger.info("[platform] 页面上发现的 teacherId 值: {}（将排除）", teacher_ids)
-
-    ve_user_id = await page.evaluate(
-        """(excludeIds) => {
-            const url = window.location.href;
-            for (const key of ['userId', 'user_id', 'uid', 'userid', 'id']) {
-                const m = new RegExp('[?&]' + key + '=(\\\\d+)').exec(url);
-                if (m && !excludeIds.includes(parseInt(m[1]))) return parseInt(m[1]);
-            }
-            for (const v of ['duringParam_userId','userId','user_id','USER_ID','uid','userid',
-                              'currentUserId','loginUserId','g_userId','loginUser',
-                              'veUserId','ve_user_id','platformUserId','memberId','empId']) {
-                try {
-                    const raw = String(window[v] || '');
-                    if (raw && /^\\d{4,10}$/.test(raw) && !excludeIds.includes(parseInt(raw))) return parseInt(raw);
-                } catch(e) {}
-            }
-            try {
-                const cookies = document.cookie.split(';');
-                for (const c of cookies) {
-                    const parts = c.trim().split('=');
-                    if (parts.length === 2 && /^\\d{4,10}$/.test(parts[1]) && !excludeIds.includes(parseInt(parts[1]))) return parseInt(parts[1]);
-                }
-            } catch(e) {}
-            try {
-                for (let i = 0; i < localStorage.length; i++) {
-                    const v = localStorage.getItem(localStorage.key(i));
-                    if (v && /^\\d{4,10}$/.test(v) && !excludeIds.includes(parseInt(v))) return parseInt(v);
-                }
-            } catch(e) {}
-            try {
-                const scripts = document.querySelectorAll('script');
-                for (const s of scripts) {
-                    const text = s.textContent || '';
-                    const patterns = [
-                        /\\buserId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                        /\\buser_id['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                        /\\bloginUserId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                        /\\bcurrentUserId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                        /\\bmemberId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                    ];
-                    for (const p of patterns) {
-                        const m = text.match(p);
-                        if (m && !excludeIds.includes(parseInt(m[1]))) return parseInt(m[1]);
-                    }
-                }
-            } catch(e) {}
-            return null;
-        }""",
-        teacher_ids or [],
-    )
-    if ve_user_id:
-        logger.info("[platform] 从课程列表页提取到 ve_user_id={}", ve_user_id)
-        return ve_user_id
 
     try:
         course_items = await page.query_selector_all(".courseItem")
         if not course_items:
+            logger.warning("[platform] 课程列表页未找到 .courseItem")
             return None
 
         async with page.context.expect_page(timeout=15000) as new_page_info:
@@ -889,69 +729,14 @@ async def _extract_user_id_from_page(page) -> int | None:
         await detail_page.wait_for_load_state("domcontentloaded")
         logger.info("[platform] 打开课程详情页: {}", detail_page.url[:100])
 
-        detail_teacher_ids = await detail_page.evaluate(
-            """() => {
-                const ids = new Set();
-                try {
-                    const scripts = document.querySelectorAll('script');
-                    for (const s of scripts) {
-                        const text = s.textContent || '';
-                        const m = text.match(/teacherId['"]?\\s*[:=]\\s*['"]?(\\d{1,10})/);
-                        if (m) ids.add(parseInt(m[1]));
-                    }
-                } catch(e) {}
-                return Array.from(ids);
-            }"""
-        )
-        all_exclude = list(set((teacher_ids or []) + (detail_teacher_ids or [])))
-        if detail_teacher_ids:
-            logger.info("[platform] 详情页 teacherId 值: {}（将排除）", detail_teacher_ids)
-
-        ve_user_id = await detail_page.evaluate(
-            """(excludeIds) => {
-                for (const v of ['userId','user_id','USER_ID','uid','userid',
-                                  'currentUserId','loginUserId','g_userId','loginUser',
-                                  'veUserId','ve_user_id','platformUserId','memberId','empId',
-                                  'duringParam_userId']) {
-                    try {
-                        const raw = String(window[v] || '');
-                        if (raw && /^\\d{4,10}$/.test(raw) && !excludeIds.includes(parseInt(raw))) return parseInt(raw);
-                    } catch(e) {}
-                }
-                try {
-                    const scripts = document.querySelectorAll('script');
-                    for (const s of scripts) {
-                        const text = s.textContent || '';
-                        const patterns = [
-                            /\\buserId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                            /\\buser_id['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                            /\\bloginUserId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                            /\\bcurrentUserId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                            /\\bmemberId['"]?\\s*[:=]\\s*['"]?(\\d{4,10})/,
-                        ];
-                        for (const p of patterns) {
-                            const m = text.match(p);
-                            if (m && !excludeIds.includes(parseInt(m[1]))) return parseInt(m[1]);
-                        }
-                    }
-                } catch(e) {}
-                return null;
-            }""",
-            all_exclude,
-        )
+        ve_user_id = await _extract_user_id_from_replay_page(detail_page)
         if ve_user_id:
-            logger.info("[platform] 从课程详情页提取到 ve_user_id={}", ve_user_id)
-
-        if not ve_user_id:
-            captured = await _extract_user_id_from_replay_page(detail_page)
-            ve_user_id = captured
-            if ve_user_id:
-                logger.info("[platform] 从视频回放页 AJAX 拦截到 ve_user_id={}", ve_user_id)
+            logger.info("[platform] 从回放页 AJAX 拦截到 ve_user_id={}", ve_user_id)
 
         await detail_page.close()
         return ve_user_id
     except Exception as e:
-        logger.warning("[platform] 从课程详情页提取 ve_user_id 失败: {}", e)
+        logger.warning("[platform] 提取 ve_user_id 失败: {}", e)
         return None
 
 
@@ -1074,7 +859,11 @@ async def get_stream_map(cookies: dict, course_sched_id: int, user_id: int) -> d
         data = resp.json()
         if "res" not in data:
             logger.error("[platform] get_stream_map 响应异常: {}", data)
-            raise RuntimeError(f"平台返回异常响应: {data}")
+            from app.core.exceptions import ExternalAPIError
+            raise ExternalAPIError(
+                code="PLATFORM_STREAM_ERROR",
+                message=f"平台返回异常: {data.get('message', '未知错误')}",
+            )
         return data["res"]["streamMap"]
 
 
@@ -1085,7 +874,7 @@ _META_TTL = 300  # 5 分钟
 async def fetch_course_meta(platform_course_id: str | None) -> dict:
     """供 pipeline/steps/metadata.py 调用：返回课程元数据与三路流。
 
-    链式编排：cas_login → list_user_courses → list_replay_courses → get_stream_map。
+    链式编排：sso_login → list_user_courses → list_replay_courses → get_stream_map。
     pipeline 同步上下文中需用 asyncio.run() 包装本协程。
     """
     if not platform_course_id or not settings.platform_base_url:
@@ -1096,7 +885,8 @@ async def fetch_course_meta(platform_course_id: str | None) -> dict:
     if cached and now - cached[0] < _META_TTL:
         return cached[1]
 
-    cookies, user_id = await cas_login()
+    cookies = await sso_login(settings.platform_username, settings.platform_password)
+    user_id = int(settings.platform_username)
     cookie_dict = _cookies_to_dict(cookies)
     courses = await list_user_courses(cookie_dict)
     target = next((c for c in courses if str(c["cId"]) == str(platform_course_id)), None)

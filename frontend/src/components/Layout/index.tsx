@@ -1,35 +1,36 @@
 import { useEffect } from 'react';
-import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
+import { Outlet, Link } from 'react-router-dom';
 import { useAuthStore } from '@/store/auth';
 import { useReLoginStore } from '@/store/relogin';
+import { useLoginModalStore } from '@/store/loginModal';
 import { useTaskStore } from '@/store/task';
 import { useCourseListStore } from '@/store/courseListData';
 import { listActiveTasks, getTask } from '@/api/tasks';
 import TaskBadge from '@/components/TaskBadge';
 import ReLoginModal from '@/components/ReLoginModal';
+import LoginModal from '@/components/LoginModal';
 import { useTheme } from '@/hooks/useTheme';
 import FeedbackModal from '@/components/FeedbackModal';
 
 export default function Layout() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
-  const navigate = useNavigate();
-  const location = useLocation();
   const { theme, toggle } = useTheme();
   const isDark = theme === 'dark';
-  const isLoginPage = location.pathname === '/mis-login';
 
+  // 未登录时自动弹出登录弹窗
   useEffect(() => {
-    if (!user && !isLoginPage) {
-      navigate('/mis-login', { replace: true });
+    if (!user) {
+      useLoginModalStore.getState().show();
+    } else {
+      useLoginModalStore.getState().hide();
     }
-  }, [user, isLoginPage, navigate]);
+  }, [user]);
 
   const handleLogout = () => {
     useReLoginStore.getState().hide();
     useReLoginStore.setState({ pendingRequests: [] });
     logout();
-    navigate('/mis-login');
   };
 
   useEffect(() => {
@@ -50,37 +51,39 @@ export default function Layout() {
 
   return (
     <div className="h-screen overflow-hidden flex flex-col bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 transition-colors">
-      {!isLoginPage && (
-        <header className="h-14 border-b border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 sticky top-0 z-50 flex items-center justify-between px-6">
-          <div className="flex items-center gap-6">
-            <Link to="/" className="text-lg font-bold text-gray-800 dark:text-gray-100">交大课录智析</Link>
-            <Link to="/" className="text-sm text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">主页</Link>
-          </div>
-          <nav className="flex items-center gap-6 text-sm">
-            {user?.role === 'admin' && (
-              <Link to="/admin/auth" className="text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">授权管理</Link>
-            )}
+      <header className="h-14 border-b border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 sticky top-0 z-[300] flex items-center justify-between px-6">
+        <div className="flex items-center gap-6">
+          <Link to="/" className="text-lg font-bold text-gray-800 dark:text-gray-100">交大课录智析</Link>
+          <Link to="/" className="text-sm text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">主页</Link>
+        </div>
+        <nav className="flex items-center gap-6 text-sm">
+          {user?.role === 'admin' && (
+            <Link to="/admin/auth" className="text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">授权管理</Link>
+          )}
 
-            <TaskBadge />
-            <FeedbackModal />
-            {user ? (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-gray-200 dark:bg-gray-700">
-                <span className="text-gray-600 dark:text-gray-300">{user.user_id}</span>
-                <span className="text-gray-300 dark:text-gray-600">|</span>
-                <button onClick={handleLogout} className="text-gray-400 dark:text-gray-500 hover:text-danger-600 dark:hover:text-danger-500 transition-colors">退出</button>
-              </div>
-            ) : (
-              <Link to="/mis-login" className="text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">登录</Link>
-            )}
-          </nav>
-        </header>
-      )}
+          <TaskBadge />
+          <FeedbackModal />
+          {user ? (
+            <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-gray-200 dark:bg-gray-700">
+              <span className="text-gray-600 dark:text-gray-300">{user.user_id}</span>
+              <span className="text-gray-300 dark:text-gray-600">|</span>
+              <button onClick={handleLogout} className="text-gray-400 dark:text-gray-500 hover:text-danger-600 dark:hover:text-danger-500 transition-colors">退出</button>
+            </div>
+          ) : (
+            <button
+              onClick={() => useLoginModalStore.getState().show()}
+              className="px-3 py-1 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+            >
+              登录
+            </button>
+          )}
+        </nav>
+      </header>
       <main className="flex-1 overflow-hidden">
-
         <Outlet />
       </main>
-      <footer className="h-10 border-t border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 flex items-center justify-center relative text-xs text-gray-400 dark:text-gray-500">
-        <span>AI 生成内容仅供参考 · v1.1.2</span>
+      <footer className="h-10 border-t border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 flex items-center justify-center relative text-xs text-gray-400 dark:text-gray-500 z-[300]">
+        <span>AI 生成内容仅供参考 · v1.2.0</span>
         <button
           onClick={toggle}
           title={isDark ? '切换到浅色模式' : '切换到深色模式'}
@@ -99,7 +102,8 @@ export default function Layout() {
           )}
         </button>
       </footer>
-      {!isLoginPage && <ReLoginModal />}
+      {!user && <LoginModal />}
+      {user && <ReLoginModal />}
     </div>
   );
 }
