@@ -1,15 +1,16 @@
 """按课次回放查询 AI 解析结果。每节回放对应独立的解析。"""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_lecture_access
-from app.db.models import Keypoint, Lecture, Mindmap, Summary, Transcript, User
+from app.db.models import Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
 from app.db.session import get_db
 from app.schemas.keypoint import KeypointOut
 from app.schemas.mindmap import MindmapOut
 from app.schemas.overview import LectureOverview, TranscriptMeta
 from app.schemas.summary import SummaryOut
+from app.schemas.task import TaskOut
 from app.schemas.transcript import TranscriptOut
 from app.services import task_service
 
@@ -142,3 +143,36 @@ def get_overview(
         transcript_meta=TranscriptMeta(total=total, first=first, last=last),
         task=task_service.get_latest_task_by_lecture(db, lecture_id),
     )
+
+@router.post("/{lecture_id}/regenerate", response_model=TaskOut, status_code=201)
+def regenerate(
+    lecture_id: int,
+    bg: BackgroundTasks,
+    target: str = Query(..., description="重新生成目标：transcript/keypoints/summary/mindmap"),
+    user: User = Depends(get_current_user),
+    _lecture: Lecture = Depends(require_lecture_access),
+    db: Session = Depends(get_db),
+):
+    """单独重新生成某一项（字幕/重点/总结/导图）。
+
+    - target="transcript"：查找已有音频 → ASR → 保存字幕
+    - target="keypoints"/"summary"/"mindmap"：加载已有字幕 → LLM → 保存结果
+      若字幕不存在则先级联触发字幕重新生成
+    """
+    if target not in ("transcript", "keypoints", "summary", "mindmap"):
+        raise HTTPException(422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap")
+
+    # 防止并发：同一 lecture 下已有活跃任务时不允许重新生成
+    active = task_service.find_active_task(db, lecture_id=lecture_id, user_id=user.user_id)
+    if active:
+        raise HTTPException(409, f"该课次已有进行中的任务（状态 {active.status}），请等待完成后再重新生成")
+
+    task = task_service.create_task(db, _lecture.course_id, user.user_id, lecture_id=lecture_id)
+
+    import threading
+    from app.workers.parse_worker import run as parse_worker_run
+    threading.Thread(
+        target=parse_worker_run, args=(task.id,), kwargs={"regenerate_target": target},
+        daemon=True,
+    ).start()
+    return task

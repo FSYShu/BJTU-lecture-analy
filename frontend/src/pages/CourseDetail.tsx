@@ -6,7 +6,7 @@ import Keypoints from '@/components/Keypoints';
 import SummaryView from '@/components/Summary';
 import MindmapView from '@/components/Mindmap';
 import CourseSidebar from '@/components/CourseSidebar';
-import { getCourse, fetchReplays, parseReplay, fetchReplayStream } from '@/api/courses';
+import { getCourse, fetchReplays, parseReplay, fetchReplayStream, regenerateLecture } from '@/api/courses';
 import { getLectureOverview, listTranscripts } from '@/api';
 import { getTask, cancelTask } from '@/api/tasks';
 import { useTaskWatcher } from '@/hooks/useTask';
@@ -42,6 +42,7 @@ export default function CourseDetail() {
   const [loadingStream, setLoadingStream] = useState<number | null>(null);
   const [parseStarting, setParseStarting] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
 
   const [splitRatio, setSplitRatio] = useState(0.66);
   const splitDragging = useRef(false);
@@ -127,6 +128,7 @@ export default function CourseDetail() {
     if (!t) return;
     setTask(null);
     setActiveTaskId(null);
+    setRegeneratingTarget(null);
     useTaskStore.getState().setActiveTasks(
       useTaskStore.getState().activeTasks.filter((at) => at.id !== t.id),
     );
@@ -134,6 +136,21 @@ export default function CourseDetail() {
       await cancelTask(t.id);
     } catch {
       /* 静默 */
+    }
+  };
+
+  /** 单项重新生成：调 regenerateLecture 后写入 task store 并订阅。 */
+  const handleRegenerate = async (target: 'transcript' | 'keypoints' | 'summary' | 'mindmap') => {
+    if (!activeLectureId) return;
+    try {
+      const res: Task = await regenerateLecture(activeLectureId, target);
+      setTask(enrichTask(res));
+      lastStepRef.current = res.current_step ?? null;
+      setActiveTaskId(res.id);
+      setRegeneratingTarget(target);
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || err?.response?.data?.message || '重新生成失败';
+      toast.error(typeof msg === 'string' ? msg : '重新生成失败');
     }
   };
 
@@ -183,6 +200,7 @@ export default function CourseDetail() {
     },
     onTerminal: (t) => {
       setActiveTaskId(null);
+      setRegeneratingTarget(null);
       if (t.lecture_id && t.lecture_id === activeLectureId) {
         refreshAll(t.lecture_id);
       }
@@ -483,6 +501,8 @@ export default function CourseDetail() {
   const videoUrl = replayVideoUrl || '';
   const isLoading = loadingReplays || loadingStream !== null;
   const hasParseResult = keypoints.length > 0 || !!summary || !!mindmap;
+  const allParsed = transcripts.length > 0 && keypoints.length > 0 && !!summary && !!mindmap;
+  const hasSomeResult = transcripts.length > 0 || hasParseResult;
   const hasReplays = replays.length > 0;
   const currentTask = useTaskStore((s) => s.task);
   const selectedReplay = replays.find((rp) => rp.id === selectedReplayId);
@@ -514,16 +534,18 @@ export default function CourseDetail() {
                     handleCancelParse();
                   } else {
                     const r = replays.find((rp) => rp.id === selectedReplayId);
-                    if (r) enqueueParse(r, hasParseResult);
+                    if (r) enqueueParse(r, hasSomeResult);
                   }
                 }}
-                disabled={!selectedReplayId || parseStarting}
+                disabled={!selectedReplayId || parseStarting || (allParsed && !isCurrentReplayParsing)}
                 className={`ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-40 ${
                   isCurrentReplayParsing
                     ? 'bg-danger-50 dark:bg-danger-900/30 text-danger-600 dark:text-danger-300 hover:bg-danger-100 dark:hover:bg-danger-900/50'
-                    : 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50'
+                    : allParsed
+                      ? 'bg-green-50 dark:bg-green-900/30 text-green-600 dark:text-green-300'
+                      : 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50'
                 }`}
-                title={isCurrentReplayParsing ? "取消解析" : hasParseResult ? "重新生成 AI 解析" : "生成 AI 解析"}
+                title={isCurrentReplayParsing ? "取消解析" : allParsed ? "已解析" : hasSomeResult ? "继续解析" : "解析"}
               >
                 {parseStarting ? (
                   <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -533,15 +555,12 @@ export default function CourseDetail() {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="6" y="6" width="12" height="12" rx="2" />
                   </svg>
-                ) : hasParseResult ? (
+                ) : allParsed ? (
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 2v6h-6" />
-                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                    <path d="M3 22v-6h6" />
-                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+                    <path d="M20 6 9 17l-5-5" />
                   </svg>
                 ) : null}
-                {parseStarting ? '任务创建中...' : isCurrentReplayParsing ? '取消解析' : hasParseResult ? '重新生成' : '生成'}
+                {parseStarting ? '任务创建中...' : isCurrentReplayParsing ? '取消解析' : allParsed ? '已解析' : hasSomeResult ? '继续解析' : '解析'}
               </button>
             </>
           )}
@@ -571,7 +590,7 @@ export default function CourseDetail() {
             {isLoading ? (
               <Skeleton className="h-20 w-full rounded-lg" />
             ) : hasReplays ? (
-              <Subtitle transcripts={transcripts} currentSec={currentSec} />
+              <Subtitle transcripts={transcripts} currentSec={currentSec} onRegenerate={() => handleRegenerate('transcript')} regenerating={regeneratingTarget === 'transcript'} />
             ) : null}
             {isLoading ? (
               <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
@@ -584,7 +603,7 @@ export default function CourseDetail() {
               </div>
             ) : hasReplays ? (
               mindmap ? (
-                <MindmapView mindmap={mindmap} />
+                <MindmapView mindmap={mindmap} onRegenerate={() => handleRegenerate('mindmap')} regenerating={regeneratingTarget === 'mindmap'} />
               ) : (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
                   <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
@@ -636,9 +655,9 @@ export default function CourseDetail() {
                   </>
                 ) : (
                   <>
-                    <Keypoints keypoints={keypoints} currentSec={currentSec} />
+                    <Keypoints keypoints={keypoints} currentSec={currentSec} onRegenerate={() => handleRegenerate('keypoints')} regenerating={regeneratingTarget === 'keypoints'} />
                     {summary ? (
-                      <SummaryView summary={summary} />
+                      <SummaryView summary={summary} onRegenerate={() => handleRegenerate('summary')} regenerating={regeneratingTarget === 'summary'} />
                     ) : (
                       <div className="flex-1 min-h-0 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
                         <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">

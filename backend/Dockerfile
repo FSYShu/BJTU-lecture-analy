@@ -1,6 +1,6 @@
 # ============================================================
 # 交大课录智析 · 后端 Dockerfile
-# 基于 uv + FastAPI + Playwright（CAS 登录）
+# 基于 uv + FastAPI + Playwright（SSO 登录）+ 混合 ASR
 # ============================================================
 
 FROM python:3.12-slim AS base
@@ -36,7 +36,7 @@ WORKDIR /app
 # 依赖层（利用 Docker 缓存：仅 pyproject.toml/uv.lock 变化时重建）
 COPY pyproject.toml uv.lock ./
 COPY README.md ./
-RUN uv sync --frozen --no-dev
+RUN uv sync --no-dev
 
 # Playwright 浏览器安装（Chromium）
 RUN uv run playwright install chromium

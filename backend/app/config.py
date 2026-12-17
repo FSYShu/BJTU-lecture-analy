@@ -35,21 +35,20 @@ class Settings(BaseSettings):
     cache_retention_days: int = 7
     cleanup_audio_after_task: bool = True
 
+    # ---------- 本地 ffmpeg VAD 分句 ----------
+    vad_noise_db: int = -30                # 静音判定阈值（dB，越低越严格）
+    vad_min_silence_sec: float = 0.5       # 最短静音时长（秒）才判定为断句点
+    vad_max_chunk_sec: int = 5             # 单片段最大时长（秒），超过则硬切
+    vad_min_chunk_sec: float = 1.0         # 单片段最小时长（秒），低于则合并到相邻段
+
     # ---------- 硅基流动 AI（ASR + LLM 共用同一 API Key / Base URL）----------
     siliconflow_api_key: str = ""
     siliconflow_base_url: str = "https://api.siliconflow.cn/v1"
 
     # ASR（A1）：语音转写，输出句级时间戳
-    siliconflow_asr_model: str = "XingChenAGI/XingChenASR-V3.2-Ultra"
-    siliconflow_asr_timeout: int = 300
-    siliconflow_asr_max_retry: int = 3
-    # 长回放切片：单分片最长时长（秒）与最大体积（MB）
-    siliconflow_asr_chunk_seconds: int = 480
-    siliconflow_asr_chunk_max_mb: int = 20
-    # 并行转写分片数（ThreadPoolExecutor workers）
-    siliconflow_asr_workers: int = 4
-    # 接口不返回时间戳时，是否退回按字数估算时间轴（可用但精度下降）
-    siliconflow_asr_allow_estimated_timestamps: bool = True
+    siliconflow_asr_model: str = "FunAudioLLM/SenseVoiceSmall"  # 硅基流动 ASR 模型名
+    siliconflow_asr_timeout: int = 120                          # 单片段 API 超时（秒）
+    siliconflow_asr_workers: int = 4                            # 并行上传片段数
 
     # LLM（A2）：重点 / 分层总结 / 两级思维导图
     siliconflow_model: str = "Qwen/Qwen3-8B"
@@ -71,12 +70,7 @@ class Settings(BaseSettings):
     platform_base_url: str = ""
     platform_video_formats: str = "mp4,flv,hls"
     platform_request_timeout: int = 60
-    platform_cas_login_url: str = "https://mis.bjtu.edu.cn"
-    # 后台自动登录回退凭证（可选）：pipeline 无前端交互时使用；前台登录优先走 API 透传
-    platform_username: str = ""
-    platform_password: str = ""
-
-    platform_captcha_mode: str = "manual"
+    platform_sso_login_url: str = "https://mis.bjtu.edu.cn"
     platform_cookie_ttl: int = 28800
 
     task_total_timeout: int = 3600
