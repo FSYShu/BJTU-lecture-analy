@@ -77,4 +77,6 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 register_exception_handlers(app)
 
 app.include_router(api_router, prefix="/api/v1")
-app.mount("/storage", StaticFiles(directory=str(Path(__file__).parent.parent / "storage")), name="storage")
+_storage_dir = Path(__file__).parent.parent / "storage"
+_storage_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/storage", StaticFiles(directory=str(_storage_dir)), name="storage")
