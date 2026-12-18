@@ -1,7 +1,7 @@
 """解析任务表。对应 docs/04-data-model.md §4，FR-07/14。"""
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -30,4 +30,8 @@ class ParseTask(Base):
     audio_cache_path: Mapped[str | None] = mapped_column(String(512))
     started_at: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now().replace(microsecond=0),
+        server_default=func.now(),
+    )

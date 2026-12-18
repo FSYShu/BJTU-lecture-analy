@@ -26,13 +26,30 @@ _FALLBACK_CODES: dict[str, str] = {
     "HTTPStatusError": "EXTERNAL_API_ERROR",
 }
 
+_LEGAL_BLOCK_CODE = "LLM_SERVICE_UNAVAILABLE"
+_LEGAL_BLOCK_KEYWORDS = ("451", "Unavailable For Legal Reasons")
+_LEGAL_BLOCK_MESSAGE = "AI 服务暂时受限，请稍后重试"
+
 
 def error_code_for(exc: BaseException, default: str = "PIPELINE_ERROR") -> str:
     """把任意异常翻译成错误码：优先用 StepError.code，其余按异常类名映射。"""
     if isinstance(exc, StepError):
         return exc.code
+    if _is_legal_block(exc):
+        return _LEGAL_BLOCK_CODE
     return _FALLBACK_CODES.get(type(exc).__name__, default)
 
 
 def error_message_for(exc: BaseException) -> str:
+    if _is_legal_block(exc):
+        return _LEGAL_BLOCK_MESSAGE
     return str(exc)[:500]
+
+
+def _is_legal_block(exc: BaseException) -> bool:
+    """检测 451 Unavailable For Legal Reasons（临时性限制，重试可能成功）。"""
+    msg = str(exc)
+    if any(kw in msg for kw in _LEGAL_BLOCK_KEYWORDS):
+        return True
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) == 451

@@ -22,7 +22,7 @@ export default function Subtitle({ transcripts, currentSec, onSeek, onRegenerate
   }, [active?.id]);
 
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
+    <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 overflow-hidden">
       <div className="flex items-center justify-between w-full px-4 py-2 border-b dark:border-gray-700">
         <button
           onClick={() => setCollapsed((c) => !c)}
@@ -32,7 +32,7 @@ export default function Subtitle({ transcripts, currentSec, onSeek, onRegenerate
           {transcripts.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
         </button>
         <div className="flex items-center gap-3">
-          {onRegenerate && (
+          {transcripts.length > 0 && onRegenerate && (
             <button
               onClick={onRegenerate}
               disabled={regenerating}

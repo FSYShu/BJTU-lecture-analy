@@ -1,7 +1,7 @@
 """课程授权表。对应 docs/04-data-model.md §3，FR-13。"""
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -17,4 +17,8 @@ class CourseAuthorization(Base):
     granted_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
     valid_from: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default="datetime('now', 'localtime')")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now().replace(microsecond=0),
+        server_default=func.now(),
+    )

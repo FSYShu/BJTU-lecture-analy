@@ -17,6 +17,7 @@ from app.api.v1 import courses as courses_api
 from app.api.v1 import platform as platform_api
 from app.api.v1 import tasks as tasks_api
 from app.config import settings
+from app.core.security import create_access_token
 from app.db.models import (
     Course,
     Keypoint,
@@ -38,10 +39,9 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _login(client, username: str, password: str) -> str:
-    resp = client.post(f"{BASE}/auth/login", json={"username": username, "password": password})
-    assert resp.status_code == 200, resp.text
-    return resp.json()["access_token"]
+def _login(db, user_id: str) -> str:
+    user = db.get(User, user_id)
+    return create_access_token(user.user_id, {"role": user.role})
 
 
 def _patch_session_local(monkeypatch, engine):
@@ -67,6 +67,7 @@ def _stub_worker_success(monkeypatch):
                 return
             course_id = task.course_id
             lecture_id = task.lecture_id
+            user_id = task.initiated_by
             if lecture_id is None:
                 lec = s.query(Lecture).filter(Lecture.course_id == course_id).first()
                 lecture_id = lec.id if lec else None
@@ -79,11 +80,11 @@ def _stub_worker_success(monkeypatch):
                 Transcript(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=1,
                            text="进程是程序的一次执行", start_sec=5.0, end_sec=10.0),
             ])
-            s.add(Keypoint(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=0,
-                           title="进程与线程", category="concept", timestamp_sec=120.0))
-            s.add(Summary(task_id=task_id, course_id=course_id, lecture_id=lecture_id,
+            s.add(Keypoint(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
+                           seq_index=0, title="进程与线程", category="concept", timestamp_sec=120.0))
+            s.add(Summary(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
                           overview="本讲介绍进程管理"))
-            s.add(Mindmap(task_id=task_id, course_id=course_id, lecture_id=lecture_id,
+            s.add(Mindmap(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
                           root_topic="进程管理", nodes='[{"module":"进程","knowledge_points":[{"name":"进程概念"}]}]'))
             s.commit()
             task_service.update_status(s, task_id, "succeeded", 100, "done")
@@ -126,10 +127,10 @@ class TestE2E01StudentFullJourney:
         _patch_session_local(monkeypatch, engine)
         _stub_worker_success(monkeypatch)
 
-        teacher = create_user(db, "teacher1", "pw123456", role="teacher", display_name="教师")
+        teacher = create_user(db, "teacher1", role="teacher")
         teacher.platform_cookies = json.dumps([{"name": "SESSION", "value": "abc"}])
         db.commit()
-        student = create_user(db, "student1", "pw123456", role="student", display_name="学生")
+        student = create_user(db, "student1", role="student")
         student.platform_cookies = json.dumps([{"name": "SESSION", "value": "abc"}])
         db.commit()
 
@@ -146,14 +147,14 @@ class TestE2E01StudentFullJourney:
         db.commit()
         db.refresh(lecture)
 
-        authorization_service.grant(db, course.id, student.id, teacher.id)
+        authorization_service.grant(db, course.id, student.user_id, teacher.user_id)
 
         async def fake_fetch_replays(cookies, c_id):
             return [{"id": 9001, "teachTimeStr": "2026-03-01", "classRoom": "A101",
                      "courseBetween": "第1周", "videoId": "v1", "uuid": "u1"}]
         monkeypatch.setattr(platform_integration, "fetch_replays", fake_fetch_replays)
 
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
 
         resp = client.get(f"{BASE}/courses", headers=_headers(token))
         assert resp.status_code == 200
@@ -170,6 +171,9 @@ class TestE2E01StudentFullJourney:
         resp = client.post(f"{BASE}/platform/courses/OS101-01/replays/9001/parse", headers=_headers(token))
         assert resp.status_code == 201
         task_id = resp.json()["id"]
+
+        import time
+        time.sleep(0.2)
 
         resp = client.get(f"{BASE}/tasks/{task_id}", headers=_headers(token))
         assert resp.status_code == 200
@@ -217,7 +221,7 @@ class TestE2E02FailureAndRecovery:
         _enable_ai(monkeypatch)
         _patch_session_local(monkeypatch, engine)
 
-        teacher = create_user(db, "teacher1", "pw123456", role="teacher", display_name="教师")
+        teacher = create_user(db, "teacher1", role="teacher")
 
         course = Course(title="数据结构", source="manual",
                         teacher_name="李老师")
@@ -230,7 +234,7 @@ class TestE2E02FailureAndRecovery:
         db.add(lecture)
         db.commit()
 
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
 
         _stub_worker_fail(monkeypatch, "IO_ERROR", "音频提取失败：ffmpeg 返回码 1")
 
@@ -271,9 +275,9 @@ class TestE2E03UnauthorizedAccess:
         _patch_session_local(monkeypatch, engine)
         _stub_worker_success(monkeypatch)
 
-        teacher = create_user(db, "teacher1", "pw123456", role="teacher", display_name="教师")
-        student_a = create_user(db, "student_a", "pw123456", role="student", display_name="学生A")
-        student_b = create_user(db, "student_b", "pw123456", role="student", display_name="学生B")
+        teacher = create_user(db, "teacher1", role="teacher")
+        student_a = create_user(db, "student_a", role="student")
+        student_b = create_user(db, "student_b", role="student")
 
         course_a = Course(title="课程A", source="manual",
                           course_num="CA101", fz_id="01", teacher_name="王老师")
@@ -287,9 +291,9 @@ class TestE2E03UnauthorizedAccess:
         db.commit()
         db.refresh(lecture_a)
 
-        authorization_service.grant(db, course_a.id, student_a.id, teacher.id)
+        authorization_service.grant(db, course_a.id, student_a.user_id, teacher.user_id)
 
-        token_b = _login(client, "student_b", "pw123456")
+        token_b = _login(db, "student_b")
 
         resp = client.get(f"{BASE}/courses", headers=_headers(token_b))
         assert resp.status_code == 200
@@ -310,7 +314,7 @@ class TestE2E03UnauthorizedAccess:
         resp = client.get(f"{BASE}/lectures/{lecture_a.id}/keypoints", headers=_headers(token_b))
         assert resp.status_code in (403, 404)
 
-        token_a = _login(client, "student_a", "pw123456")
+        token_a = _login(db, "student_a")
         resp = client.get(f"{BASE}/courses", headers=_headers(token_a))
         assert resp.status_code == 200
         assert any(c["id"] == course_a.id for c in resp.json())
