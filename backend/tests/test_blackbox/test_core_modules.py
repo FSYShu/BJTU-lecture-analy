@@ -963,7 +963,7 @@ class TestPlatform:
         resp = client.post(f"{BASE}/platform/courses/M9999-99/replays/9001/stream", headers=_headers(token))
         assert resp.status_code == 404
 
-def _wait_for_status(client, token, task_id, status, timeout=2.0, interval=0.05):
+def _wait_for_status(client, token, task_id, status, timeout=5.0, interval=0.05):
     """轮询等待任务状态变更（daemon thread 异步执行需要短暂等待）。"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

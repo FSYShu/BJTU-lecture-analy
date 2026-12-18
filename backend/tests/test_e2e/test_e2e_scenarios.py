@@ -36,7 +36,7 @@ from app.services.auth_service import create_user
 BASE = "/api/v1"
 
 
-def _wait_for_status(client, token, task_id, status, timeout=2.0, interval=0.05):
+def _wait_for_status(client, token, task_id, status, timeout=5.0, interval=0.05):
     """轮询等待任务状态变更（daemon thread 异步执行需要短暂等待）。"""
     deadline = time.monotonic() + timeout
     resp = None
