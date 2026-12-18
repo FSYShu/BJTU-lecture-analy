@@ -19,6 +19,7 @@ from app.schemas.summary import SummaryOut
 from app.schemas.task import TaskOut
 from app.schemas.transcript import TranscriptOut
 from app.services import task_service
+from app.services.subtitle_export_service import FORMAT_MAP, MIME_MAP
 
 router = APIRouter()
 
