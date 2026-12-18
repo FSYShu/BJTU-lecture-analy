@@ -50,7 +50,7 @@ def start_parse(course_key: str, bg: BackgroundTasks, user: User = Depends(get_c
     if active:
         return active
 
-    task = task_service.create_task(db, course.id, user.user_id)
+    task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id if lecture else None)
     import threading
     threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()
     return task

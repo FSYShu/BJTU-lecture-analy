@@ -39,14 +39,7 @@ def get_latest_task(
     return task
 
 
-ACTIVE_TASK_STATUSES = (
-    "queued",
-    "downloading",
-    "extracting_audio",
-    "asr_running",
-    "llm_running",
-    "persisting",
-)
+from app.services.task_service import ACTIVE_TASK_STATUSES
 
 
 @router.get("/active", response_model=list[ActiveTaskOut])

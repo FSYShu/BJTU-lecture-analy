@@ -79,3 +79,6 @@ temp/
 # pip 在 TEMP 目录不可写时会在当前目录创建解包临时目录（%TEMP% 权限异常时）
 pip-unpack-*/
 *.whl
+
+# ===== VPN 安装脚本 =====
+MotionPro_*.sh

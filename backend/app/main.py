@@ -1,10 +1,12 @@
 """FastAPI 应用入口。挂载路由、CORS、异常处理、日志初始化。"""
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
 from app.api.v1.router import api_router
@@ -29,17 +31,20 @@ async def lifespan(app: FastAPI):
     if "pytest" in sys.modules:
         logger.info("[app] 测试进程启动，跳过未完成任务清理")
     else:
+        from app.services.task_service import ACTIVE_TASK_STATUSES
+
         db = SessionLocal()
-        active_statuses = ["queued", "downloading", "extracting_audio", "asr_running", "llm_running", "persisting"]
-        stale = db.query(ParseTask).filter(ParseTask.status.in_(active_statuses)).all()
-        for t in stale:
-            t.status = "failed"
-            t.error_code = "INTERRUPTED"
-            t.error_message = "后端重启，任务被中断"
-        if stale:
-            db.commit()
-        logger.info("[app] 清理 {} 个未完成的解析任务", len(stale))
-        db.close()
+        try:
+            stale = db.query(ParseTask).filter(ParseTask.status.in_(ACTIVE_TASK_STATUSES)).all()
+            for t in stale:
+                t.status = "failed"
+                t.error_code = "INTERRUPTED"
+                t.error_message = "后端重启，任务被中断"
+            if stale:
+                db.commit()
+            logger.info("[app] 清理 {} 个未完成的解析任务", len(stale))
+        finally:
+            db.close()
 
     yield
     # 关闭复用的硅基流动 HTTP 连接池（LLM / ASR 共享），避免进程退出时留下未释放连接
@@ -64,9 +69,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Filename"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
 
 register_exception_handlers(app)
 
 app.include_router(api_router, prefix="/api/v1")
+app.mount("/storage", StaticFiles(directory=str(Path(__file__).parent.parent / "storage")), name="storage")

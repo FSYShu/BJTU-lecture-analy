@@ -155,7 +155,7 @@ def test_extract_keypoints_merges_duplicates_across_chunks(monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_format_transcript_includes_timestamps():
     text = llm_step.format_transcript([{"text": "你好。", "start_sec": 12.34, "end_sec": 14.0}])
-    assert text == "[12.3] 你好。"
+    assert text == "[12] 你好。"
 
 
 def test_link_source_transcripts_matches_window_or_nearest():

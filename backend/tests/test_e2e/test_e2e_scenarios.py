@@ -9,6 +9,7 @@
     cd backend && uv run python -m pytest tests/test_e2e/test_e2e_scenarios.py -v
 """
 import json
+import time
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -33,6 +34,18 @@ from app.services import authorization_service
 from app.services.auth_service import create_user
 
 BASE = "/api/v1"
+
+
+def _wait_for_status(client, token, task_id, status, timeout=2.0, interval=0.05):
+    """轮询等待任务状态变更（daemon thread 异步执行需要短暂等待）。"""
+    deadline = time.monotonic() + timeout
+    resp = None
+    while time.monotonic() < deadline:
+        resp = client.get(f"{BASE}/tasks/{task_id}", headers=_headers(token))
+        if resp.json().get("status") == status:
+            return resp
+        time.sleep(interval)
+    return resp
 
 
 def _headers(token: str) -> dict[str, str]:
@@ -242,7 +255,7 @@ class TestE2E02FailureAndRecovery:
         assert resp.status_code == 201
         original_task_id = resp.json()["id"]
 
-        resp = client.get(f"{BASE}/tasks/{original_task_id}", headers=_headers(token))
+        resp = _wait_for_status(client, token, original_task_id, "failed")
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "failed"
@@ -258,7 +271,7 @@ class TestE2E02FailureAndRecovery:
         assert retried["status"] == "queued"
         assert retried["retry_count"] == 1
 
-        resp = client.get(f"{BASE}/tasks/{original_task_id}", headers=_headers(token))
+        resp = _wait_for_status(client, token, original_task_id, "succeeded")
         assert resp.status_code == 200
         assert resp.json()["status"] == "succeeded"
 

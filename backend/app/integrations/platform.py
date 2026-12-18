@@ -13,20 +13,97 @@ import asyncio
 
 import time
 
+import functools
+
 import httpx
+from loguru import logger
 
 from app.config import settings
+from app.core.exceptions import ExternalAPIError
+from app.integrations.circuit_breaker import breaker
 
 _TEACH_CALENDAR = "/back/rp/common/teachCalendar.shtml"
 _QXKT = "/webservices/qxkt.shtml"
 
+# 熔断器全局实例从 circuit_breaker 模块导入，此处保留旧变量名兼容
+_circuit_open_until = 0.0  # 已废弃，由 breaker 管理
+_CIRCUIT_COOLDOWN = 30
+
+
+def _handle_platform_errors(fn):
+    """统一捕获 httpx 网络异常，转为 ExternalAPIError；含熔断机制避免疯狂重试。
+
+    熔断期间静默拒绝（不产生日志），网站依靠数据库缓存维持功能。
+    cookie 过期（302 重定向 / 401 / 403 / JSON 解析失败）不触发熔断，
+    而是抛 COOKIES_EXPIRED 提示用户重新登录。
+    """
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        if not breaker.allow_request():
+            # 熔断中：静默拒绝，不记日志
+            raise ExternalAPIError(
+                code="PLATFORM_UNREACHABLE",
+                message="课程平台不可访问（熔断中）",
+            )
+        try:
+            result = await fn(*args, **kwargs)
+            breaker.record_success()
+            return result
+        except ExternalAPIError:
+            raise
+        except httpx.TimeoutException as exc:
+            breaker.record_timeout()
+            raise ExternalAPIError(
+                code="PLATFORM_UNREACHABLE",
+                message=f"课程平台响应超时：{type(exc).__name__}",
+            ) from exc
+        except httpx.TransportError as exc:
+            breaker.record_connection_error()
+            raise ExternalAPIError(
+                code="PLATFORM_UNREACHABLE",
+                message=f"课程平台不可访问：{type(exc).__name__}",
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status in (401, 403):
+                raise ExternalAPIError(
+                    code="COOKIES_EXPIRED",
+                    message="平台登录已过期，请重新登录",
+                ) from exc
+            raise ExternalAPIError(
+                code="PLATFORM_HTTP_ERROR",
+                message=f"课程平台返回 HTTP {status}",
+            ) from exc
+        except ValueError as exc:
+            # json.JSONDecodeError 是 ValueError 子类
+            # cookie 过期后平台返回 302 重定向或 HTML 登录页，resp.json() 解析失败
+            raise ExternalAPIError(
+                code="COOKIES_EXPIRED",
+                message="平台登录已过期，请重新登录",
+            ) from exc
+    return wrapper
+
 
 
 def _client(cookies: dict | None = None) -> httpx.AsyncClient:
+    async def _detect_cookie_expired(response: httpx.Response):
+        """httpx event hook：检测 cookie 过期（302 重定向到登录页 / 401 / 403）。"""
+        if response.status_code in (301, 302, 303, 307, 308):
+            raise ExternalAPIError(
+                code="COOKIES_EXPIRED",
+                message="平台登录已过期，请重新登录",
+            )
+        if response.status_code in (401, 403):
+            raise ExternalAPIError(
+                code="COOKIES_EXPIRED",
+                message="平台登录已过期，请重新登录",
+            )
+
     return httpx.AsyncClient(
         base_url=settings.platform_base_url,
         cookies=cookies,
         timeout=settings.platform_request_timeout,
+        event_hooks={"response": [_detect_cookie_expired]},
     )
 
 
@@ -82,11 +159,31 @@ async def sso_login(username: str, password: str) -> list[dict]:
         try:
             page = await browser.new_page()
             logger.info("[platform] SSO 登录：访问 {}", settings.platform_sso_login_url)
-            await page.goto(settings.platform_sso_login_url, wait_until="domcontentloaded", timeout=30000)
+            try:
+                await page.goto(settings.platform_sso_login_url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as exc:
+                from app.core.exceptions import AppError
+                logger.warning("[platform] SSO 登录：页面加载失败：{}", type(exc).__name__)
+                raise AppError(
+                    code="PLATFORM_UNREACHABLE",
+                    message="课程平台不可访问，请稍后重试",
+                    status_code=502,
+                ) from exc
             logger.info("[platform] SSO 登录：已跳转到 {}", page.url)
 
             # 等待登录表单存在于 DOM（表单容器 visibility:hidden，不能等 visible）
-            await page.wait_for_selector("#loginForm input[name='username']", state="attached", timeout=10000)
+            try:
+                await page.wait_for_selector(
+                    "#loginForm input[name='username']", state="attached", timeout=10000,
+                )
+            except Exception as exc:
+                from app.core.exceptions import AppError
+                logger.warning("[platform] SSO 登录：登录表单未出现：{}", type(exc).__name__)
+                raise AppError(
+                    code="PLATFORM_UNREACHABLE",
+                    message="课程平台不可访问，请稍后重试",
+                    status_code=502,
+                ) from exc
 
             # 从页面提取 SM2 公钥（config.sm2 或内联 ssoConfig JSON）
             public_key = await page.evaluate(
@@ -189,6 +286,11 @@ async def sso_login(username: str, password: str) -> list[dict]:
             await browser.close()
 
 
+def _is_login_page(url: str) -> bool:
+    """检测 URL 是否为 SSO 登录页（cookie 过期后被重定向到这里）。"""
+    return settings.platform_sso_login_url in url
+
+
 async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[dict], int | None]:
     """用已存的 cookies 重新打开浏览器，导航到 VE 课程平台并提取课程列表。
 
@@ -199,6 +301,7 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
     返回 (课程列表, 更新后的完整 cookies, VE 内部用户 ID)。
     """
     from loguru import logger
+    from app.core.exceptions import AppError
 
     try:
         from playwright.async_api import async_playwright
@@ -225,6 +328,14 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                 timeout=15000,
             )
             logger.info("[platform] 同步课程：通过 mis 课程平台入口跳转，当前 URL: {}", page.url)
+
+            # cookie 过期检测：页面被重定向到 SSO 登录页
+            if _is_login_page(page.url):
+                raise AppError(
+                    code="COOKIES_EXPIRED",
+                    message="平台登录已过期，请重新登录",
+                    status_code=401,
+                )
 
             try:
                 await page.wait_for_selector(".courseItem", timeout=10000)
@@ -497,6 +608,14 @@ async def _get_stream_map_via_ui(
                 wait_until="domcontentloaded",
                 timeout=20000,
             )
+            # cookie 过期检测
+            if _is_login_page(page.url):
+                from app.core.exceptions import AppError
+                raise AppError(
+                    code="COOKIES_EXPIRED",
+                    message="平台登录已过期，请重新登录",
+                    status_code=401,
+                )
             try:
                 await page.wait_for_selector(".courseItem", timeout=10000)
             except Exception:
@@ -789,6 +908,7 @@ async def fetch_replays(cookies: list[dict], c_id: int) -> list[dict]:
     return await list_replay_courses(_cookies_to_dict(cookies), c_id)
 
 
+@_handle_platform_errors
 async def list_user_courses(cookies: dict) -> list[dict]:
     """登录后自动获取用户可访问的所有课程列表（含 cId）。
 
@@ -818,7 +938,7 @@ async def list_user_courses(cookies: dict) -> list[dict]:
             "xqCode": m.group(4),
         })
     if not courses:
-        log_dir = Path("storage/logs")
+        log_dir = Path(settings.log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
         (log_dir / "course_platform.html").write_text(html, encoding="utf-8")
         logger.warning(
@@ -828,6 +948,7 @@ async def list_user_courses(cookies: dict) -> list[dict]:
     return courses
 
 
+@_handle_platform_errors
 async def list_replay_courses(cookies: dict, course_id: int) -> list[dict]:
     """API 1：获取课程录像课次列表。
 
@@ -841,6 +962,7 @@ async def list_replay_courses(cookies: dict, course_id: int) -> list[dict]:
         return resp.json().get("courseSchedList", [])
 
 
+@_handle_platform_errors
 async def get_stream_map(cookies: dict, course_sched_id: int, user_id: int) -> dict:
     """API 2：获取三路视频流地址（教师/学生/课件 HLS + RTMP）。
 
@@ -912,6 +1034,7 @@ async def fetch_course_meta(platform_course_id: str | None) -> dict:
     return meta
 
 
+@_handle_platform_errors
 async def list_keypoints(cookies: dict, rp_id: str) -> list[dict]:
     """API 3：获取平台已有知识点（章节标记）。
 
@@ -924,6 +1047,7 @@ async def list_keypoints(cookies: dict, rp_id: str) -> list[dict]:
         return resp.json().get("zsdJson", [])
 
 
+@_handle_platform_errors
 async def get_subtitle_vtt(cookies: dict, rp_id: str) -> str:
     """API 6：获取平台已有 VTT 字幕。
 

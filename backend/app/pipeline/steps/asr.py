@@ -8,7 +8,7 @@ from app.pipeline.errors import StepError
 def run_asr(audio_path: str, task_id: int, progress_callback=None, cancel_check=None) -> list[dict]:
     """ASR 步骤入口。"""
     try:
-        return vad_asr.transcribe(audio_path, progress_callback, cancel_check)
+        return vad_asr.transcribe(audio_path, progress_callback, cancel_check, task_id=task_id)
     except StepError:
         raise
     except Exception as exc:
