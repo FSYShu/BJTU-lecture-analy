@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { syncCourses } from '@/api/courses';
 import { HomeSkeleton } from '@/components/Loading';
@@ -7,6 +7,7 @@ import UploadVideoModal from '@/components/UploadVideoModal';
 import CourseSidebar from '@/components/CourseSidebar';
 import { useAuthStore } from '@/store/auth';
 import { useCourseListStore } from '@/store/courseListData';
+import { useCourseCacheStore, loadCurrentSec } from '@/store/courseCache';
 import { toast } from '@/store/toast';
 
 
@@ -71,6 +72,7 @@ interface ScheduleCell {
   period: number;
   key: string;
   title: string;
+  teacherName: string;
   classRoom: string;
   hasResult: boolean | undefined;
 }
@@ -80,18 +82,30 @@ export default function CourseList() {
   const { courses, allReplays, replayCounts, parsedCounts, loaded, loading, load, refresh } = useCourseListStore();
   const [error] = useState('');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const syncLockRef = useRef(false);
 
   useEffect(() => {
     if (!user) return;
-    load();
     const doSync = !sessionStorage.getItem('coursesSynced');
-    if (doSync) {
+    if (doSync && !syncLockRef.current) {
+      syncLockRef.current = true;
+      // 先同步课程（批量获取+存DB），完成后再 refresh 读 DB
       syncCourses()
         .then(() => {
           sessionStorage.setItem('coursesSynced', '1');
           return refresh();
         })
-        .catch(() => toast.error('同步课程失败'));
+        .catch(() => {
+          // 同步失败时仍尝试从 DB 加载已有数据
+          toast.error('同步课程失败');
+          load();
+        })
+        .finally(() => {
+          syncLockRef.current = false;
+        });
+    } else {
+      // 已同步过：直接从 DB 加载
+      load();
     }
   }, [load, refresh, user]);
 
@@ -115,6 +129,7 @@ export default function CourseList() {
           weekday, period,
           key: r.key,
           title: r.course.title,
+          teacherName: r.course.teacher_name || '',
           classRoom: r.class_room || '',
           hasResult: r.has_result,
         });
@@ -139,6 +154,22 @@ export default function CourseList() {
       .slice(0, 5);
   }, [allReplays]);
 
+  // 从课程详情缓存中读取最近访问的课程（按 fetchedAt 降序）
+  const recentCourseCache = useMemo(() => {
+    const cache = useCourseCacheStore.getState().cache;
+    return Object.entries(cache)
+      .filter(([, v]) => v.course && v.replays.length > 0)
+      .sort((a, b) => b[1].fetchedAt - a[1].fetchedAt)
+      .slice(0, 3)
+      .map(([key, v]) => ({
+        key,
+        title: v.course!.title,
+        replayId: v.selectedReplayId,
+        replayTitle: v.replays.find((r) => r.id === v.selectedReplayId)?.teach_time_str ?? '',
+        currentSec: loadCurrentSec(key),
+      }));
+  }, [useCourseCacheStore.getState().cache]);
+
   if (!user) return <HomeSkeleton animated={false} />;
   if (loading && !loaded) return <HomeSkeleton />;
   if (!loaded) return <HomeSkeleton />;
@@ -146,9 +177,11 @@ export default function CourseList() {
 
   const greeting = user?.user_id || '同学';
   const latestReplay = recentReplays[0];
-  const subtitle = latestReplay
-    ? `上次更新：${latestReplay.course.title}`
-    : '开始探索你的课程回放吧';
+  const subtitle = recentCourseCache.length > 0
+    ? `上次在看：${recentCourseCache[0].title}${recentCourseCache[0].replayTitle ? ` - ${recentCourseCache[0].replayTitle}` : ''}`
+    : latestReplay
+      ? `上次更新：${latestReplay.course.title}`
+      : '开始探索你的课程回放吧';
 
   const todayWeekday = new Date().getDay();
   const activePeriodRows = PERIOD_ROWS
@@ -156,13 +189,13 @@ export default function CourseList() {
   const displayWeekdays = [1, 2, 3, 4, 5, 6, 0];
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="relative h-full overflow-hidden">
       <CourseSidebar
         expanded={sidebarExpanded}
         onExpandedChange={setSidebarExpanded}
         showReplays={false}
       />
-      <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-6">
+      <div className="h-full overflow-y-auto p-6 space-y-6 transition-[margin-left] duration-300" style={{ marginLeft: sidebarExpanded ? '21rem' : '0' }}>
         {/* 欢迎横幅 */}
         <div className="relative rounded-2xl overflow-hidden bg-gradient-to-br from-primary-500 via-primary-600 to-primary-700 p-8">
           <div className="absolute inset-0 backdrop-blur-xl bg-white/10 dark:bg-black/10" />
@@ -189,14 +222,18 @@ export default function CourseList() {
                   </svg>
                   {courses.length} 门课程
                 </span>
-                <span className="text-white/30">|</span>
-                <span className="flex items-center gap-2 text-base">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                    <path d="M10 9l5 3-5 3z" />
-                  </svg>
-                  {totalReplays} 节回放
-                </span>
+                {Object.keys(replayCounts).length > 0 && (
+                  <>
+                    <span className="text-white/30">|</span>
+                    <span className="flex items-center gap-2 text-base">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="2" y="4" width="20" height="16" rx="2" />
+                        <path d="M10 9l5 3-5 3z" />
+                      </svg>
+                      {totalReplays} 节回放
+                    </span>
+                  </>
+                )}
                 {totalParsed > 0 && (
                   <>
                     <span className="text-white/30">|</span>
@@ -210,8 +247,18 @@ export default function CourseList() {
                 )}
               </div>
             </div>
-            <div className="flex flex-col gap-3 shrink-0">
-              {latestReplay && (
+            <div className="flex flex-col gap-2 shrink-0 max-w-[16rem]">
+              {recentCourseCache.length > 0 ? (
+                <Link
+                  to={`/courses/${recentCourseCache[0].key}`}
+                  className="flex items-center gap-2 px-5 py-3 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-base font-medium transition-all hover:scale-105"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                  继续学习
+                </Link>
+              ) : latestReplay ? (
                 <Link
                   to={`/courses/${latestReplay.key}`}
                   className="flex items-center gap-2 px-5 py-3 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-base font-medium transition-all hover:scale-105"
@@ -219,9 +266,9 @@ export default function CourseList() {
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                    <polygon points="5 3 19 12 5 21 5 3" />
                   </svg>
-                  继续学习
+                  开始学习
                 </Link>
-              )}
+              ) : null}
               <UploadVideoModal />
             </div>
           </div>
@@ -248,7 +295,7 @@ export default function CourseList() {
                       {row.label}
                     </div>
                     {displayWeekdays.map((wd) => (
-                      <div key={wd} className="border-b border-gray-100 dark:border-gray-700/50 border-l border-gray-100 dark:border-gray-700/50 h-[72px] animate-pulse bg-gray-50 dark:bg-gray-700/30" />
+                      <div key={wd} className="border-b border-gray-100 dark:border-gray-700/50 border-l border-gray-100 dark:border-gray-700/50 h-[96px] animate-pulse bg-gray-50 dark:bg-gray-700/30" />
                     ))}
                   </div>
                 ))}
@@ -309,6 +356,11 @@ export default function CourseList() {
                           <div className="text-base font-medium text-gray-800 dark:text-gray-100 line-clamp-2">
                             {cell.title}
                           </div>
+                          {cell.teacherName && (
+                            <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                              {cell.teacherName}
+                            </div>
+                          )}
                           <div className="text-sm text-gray-400 dark:text-gray-500">
                             {cell.classRoom}
                           </div>

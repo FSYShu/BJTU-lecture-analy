@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = "Stop"
 $WORK_DIR    = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $COMPOSE_FILE = "docker-compose.yml"
-$HEALTH_URL   = "http://localhost:8000/api/v1/health"
+$HEALTH_URL   = "http://127.0.0.1:8001/api/v1/health"
 $HEALTH_TIMEOUT = 180
 $DB_PATH      = "backend/storage/db/app.db"
 $BACKUP_DIR   = "backend/storage/db/backups"
@@ -145,17 +145,22 @@ if (-not $SkipSetup) {
         }
         Write-Ok "uv $(uv --version 2>&1)"
         $env:UV_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
-        Write-Ok "PyPI 镜像: 清华"
-        Push-Location "$WORK_DIR\backend"
-        uv sync --python 3.12 --frozen --dev
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warn "尝试安装 Python 3.12..."
-            uv python install 3.12
+        $venvPath = Join-Path $WORK_DIR "backend\.venv"
+        if (Test-Path (Join-Path $venvPath "Scripts\python.exe")) {
+            Write-Ok "后端依赖已安装（.venv 存在）"
+        } else {
+            Write-Ok "PyPI 镜像: 清华"
+            Push-Location "$WORK_DIR\backend"
             uv sync --python 3.12 --frozen --dev
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warn "尝试安装 Python 3.12..."
+                uv python install 3.12
+                uv sync --python 3.12 --frozen --dev
+            }
+            if ($LASTEXITCODE -ne 0) { Write-Err "后端依赖安装失败"; Pop-Location; exit 1 }
+            Pop-Location
+            Write-Ok "后端依赖已安装（Python 3.12）"
         }
-        if ($LASTEXITCODE -ne 0) { Write-Err "后端依赖安装失败"; Pop-Location; exit 1 }
-        Pop-Location
-        Write-Ok "后端依赖已安装（Python 3.12）"
 
         Write-Step "3/6" "检查 Node.js 20+ + 前端依赖..."
         $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
@@ -191,10 +196,20 @@ if (-not $SkipSetup) {
         }
 
         Write-Step "5/6" "安装 Playwright Chromium..."
-        Push-Location "$WORK_DIR\backend"
-        uv run playwright install chromium
-        Pop-Location
-        Write-Ok "Playwright Chromium 已安装"
+        $pwCache = Join-Path $env:USERPROFILE "AppData\Local\ms-playwright"
+        $pwInstalled = $false
+        if (Test-Path $pwCache) {
+            $chromiumDirs = Get-ChildItem $pwCache -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "chromium-*" }
+            if ($chromiumDirs) { $pwInstalled = $true }
+        }
+        if ($pwInstalled) {
+            Write-Ok "Playwright Chromium 已安装"
+        } else {
+            Push-Location "$WORK_DIR\backend"
+            .venv\Scripts\python.exe -m playwright install chromium
+            Pop-Location
+            Write-Ok "Playwright Chromium 已安装"
+        }
     }
 
     # ---- 公共：配置 .env + API Key ----
@@ -277,7 +292,7 @@ if ($Docker) {
     Write-Host ""
     if ($healthy) {
         Write-Host "`n  ✅ 部署成功！" -ForegroundColor Green
-        Write-Host "  后端: http://localhost:8000/api/v1  前端: http://localhost:3000" -ForegroundColor Green
+        Write-Host "  后端: http://localhost:8001/api/v1  前端: http://localhost:3000" -ForegroundColor Green
         docker image prune -f 2>$null | Out-Null
     } else {
         Write-Host "`n  ❌ 健康检查超时！" -ForegroundColor Red
@@ -295,15 +310,31 @@ if ($Docker) {
 
     $backendLog = Join-Path $logDir "backend.log"
     $frontendLog = Join-Path $logDir "frontend.log"
-    if (Test-Path $backendLog) { Clear-Content $backendLog }
-    if (Test-Path $frontendLog) { Clear-Content $frontendLog }
+    # 先清理可能残留的旧进程（避免日志文件被占用）
+    Get-Process -Name "python","uv","node" -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -like "*$WORK_DIR*"
+    } | Stop-Process -Force -ErrorAction SilentlyContinue
+
+    if (Test-Path $backendLog) { Clear-Content $backendLog -ErrorAction SilentlyContinue }
+    if (Test-Path $frontendLog) { Clear-Content $frontendLog -ErrorAction SilentlyContinue }
 
     Write-Step "1/3" "启动后端（后台静默）..."
     $env:PYTHONIOENCODING = "utf-8"
-    $backendProc = Start-Process -FilePath "uv" -ArgumentList "run", "python", "run.py" `
+    # Windows 需要 ProactorEventLoop（Playwright async API 依赖），不能直接用 uvicorn --reload
+    $pyFile = Join-Path $env:TEMP "bjtu_run_backend.py"
+    @"
+import asyncio, sys
+if sys.platform == 'win32':
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+import uvicorn
+uvicorn.run('app.main:app', host='127.0.0.1', port=8001, reload=False)
+"@ | Set-Content $pyFile -Encoding UTF8
+    $backendPython = Join-Path $backendDir ".venv\Scripts\python.exe"
+    if (-not (Test-Path $backendPython)) { $backendPython = "python" }
+    $backendProc = Start-Process -FilePath $backendPython -ArgumentList $pyFile `
         -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $backendLog -RedirectStandardError "$backendLog.err"
-    Write-Ok "后端 PID=$($backendProc.Id) (http://localhost:8000)"
+    Write-Ok "后端 PID=$($backendProc.Id) (http://localhost:8001)"
 
     Write-Step "2/3" "启动前端（后台静默）..."
     $env:NO_COLOR = "1"
@@ -320,18 +351,23 @@ if ($Docker) {
 
     Write-Host ""
     Write-Host "  等待后端就绪..." -NoNewline
-    $deadline = (Get-Date).AddSeconds(60)
+    $deadline = (Get-Date).AddSeconds(30)
     $ready = $false
     while ((Get-Date) -lt $deadline) {
-        try { Invoke-RestMethod -Uri $HEALTH_URL -TimeoutSec 3 -ErrorAction Stop | Out-Null; $ready = $true; break }
-        catch { Start-Sleep 2; Write-Host -NoNewline "." }
+        try {
+            $tcp = New-Object System.Net.Sockets.TcpClient
+            $tcp.Connect("127.0.0.1", 8001)
+            $tcp.Close()
+            $ready = $true; break
+        } catch {}
+        Start-Sleep 2; Write-Host -NoNewline "."
     }
     Write-Host ""
 
     Write-Host "============================================================" -ForegroundColor Green
     if ($ready) { Write-Host "  ✅ 后端已就绪！" -ForegroundColor Green }
     else { Write-Host "  ! 后端仍在启动中" -ForegroundColor Yellow }
-    Write-Host "  后端 API: http://localhost:8000/api/v1   (文档 /docs)" -ForegroundColor Green
+    Write-Host "  后端 API: http://localhost:8001/api/v1   (文档 /docs)" -ForegroundColor Green
     Write-Host "  前端页面: http://localhost:5173" -ForegroundColor Green
     Write-Host "  数据库管理: http://localhost:8080" -ForegroundColor Green
     Write-Host "  日志: $backendLog / $frontendLog" -ForegroundColor DarkGray
@@ -370,6 +406,7 @@ if ($Docker) {
         taskkill /PID $backendProc.Id /T /F 2>$null
         taskkill /PID $frontendProc.Id /T /F 2>$null
         taskkill /PID $dbWebProc.Id /T /F 2>$null
+        Remove-Item $pyFile -ErrorAction SilentlyContinue
         Write-Ok "服务已停止"
     }
 }

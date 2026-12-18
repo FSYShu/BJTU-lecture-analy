@@ -1,4 +1,5 @@
 import type { Task } from '@/types';
+import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 
 interface TaskStatusProps {
   task?: Task;
@@ -37,7 +38,7 @@ export default function TaskStatus({ task, onRetry }: TaskStatusProps) {
         <div className={`h-2 rounded-full transition-all ${c.bar}`} style={{ width: `${task.progress}%` }} />
       </div>
       {task.status === 'failed' && task.error_message && (
-        <div className="mt-2 text-sm text-danger-600 dark:text-danger-500">{task.error_message}</div>
+        <div className="mt-2 text-sm text-danger-600 dark:text-danger-500">{getFriendlyErrorMessage(task)}</div>
       )}
     </div>
   );

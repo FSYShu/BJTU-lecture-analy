@@ -1,7 +1,10 @@
 import { client } from './client';
 import type { Course, Replay, Task } from '@/types';
 
-export const courseKey = (c: Course) => `${c.course_num}-${c.fz_id}`;
+export const courseKey = (c: Course) => {
+  if (c.course_num && c.fz_id) return `${c.course_num}-${c.fz_id}`;
+  return String(c.id);
+};
 
 export const listCourses = () => client.get<Course[]>('/courses').then((r) => r.data);
 export const getCourse = (key: string) => client.get<Course>(`/courses/${key}`).then((r) => r.data);
@@ -15,8 +18,8 @@ export const fetchReplayStream = (key: string, replayId: number) =>
   client.post<{ video_url: string }>(`/platform/courses/${key}/replays/${replayId}/stream`, {}, { timeout: 120000 }).then((r) => r.data);
 export const syncCourses = () =>
   client.post<{ synced: number; total: number }>('/platform/sync-courses').then((r) => r.data);
-export const fetchReplays = (key: string) =>
-  client.get<Replay[]>(`/platform/courses/${key}/replays`).then((r) => r.data);
+export const fetchReplays = (key: string, force = false) =>
+  client.get<Replay[]>(`/platform/courses/${key}/replays`, { params: { force } }).then((r) => r.data);
 export const uploadVideo = (title: string, file: File, teacherName?: string) => {
   const form = new FormData();
   form.append('title', title);

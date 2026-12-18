@@ -1,7 +1,7 @@
 """课程相关 schema。"""
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CourseOut(BaseModel):
@@ -20,6 +20,6 @@ class CourseOut(BaseModel):
 
 
 class CourseImportIn(BaseModel):
-    title: str
-    video_url: str
+    title: str = Field(min_length=1)
+    video_url: str = Field(min_length=1)
     teacher_name: str | None = None

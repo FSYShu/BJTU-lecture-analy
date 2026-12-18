@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useTaskStore } from '@/store/task';
 import { useCourseListStore } from '@/store/courseListData';
 import { cancelTask, listActiveTasks, retryTask } from '@/api/tasks';
+import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 import type { Task } from '@/types';
 
 const ACTIVE_STATUSES = new Set([
@@ -21,16 +22,25 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const LLM_STEP_LABEL: Record<string, string> = {
-  keypoints: '生成重点',
-  summary: '生成总结',
-  mindmap: '生成导图',
+  running: '并行解析中',
+  keypoints: '重点',
+  summary: '总结',
+  mindmap: '导图',
 };
 
 function getStepLabel(status: string, currentStep?: string): string {
   if (status === 'llm_running' && currentStep) {
     const parts = currentStep.split('|');
-    if (parts[0] === 'llm' && parts[1] && LLM_STEP_LABEL[parts[1]]) {
-      return LLM_STEP_LABEL[parts[1]];
+    if (parts[0] === 'llm') {
+      if (parts.length >= 4 && parts[2] === 'done' && LLM_STEP_LABEL[parts[1]]) {
+        return `${STATUS_LABEL[status]} · ${parts[3]} · ${LLM_STEP_LABEL[parts[1]]}已完成`;
+      }
+      if (parts.length >= 4 && parts[2] === 'running' && LLM_STEP_LABEL[parts[1]]) {
+        return `${STATUS_LABEL[status]} · ${parts[3]} · ${LLM_STEP_LABEL[parts[1]]}`;
+      }
+      if (parts[1] === 'running') {
+        return `${STATUS_LABEL[status]} · 0/3`;
+      }
     }
   }
   return STATUS_LABEL[status] || status;
@@ -60,13 +70,36 @@ function formatTeachTime(raw?: string | null): string {
   return raw;
 }
 
-function taskLabel(task: Task): string {
-  const date = formatTeachTime(task.teach_time_str);
-  if (task.course_title && date) return `${task.course_title} · ${date}`;
-  if (task.course_title) return task.course_title;
+function useTaskLabel() {
+  const courses = useCourseListStore((s) => s.courses);
+  const allReplays = useCourseListStore((s) => s.allReplays);
+
+  const courseById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const c of courses) map.set(c.id, c.title);
+    return map;
+  }, [courses]);
+
+  const replayByLectureId = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const r of allReplays) {
+      if (r.lecture_id) {
+        const raw = r.teach_time_str || r.class_begin_time || '';
+        if (raw) map.set(r.lecture_id, raw);
+      }
+    }
+    return map;
+  }, [allReplays]);
+
+  return useCallback((task: Task): string => {
+    const title = task.course_title || courseById.get(task.course_id) || '';
+    const dateRaw = task.teach_time_str || (task.lecture_id ? replayByLectureId.get(task.lecture_id) : '') || '';
+    const date = formatTeachTime(dateRaw);
+    if (title && date) return `${title} · ${date}`;
+    if (title) return title;
   if (date) return date;
-  if (task.lecture_id) return `课次 #${task.lecture_id}`;
   return `课程 #${task.course_id}`;
+  }, [courseById, replayByLectureId]);
 }
 
 function TaskItem({ item, url, onCancel, cancellingId }: {
@@ -75,17 +108,19 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
   onCancel: (id: number) => void;
   cancellingId: number | null;
 }) {
+  const taskLabel = useTaskLabel();
   const itemActive = ACTIVE_STATUSES.has(item.status);
   const itemDetail = parseStepDetail(item.current_step);
+  const label = taskLabel(item);
   const inner = (
     <div className="flex items-start gap-2">
       <div className="flex-1 min-w-0 space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span
             className="font-medium text-gray-700 dark:text-gray-200 truncate"
-            title={taskLabel(item)}
+            title={label}
           >
-            {taskLabel(item)}
+            {label}
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="text-gray-400 dark:text-gray-500">
@@ -145,15 +180,17 @@ function QueuedTaskItem({ item, url, onCancel, cancellingId }: {
   onCancel: (id: number) => void;
   cancellingId: number | null;
 }) {
+  const taskLabel = useTaskLabel();
+  const label = taskLabel(item);
   const inner = (
     <div className="flex items-center gap-2">
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span
             className="font-medium text-gray-700 dark:text-gray-200 truncate"
-            title={taskLabel(item)}
+            title={label}
           >
-            {taskLabel(item)}
+            {label}
           </span>
           <span className="shrink-0 text-gray-400 dark:text-gray-500">
             {item.queue_position != null && item.queue_position > 0
@@ -197,21 +234,23 @@ function FailedTaskItem({ item, url, onRemove, onRetry, retryingId }: {
   onRetry: (id: number) => void;
   retryingId: number | null;
 }) {
+  const taskLabel = useTaskLabel();
+  const label = taskLabel(item);
   const inner = (
-    <div className="flex items-start gap-2">
+    <div className="flex items-center gap-2">
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span
             className="font-medium text-gray-700 dark:text-gray-200 truncate"
-            title={taskLabel(item)}
+            title={label}
           >
-            {taskLabel(item)}
+            {label}
           </span>
           <span className="shrink-0 text-danger-600 dark:text-danger-400">解析失败</span>
         </div>
         {item.error_message && (
           <div className="text-xs text-danger-600 dark:text-danger-500 mt-0.5 break-words">
-            {item.error_message}
+            {getFriendlyErrorMessage(item)}
           </div>
         )}
       </div>
@@ -227,8 +266,10 @@ function FailedTaskItem({ item, url, onRemove, onRetry, retryingId }: {
           </svg>
         ) : (
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-            <path d="M21 3v5h-5" />
+            <path d="M21 2v6h-6" />
+            <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+            <path d="M3 22v-6h6" />
+            <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
           </svg>
         )}
       </button>
@@ -260,14 +301,16 @@ function CompletedTaskItem({ item, url }: {
   item: Task;
   url: string | null;
 }) {
+  const taskLabel = useTaskLabel();
+  const label = taskLabel(item);
   const inner = (
     <>
       <div className="flex items-center justify-between gap-2 text-xs">
         <span
           className="font-medium text-gray-700 dark:text-gray-200 truncate"
-          title={taskLabel(item)}
+          title={label}
         >
-          {taskLabel(item)}
+          {label}
         </span>
       </div>
     </>
@@ -289,6 +332,7 @@ const SECTION_TITLE_CLASS = "font-semibold text-gray-800 dark:text-gray-100";
 const EMPTY_TEXT_CLASS = "text-center text-gray-400 dark:text-gray-500 text-xs py-3";
 
 export default function TaskBadge() {
+  const taskLabel = useTaskLabel();
   const task = useTaskStore((s) => s.task);
   const setTask = useTaskStore((s) => s.setTask);
   const activeTasks = useTaskStore((s) => s.activeTasks);
@@ -305,8 +349,9 @@ export default function TaskBadge() {
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const dismissTimer = useRef<number | undefined>(undefined);
   const prevTaskRef = useRef<Task | null>(null);
+  const prevActiveIdsRef = useRef<Set<number>>(new Set());
 
-  const { allReplays } = useCourseListStore();
+  const { allReplays, refresh: refreshCourseList } = useCourseListStore();
 
   const replayByLectureId = useMemo(() => {
     const map = new Map<number, { id: number; key: string }>();
@@ -340,10 +385,21 @@ export default function TaskBadge() {
       const wasActive = prev != null && ACTIVE_STATUSES.has(prev.status) && prev.id === task.id;
       if (wasActive) {
         addCompletedTask(task);
+        refreshCourseList();
       }
     }
     prevTaskRef.current = task;
-  }, [task, addCompletedTask]);
+  }, [task, addCompletedTask, refreshCourseList]);
+
+  useEffect(() => {
+    const prevIds = prevActiveIdsRef.current;
+    const currentIds = new Set(activeTasks.map((t) => t.id));
+    const completedIds = [...prevIds].filter((id) => !currentIds.has(id));
+    if (completedIds.length > 0 && prevIds.size > 0) {
+      refreshCourseList();
+    }
+    prevActiveIdsRef.current = currentIds;
+  }, [activeTasks, refreshCourseList]);
 
   useEffect(() => {
     if (task?.status === 'succeeded') {
@@ -446,9 +502,9 @@ export default function TaskBadge() {
             </svg>
           ) : `${ringProgress}`}
         </span>
-        {(allActives.length > 0 || failedTasks.length > 0) && (
+        {queuedTasks.length > 0 && (
           <span className="absolute -top-0.5 -right-0.5 text-[8px] font-bold bg-amber-500 text-white rounded-full w-3.5 h-3.5 flex items-center justify-center">
-            {allActives.length + failedTasks.length}
+            {queuedTasks.length}
           </span>
         )}
       </button>
@@ -457,7 +513,7 @@ export default function TaskBadge() {
           <div className="w-96 max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-lg p-4 space-y-3">
             <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
             <div className="text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-700/30 rounded-lg px-3 py-2">
-              解析大约需要 10-20 分钟，完成后结果将自动展示
+              解析大约需要 10-30 分钟，完成后结果将自动展示
             </div>
             <div className="space-y-2">
               <div className="text-xs">

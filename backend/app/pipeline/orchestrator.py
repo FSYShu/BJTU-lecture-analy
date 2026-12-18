@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
@@ -239,15 +240,31 @@ def _check_cancelled(db: Session, task_id: int) -> None:
         )
 
 
+def _validate_audio(path: Path) -> bool:
+    """用 ffprobe 校验音频文件是否完整（可读取时长）。"""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=15,
+        )
+        return result.returncode == 0 and float(result.stdout.strip()) > 0
+    except Exception:
+        return False
+
+
 def _reuse_cached(path: str | None) -> str | None:
-    """缓存文件仍存在则复用，跳过下载/音频提取（docs/05:115）。"""
+    """缓存文件仍存在且完整则复用，跳过下载/音频提取（docs/05:115）。"""
     if not path:
         return None
     candidate = Path(path)
     try:
         if candidate.is_file() and candidate.stat().st_size > 0:
-            logger.info("[pipeline] 复用缓存文件：{}", candidate)
-            return str(candidate)
+            if _validate_audio(candidate):
+                logger.info("[pipeline] 复用缓存文件：{}", candidate)
+                return str(candidate)
+            logger.warning("[pipeline] 缓存文件不完整，删除并重新下载：{}", candidate)
+            candidate.unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("[pipeline] 缓存文件不可用（{}），重新生成", exc)
     return None
@@ -258,8 +275,11 @@ def _find_audio_by_replay_id(replay_id: str) -> str | None:
     candidate = Path(settings.audio_cache_dir) / f"{replay_id}.flac"
     try:
         if candidate.is_file() and candidate.stat().st_size > 0:
-            logger.info("[pipeline] 复用 replay_id 音频文件：{}", candidate)
-            return str(candidate)
+            if _validate_audio(candidate):
+                logger.info("[pipeline] 复用 replay_id 音频文件：{}", candidate)
+                return str(candidate)
+            logger.warning("[pipeline] replay_id 音频文件不完整，删除并重新下载：{}", candidate)
+            candidate.unlink(missing_ok=True)
     except OSError:
         pass
     return None
