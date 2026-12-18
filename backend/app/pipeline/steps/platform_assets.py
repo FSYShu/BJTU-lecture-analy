@@ -180,7 +180,7 @@ def _infer_category(title: str) -> str:
     for category, keywords in _CATEGORY_KEYWORDS:
         if any(keyword in title for keyword in keywords):
             return category
-    return "concept" if "concept" in KEYPOINT_CATEGORIES else "concept"
+    return "concept"
 
 
 # --------------------------------------------------------------------------- #

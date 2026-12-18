@@ -38,7 +38,7 @@ export const useTaskStore = create<TaskState>()(
     {
       name: 'task-store',
       storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({ completedTasks: s.completedTasks, autoParse: s.autoParse }),
+      partialize: (s) => ({ activeTasks: s.activeTasks, completedTasks: s.completedTasks, autoParse: s.autoParse }),
     },
   ),
 );

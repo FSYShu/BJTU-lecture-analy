@@ -11,6 +11,7 @@
 每个用例 docstring 标注用例编号（TC-XXX-nn），与测试报告一一对应。
 """
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -22,6 +23,7 @@ from app.api.v1 import platform as platform_api
 from app.api.v1 import tasks as tasks_api
 from app.config import settings
 from app.core.exceptions import ExternalAPIError
+from app.core.security import create_access_token
 from app.db.models import (
     Course,
     Keypoint,
@@ -43,18 +45,18 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _login(client, username: str, password: str) -> str:
-    resp = client.post(f"{BASE}/auth/login", json={"username": username, "password": password})
-    assert resp.status_code == 200, resp.text
-    return resp.json()["access_token"]
+def _login(db: Session, user_id: str) -> str:
+    """直接用 create_access_token 生成 token（密码登录已移除，SSO 登录由 TestPlatform 覆盖）。"""
+    user = db.get(User, user_id)
+    return create_access_token(user.user_id, {"role": user.role})
 
 
 def _teacher(db: Session, username: str = "teacher1") -> User:
-    return create_user(db, username, "pw123456", role="teacher", display_name="教师")
+    return create_user(db, username, role="teacher")
 
 
 def _student(db: Session, username: str = "student1") -> User:
-    return create_user(db, username, "pw123456", role="student", display_name="学生")
+    return create_user(db, username, role="student")
 
 
 def _make_course(db: Session, **over) -> Course:
@@ -91,7 +93,7 @@ def _platform_course(db: Session, **over) -> Course:
 
 
 def _make_lecture(db: Session, course_id: int, replay_id: str = "9001", **over) -> Lecture:
-    data = {"course_id": course_id, "platform_replay_id": replay_id}
+    data = {"course_id": course_id, "platform_replay_id": replay_id, "video_url": "http://x/v.m3u8"}
     data.update(over)
     lecture = Lecture(**data)
     db.add(lecture)
@@ -110,7 +112,7 @@ def _make_task(db: Session, course_id: int, status: str = "queued", **over) -> P
     return task
 
 
-def _grant(db: Session, course_id: int, user_id: int, granted_by: int):
+def _grant(db: Session, course_id: int, user_id: str, granted_by: str):
     return authorization_service.grant(db, course_id, user_id, granted_by)
 
 
@@ -134,56 +136,13 @@ class TestHealth:
 
 
 class TestAuth:
-    def test_login_success(self, client, db):
-        """TC-A-01 有效用户名+密码登录成功，返回 token 与用户信息。"""
-        _teacher(db)
-        resp = client.post(f"{BASE}/auth/login", json={"username": "teacher1", "password": "pw123456"})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["token_type"] == "bearer"
-        assert body["access_token"]
-        assert body["user"]["role"] == "teacher"
-
-    def test_login_wrong_password(self, client, db):
-        """TC-A-02 密码错误返回 401。"""
-        _teacher(db)
-        resp = client.post(f"{BASE}/auth/login", json={"username": "teacher1", "password": "bad"})
-        assert resp.status_code == 401
-        assert resp.json()["code"] == "UNAUTHORIZED"
-
-    def test_login_unknown_user(self, client):
-        """TC-A-03 用户不存在返回 401，且提示与密码错误一致（防枚举）。"""
-        resp = client.post(f"{BASE}/auth/login", json={"username": "ghost", "password": "x"})
-        assert resp.status_code == 401
-        assert "用户名或密码错误" in resp.json()["message"]
-
-    def test_login_missing_password(self, client):
-        """TC-A-04 缺少 password 字段返回 422。"""
-        resp = client.post(f"{BASE}/auth/login", json={"username": "teacher1"})
-        assert resp.status_code == 422
-
-    def test_login_missing_username(self, client):
-        """TC-A-05 缺少 username 字段返回 422。"""
-        resp = client.post(f"{BASE}/auth/login", json={"password": "x"})
-        assert resp.status_code == 422
-
-    def test_login_empty_credentials(self, client):
-        """TC-A-06 空字符串用户名/密码（边界：长度 0）返回 401。"""
-        resp = client.post(f"{BASE}/auth/login", json={"username": "", "password": ""})
-        assert resp.status_code == 401
-
-    def test_login_empty_body(self, client):
-        """TC-A-07 空请求体返回 422。"""
-        resp = client.post(f"{BASE}/auth/login", json={})
-        assert resp.status_code == 422
-
     def test_me_valid_token(self, client, db):
         """TC-A-08 有效 token 访问 /me 返回当前用户。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/auth/me", headers=_headers(token))
         assert resp.status_code == 200
-        assert resp.json()["username"] == "teacher1"
+        assert resp.json()["user_id"] == "teacher1"
 
     def test_me_no_token(self, client):
         """TC-A-09 无 Authorization 头返回 401。"""
@@ -198,7 +157,7 @@ class TestAuth:
     def test_me_tampered_token(self, client, db):
         """TC-A-11 篡改签名后的 token 返回 401。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/auth/me", headers=_headers(token[:-2] + "xx"))
         assert resp.status_code == 401
 
@@ -207,7 +166,7 @@ class TestAuth:
         user = _teacher(db)
         token = jose_jwt.encode(
             {
-                "sub": str(user.id),
+                "sub": user.user_id,
                 "role": user.role,
                 "iat": datetime.now(timezone.utc) - timedelta(hours=9),
                 "exp": datetime.now(timezone.utc) - timedelta(seconds=1),
@@ -221,7 +180,7 @@ class TestAuth:
     def test_me_disabled_user(self, client, db):
         """TC-A-13 已禁用用户持有效 token 仍返回 401。"""
         user = _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         user.is_active = False
         db.commit()
         resp = client.get(f"{BASE}/auth/me", headers=_headers(token))
@@ -231,7 +190,7 @@ class TestAuth:
         """TC-A-14 token sub 指向不存在用户返回 401。"""
         _teacher(db)
         token = jose_jwt.encode(
-            {"sub": "99999", "role": "teacher", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            {"sub": "nonexistent", "role": "teacher", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
             settings.secret_key,
             algorithm=settings.jwt_algorithm,
         )
@@ -250,7 +209,7 @@ class TestCourses:
         _teacher(db)
         _make_course(db)
         _make_course(db, title="高等数学")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/courses", headers=_headers(token))
         assert resp.status_code == 200
         assert len(resp.json()) == 2
@@ -259,7 +218,7 @@ class TestCourses:
         """TC-C-02 学生无授权时课程列表为空。"""
         _student(db)
         _make_course(db)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/courses", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json() == []
@@ -269,8 +228,8 @@ class TestCourses:
         teacher = _teacher(db)
         student = _student(db)
         course = _make_course(db)
-        _grant(db, course.id, student.id, teacher.id)
-        token = _login(client, "student1", "pw123456")
+        _grant(db, course.id, student.user_id, teacher.user_id)
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/courses", headers=_headers(token))
         assert resp.status_code == 200
         assert [c["id"] for c in resp.json()] == [course.id]
@@ -280,9 +239,9 @@ class TestCourses:
         teacher = _teacher(db)
         student = _student(db)
         course = _make_course(db)
-        auth = _grant(db, course.id, student.id, teacher.id)
+        auth = _grant(db, course.id, student.user_id, teacher.user_id)
         authorization_service.revoke(db, auth.id)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/courses", headers=_headers(token))
         assert resp.json() == []
 
@@ -296,7 +255,7 @@ class TestCourses:
         """TC-C-07 合法 course_key（课程号-课序号后两位）查询成功。"""
         _teacher(db)
         course = _platform_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/courses/M1001-01", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["id"] == course.id
@@ -304,14 +263,14 @@ class TestCourses:
     def test_get_course_key_not_found(self, client, db):
         """TC-C-08 不存在的 course_key 返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/courses/M9999-99", headers=_headers(token))
         assert resp.status_code == 404
 
     def test_get_course_key_without_dash(self, client, db):
         """TC-C-09 course_key 无连字符（格式边界）返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/courses/M1001", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -319,7 +278,7 @@ class TestCourses:
         """TC-C-10 手工导入课程无 course_num/fz_id，按 key 查询返回 404。"""
         _teacher(db)
         _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/courses/M1001-01", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -328,14 +287,14 @@ class TestCourses:
         _teacher(db)
         _student(db)
         _platform_course(db)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/courses/M1001-01", headers=_headers(token))
         assert resp.status_code == 404
 
     def test_import_course_success(self, client, db):
         """TC-C-12 教师手工导入课程成功，source=manual。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(
             f"{BASE}/courses/import",
             json={"title": "计算机网络", "video_url": "http://example.com/cn.mp4"},
@@ -348,21 +307,21 @@ class TestCourses:
     def test_import_course_missing_title(self, client, db):
         """TC-C-13 缺少必填 title 返回 422。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/import", json={"video_url": "http://x/v.mp4"}, headers=_headers(token))
         assert resp.status_code == 422
 
     def test_import_course_missing_video_url(self, client, db):
         """TC-C-14 缺少必填 video_url 返回 422。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/import", json={"title": "x"}, headers=_headers(token))
         assert resp.status_code == 422
 
     def test_import_course_empty_title(self, client, db):
         """TC-C-15 空字符串 title（边界：长度 0）应返回 422。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(
             f"{BASE}/courses/import", json={"title": "", "video_url": "http://x/v.mp4"}, headers=_headers(token)
         )
@@ -381,7 +340,7 @@ class TestCourses:
         _stub_worker(monkeypatch)
         _teacher(db)
         _platform_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code == 400
         assert resp.json()["code"] == "AI_CREDENTIALS_MISSING"
@@ -392,7 +351,7 @@ class TestCourses:
         _stub_worker(monkeypatch)
         _teacher(db)
         course = _platform_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code == 400
         assert resp.json()["code"] == "VIDEO_URL_MISSING"
@@ -404,7 +363,7 @@ class TestCourses:
         _teacher(db)
         course = _platform_course(db)
         _make_lecture(db, course.id, video_url="http://x/v.mp4")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code == 201
         assert resp.json()["status"] == "queued"
@@ -414,7 +373,7 @@ class TestCourses:
         _enable_ai(monkeypatch)
         _stub_worker(monkeypatch)
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/M9999-99/parse", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -425,7 +384,7 @@ class TestCourses:
         _teacher(db)
         _student(db)
         _platform_course(db)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.post(f"{BASE}/courses/M1001-01/parse", headers=_headers(token))
         assert resp.status_code in (403, 404)
 
@@ -436,7 +395,7 @@ class TestTasks:
         _teacher(db)
         course = _make_course(db)
         task = _make_task(db, course.id, status="asr_running", progress=45)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/{task.id}", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["status"] == "asr_running"
@@ -445,21 +404,21 @@ class TestTasks:
     def test_get_task_not_found(self, client, db):
         """TC-T-02 任务不存在返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/99999", headers=_headers(token))
         assert resp.status_code == 404
 
     def test_get_task_id_zero(self, client, db):
         """TC-T-03 task_id=0（边界）返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/0", headers=_headers(token))
         assert resp.status_code == 404
 
     def test_get_task_id_non_numeric(self, client, db):
         """TC-T-04 task_id 非数字返回 422。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/abc", headers=_headers(token))
         assert resp.status_code == 422
 
@@ -469,7 +428,7 @@ class TestTasks:
         course = _make_course(db)
         _make_task(db, course.id, status="failed")
         t2 = _make_task(db, course.id, status="succeeded")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/latest", params={"course_id": course.id}, headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["id"] == t2.id
@@ -478,14 +437,14 @@ class TestTasks:
         """TC-T-06 课程无任务时查询最新任务返回 404。"""
         _teacher(db)
         course = _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/latest", params={"course_id": course.id}, headers=_headers(token))
         assert resp.status_code == 404
 
     def test_latest_task_no_params(self, client, db):
         """TC-T-07 不传 lecture_id/course_id（边界）返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/latest", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -495,8 +454,9 @@ class TestTasks:
         _stub_worker(monkeypatch)
         _teacher(db)
         course = _make_course(db)
-        task = _make_task(db, course.id, status="failed", audio_cache_path="/a.flac")
-        token = _login(client, "teacher1", "pw123456")
+        lecture = _make_lecture(db, course.id)
+        task = _make_task(db, course.id, status="failed", audio_cache_path="/a.flac", lecture_id=lecture.id)
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/{task.id}/retry", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()
@@ -512,8 +472,9 @@ class TestTasks:
         _stub_worker(monkeypatch)
         _teacher(db)
         course = _make_course(db)
-        task = _make_task(db, course.id, status="succeeded")
-        token = _login(client, "teacher1", "pw123456")
+        lecture = _make_lecture(db, course.id)
+        task = _make_task(db, course.id, status="succeeded", lecture_id=lecture.id)
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/{task.id}/retry", headers=_headers(token))
         assert resp.status_code == 422
         assert resp.json()["code"] == "TASK_NOT_RETRYABLE"
@@ -524,15 +485,18 @@ class TestTasks:
         _stub_worker(monkeypatch)
         _teacher(db)
         course = _make_course(db)
-        task = _make_task(db, course.id, status="queued")
-        token = _login(client, "teacher1", "pw123456")
+        lecture = _make_lecture(db, course.id)
+        task = _make_task(db, course.id, status="queued", lecture_id=lecture.id)
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/{task.id}/retry", headers=_headers(token))
         assert resp.status_code == 422
+        assert resp.json()["code"] == "TASK_NOT_RETRYABLE"
+
 
     def test_retry_not_found(self, client, db):
         """TC-T-11 重试不存在任务返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/99999/retry", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -541,7 +505,7 @@ class TestTasks:
         _teacher(db)
         course = _make_course(db)
         task = _make_task(db, course.id, status="queued")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/{task.id}/cancel", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()
@@ -553,7 +517,7 @@ class TestTasks:
         _teacher(db)
         course = _make_course(db)
         task = _make_task(db, course.id, status="succeeded")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/{task.id}/cancel", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["status"] == "succeeded"
@@ -563,7 +527,7 @@ class TestTasks:
         _teacher(db)
         course = _make_course(db)
         task = _make_task(db, course.id, status="failed", error_code="ASR_FAIL")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/{task.id}/cancel", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["error_code"] == "ASR_FAIL"
@@ -571,7 +535,7 @@ class TestTasks:
     def test_cancel_not_found(self, client, db):
         """TC-T-15 取消不存在任务返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/tasks/99999/cancel", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -581,7 +545,7 @@ class TestTasks:
         _student(db)
         course = _make_course(db)
         task = _make_task(db, course.id)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/tasks/{task.id}", headers=_headers(token))
         assert resp.status_code in (403, 404)
 
@@ -591,7 +555,7 @@ class TestTasks:
         _student(db)
         course = _make_course(db)
         task = _make_task(db, course.id, status="queued")
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.post(f"{BASE}/tasks/{task.id}/cancel", headers=_headers(token))
         assert resp.status_code in (403, 404)
         db.refresh(task)
@@ -600,22 +564,23 @@ class TestTasks:
     def test_stream_task_not_found(self, client, db):
         """TC-T-18 SSE 订阅不存在任务返回 404（而非 200+error 帧）。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/tasks/99999/stream", headers=_headers(token))
         assert resp.status_code == 404
 
 
 class TestResults:
-    def _seed_results(self, db, course_id: int, lecture_id: int, task_id: int):
+    def _seed_results(self, db, course_id: int, lecture_id: int, task_id: int, user_id: str):
         db.add_all([
             Transcript(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=0,
                        text="今天我们讲操作系统", start_sec=0.0, end_sec=3.5),
             Transcript(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=1,
                        text="第一章进程管理", start_sec=3.5, end_sec=8.0),
-            Keypoint(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=0,
-                     title="进程与线程", category="concept", timestamp_sec=120.0),
-            Summary(task_id=task_id, course_id=course_id, lecture_id=lecture_id, overview="本讲概述"),
-            Mindmap(task_id=task_id, course_id=course_id, lecture_id=lecture_id,
+            Keypoint(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
+                     seq_index=0, title="进程与线程", category="concept", timestamp_sec=120.0),
+            Summary(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
+                    overview="本讲概述"),
+            Mindmap(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
                     root_topic="操作系统", nodes="[]"),
         ])
         db.commit()
@@ -625,7 +590,7 @@ class TestResults:
         _teacher(db)
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/summary", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -634,7 +599,7 @@ class TestResults:
         _teacher(db)
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/mindmap", headers=_headers(token))
         assert resp.status_code == 404
 
@@ -643,7 +608,7 @@ class TestResults:
         _teacher(db)
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/transcripts", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json() == []
@@ -653,7 +618,7 @@ class TestResults:
         _teacher(db)
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/keypoints", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json() == []
@@ -661,7 +626,7 @@ class TestResults:
     def test_lecture_not_found(self, client, db):
         """TC-R-05 回放不存在返回 404 NOT_FOUND。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/99999/summary", headers=_headers(token))
         assert resp.status_code == 404
         assert resp.json()["code"] == "NOT_FOUND"
@@ -672,7 +637,7 @@ class TestResults:
         _student(db)
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/transcripts", headers=_headers(token))
         assert resp.status_code == 403
         assert resp.json()["code"] == "FORBIDDEN"
@@ -682,7 +647,7 @@ class TestResults:
         _teacher(db)
         _student(db)
         course = _make_course(db)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/courses/{course.id}/transcripts", headers=_headers(token))
         assert resp.status_code == 403
 
@@ -691,7 +656,7 @@ class TestResults:
         _teacher(db)
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/overview", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()
@@ -706,8 +671,8 @@ class TestResults:
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
         task = _make_task(db, course.id, status="succeeded", lecture_id=lecture.id)
-        self._seed_results(db, course.id, lecture.id, task.id)
-        token = _login(client, "teacher1", "pw123456")
+        self._seed_results(db, course.id, lecture.id, task.id, "teacher1")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/overview", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()
@@ -723,8 +688,8 @@ class TestResults:
         course = _make_course(db)
         lecture = _make_lecture(db, course.id)
         task = _make_task(db, course.id, status="succeeded", lecture_id=lecture.id)
-        self._seed_results(db, course.id, lecture.id, task.id)
-        token = _login(client, "teacher1", "pw123456")
+        self._seed_results(db, course.id, lecture.id, task.id, "teacher1")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/lectures/{lecture.id}/summary", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["overview"] == "本讲概述"
@@ -734,7 +699,7 @@ class TestAdmin:
     def test_student_cannot_list_authorizations(self, client, db):
         """TC-M-01 学生访问授权管理返回 403。"""
         _student(db)
-        token = _login(client, "student1", "pw123456")
+        token = _login(db, "student1")
         resp = client.get(f"{BASE}/admin/authorizations", headers=_headers(token))
         assert resp.status_code == 403
 
@@ -748,10 +713,10 @@ class TestAdmin:
         _teacher(db)
         student = _student(db)
         course = _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(
             f"{BASE}/admin/authorizations",
-            json={"course_id": course.id, "user_id": student.id},
+            json={"course_id": course.id, "user_id": student.user_id},
             headers=_headers(token),
         )
         assert resp.status_code == 201
@@ -766,13 +731,13 @@ class TestAdmin:
         db.add(Transcript(task_id=task.id, course_id=course.id, seq_index=0,
                           text="内容", start_sec=0.0, end_sec=1.0))
         db.commit()
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         client.post(
             f"{BASE}/admin/authorizations",
-            json={"course_id": course.id, "user_id": student.id},
+            json={"course_id": course.id, "user_id": student.user_id},
             headers=_headers(token),
         )
-        stoken = _login(client, "student1", "pw123456")
+        stoken = _login(db, "student1")
         resp = client.get(f"{BASE}/courses/{course.id}/transcripts", headers=_headers(stoken))
         assert resp.status_code == 200
         assert len(resp.json()) == 1
@@ -782,22 +747,22 @@ class TestAdmin:
         teacher = _teacher(db)
         student = _student(db)
         course = _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         grant_resp = client.post(
             f"{BASE}/admin/authorizations",
-            json={"course_id": course.id, "user_id": student.id},
+            json={"course_id": course.id, "user_id": student.user_id},
             headers=_headers(token),
         )
         auth_id = grant_resp.json()["id"]
         client.post(f"{BASE}/admin/authorizations/{auth_id}/revoke", headers=_headers(token))
-        stoken = _login(client, "student1", "pw123456")
+        stoken = _login(db, "student1")
         resp = client.get(f"{BASE}/courses/{course.id}/transcripts", headers=_headers(stoken))
         assert resp.status_code == 403
 
     def test_revoke_not_found(self, client, db):
         """TC-M-06 撤销不存在的授权返回 404 AUTH_NOT_FOUND。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/admin/authorizations/99999/revoke", headers=_headers(token))
         assert resp.status_code == 404
         assert resp.json()["code"] == "AUTH_NOT_FOUND"
@@ -808,7 +773,7 @@ class TestAdmin:
         course = _make_course(db)
         _make_task(db, course.id, status="failed", error_code="ASR_FAIL", error_message="识别失败")
         _make_task(db, course.id, status="succeeded")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/admin/tasks/failed", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()
@@ -818,27 +783,27 @@ class TestAdmin:
 
 class TestPlatform:
     def test_sso_login_new_user(self, client, db, monkeypatch):
-        """TC-P-01 SSO 登录新用户：自动建号（teacher）并签发 token。"""
+        """TC-P-01 SSO 登录新用户：自动建号（student）并签发 token。"""
         async def fake_sso(username, password):
-            return ([{"name": "SESSION", "value": "abc"}], 23280001)
+            return [{"name": "SESSION", "value": "abc"}]
 
         monkeypatch.setattr(platform_integration, "sso_login", fake_sso)
         resp = client.post(f"{BASE}/platform/sso-login", json={"username": "23280001", "password": "x"})
         assert resp.status_code == 200
         body = resp.json()
-        assert body["user_id"] == 23280001
-        assert body["user"]["role"] == "teacher"
-        assert db.query(User).filter(User.username == "23280001").count() == 1
+        assert body["user_id"] == "23280001"
+        assert body["user"]["role"] == "student"
+        assert db.query(User).filter(User.user_id == "23280001").count() == 1
 
     def test_sso_login_existing_user_no_duplicate(self, client, db, monkeypatch):
         """TC-P-02 SSO 登录老用户：不重复建号，cookies 更新。"""
         async def fake_sso(username, password):
-            return ([{"name": "SESSION", "value": "new"}], 23280001)
+            return [{"name": "SESSION", "value": "new"}]
 
         monkeypatch.setattr(platform_integration, "sso_login", fake_sso)
         client.post(f"{BASE}/platform/sso-login", json={"username": "23280001", "password": "x"})
         client.post(f"{BASE}/platform/sso-login", json={"username": "23280001", "password": "x"})
-        users = db.query(User).filter(User.username == "23280001").all()
+        users = db.query(User).filter(User.user_id == "23280001").all()
         assert len(users) == 1
         assert json.loads(users[0].platform_cookies)[0]["value"] == "new"
 
@@ -860,7 +825,7 @@ class TestPlatform:
     def test_sync_courses_no_cookies(self, client, db):
         """TC-P-05 未持有平台 cookies 时同步课程返回 400。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/platform/sync-courses", headers=_headers(token))
         assert resp.status_code == 400
         assert resp.json()["code"] == "NO_PLATFORM_COOKIES"
@@ -881,7 +846,7 @@ class TestPlatform:
         user = _teacher(db)
         user.platform_cookies = json.dumps([{"name": "SESSION", "value": "abc"}])
         db.commit()
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/platform/sync-courses", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json() == {"synced": 2, "total": 2}
@@ -896,7 +861,7 @@ class TestPlatform:
         """TC-P-08 课程缺少平台 cId 时拉取回放列表返回 400。"""
         _teacher(db)
         _make_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/platform/courses/any-key/replays", headers=_headers(token))
         assert resp.status_code == 400
         assert resp.json()["code"] == "NO_COURSE_ID"
@@ -905,7 +870,7 @@ class TestPlatform:
         """TC-P-09 未持有平台 cookies 时拉取回放列表返回 400。"""
         _teacher(db)
         _platform_course(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.get(f"{BASE}/platform/courses/M1001-01/replays", headers=_headers(token))
         assert resp.status_code == 400
         assert resp.json()["code"] == "NO_PLATFORM_COOKIES"
@@ -927,8 +892,9 @@ class TestPlatform:
         db.add(Transcript(task_id=task.id, course_id=course.id, lecture_id=lecture.id,
                           seq_index=0, text="内容", start_sec=0.0, end_sec=1.0))
         db.commit()
-        token = _login(client, "teacher1", "pw123456")
-        resp = client.get(f"{BASE}/platform/courses/M1001-01/replays", headers=_headers(token))
+        token = _login(db, "teacher1")
+        # force=true 强制从平台获取最新数据（DB 已有 9001，平台返回 9001+9002）
+        resp = client.get(f"{BASE}/platform/courses/M1001-01/replays?force=true", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()
         assert len(body) == 2
@@ -937,6 +903,20 @@ class TestPlatform:
         assert first["latest_task_status"] == "succeeded"
         second = next(r for r in body if r["id"] == 9002)
         assert second["has_result"] is False
+
+    def test_replays_from_db_cache(self, client, db):
+        """TC-P-10b DB 已有回放数据时直接返回，不访问平台。"""
+        user = _teacher(db)
+        user.platform_cookies = json.dumps([{"name": "SESSION", "value": "abc"}])
+        course = _platform_course(db)
+        _make_lecture(db, course.id, "9001")
+        _make_lecture(db, course.id, "9002")
+        db.commit()
+        token = _login(db, "teacher1")
+        resp = client.get(f"{BASE}/platform/courses/M1001-01/replays", headers=_headers(token))
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body) == 2
 
     def test_stream_uses_cache(self, client, db, monkeypatch):
         """TC-P-11 已缓存 video_url 时直接返回，不调用浏览器取流。"""
@@ -950,7 +930,7 @@ class TestPlatform:
         _teacher(db)
         course = _platform_course(db)
         _make_lecture(db, course.id, "9001", video_url="http://x/cached.m3u8")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/platform/courses/M1001-01/replays/9001/stream", headers=_headers(token))
         assert resp.status_code == 200
         assert resp.json()["video_url"] == "http://x/cached.m3u8"
@@ -967,7 +947,7 @@ class TestPlatform:
         db.commit()
         course = _platform_course(db)
         _make_lecture(db, course.id, "9001", video_url="http://x/cached.m3u8")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(
             f"{BASE}/platform/courses/M1001-01/replays/9001/stream",
             params={"force": True},
@@ -979,9 +959,20 @@ class TestPlatform:
     def test_stream_course_not_found(self, client, db):
         """TC-P-13 对不存在课程取流返回 404。"""
         _teacher(db)
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/platform/courses/M9999-99/replays/9001/stream", headers=_headers(token))
         assert resp.status_code == 404
+
+def _wait_for_status(client, token, task_id, status, timeout=5.0, interval=0.05):
+    """轮询等待任务状态变更（daemon thread 异步执行需要短暂等待）。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        resp = client.get(f"{BASE}/tasks/{task_id}", headers=_headers(token))
+        if resp.json().get("status") == status:
+            return resp
+        time.sleep(interval)
+    return resp  # 返回最后一次响应，让断言失败时显示实际值
+
 
 class TestBlackboxFailures:
     """异常路径黑盒测试：TC-B-03/04。"""
@@ -1014,12 +1005,12 @@ class TestBlackboxFailures:
         _teacher(db)
         course = _make_course(db)
         _make_lecture(db, course.id, video_url="http://broken/v.m3u8")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
         resp = client.post(f"{BASE}/courses/{course.id}/parse", headers=_headers(token))
         assert resp.status_code == 201
         task_id = resp.json()["id"]
 
-        resp = client.get(f"{BASE}/tasks/{task_id}", headers=_headers(token))
+        resp = _wait_for_status(client, token, task_id, "failed")
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "failed"
@@ -1047,13 +1038,13 @@ class TestBlackboxFailures:
         _teacher(db)
         course = _make_course(db)
         _make_lecture(db, course.id, video_url="http://example.com/v.mp4")
-        token = _login(client, "teacher1", "pw123456")
+        token = _login(db, "teacher1")
 
         resp = client.post(f"{BASE}/courses/{course.id}/parse", headers=_headers(token))
         assert resp.status_code == 201
         original_task_id = resp.json()["id"]
 
-        resp = client.get(f"{BASE}/tasks/{original_task_id}", headers=_headers(token))
+        resp = _wait_for_status(client, token, original_task_id, "failed")
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "failed"
@@ -1067,6 +1058,6 @@ class TestBlackboxFailures:
         assert retried["status"] == "queued"
         assert retried["retry_count"] == 1
 
-        resp = client.get(f"{BASE}/tasks/{original_task_id}", headers=_headers(token))
+        resp = _wait_for_status(client, token, original_task_id, "failed")
         assert resp.json()["status"] == "failed"
         assert resp.json()["error_code"] == "ASR_ERROR"

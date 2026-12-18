@@ -10,7 +10,7 @@ from app.db.models import Course, Lecture, ParseTask, User
 from app.db.session import SessionLocal, get_db
 from app.schemas.task import ActiveTaskOut, TaskOut
 from app.pipeline import proc_registry
-from app.services import task_service, task_stream
+from app.services import course_service, task_service, task_stream
 from app.workers.parse_worker import run as parse_worker_run
 
 router = APIRouter()
@@ -39,14 +39,7 @@ def get_latest_task(
     return task
 
 
-ACTIVE_TASK_STATUSES = (
-    "queued",
-    "downloading",
-    "extracting_audio",
-    "asr_running",
-    "llm_running",
-    "persisting",
-)
+from app.services.task_service import ACTIVE_TASK_STATUSES
 
 
 @router.get("/active", response_model=list[ActiveTaskOut])
@@ -107,6 +100,10 @@ def get_task(task_id: int, user: User = Depends(get_current_user), db: Session =
     task = db.get(ParseTask, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    if user.role not in ("teacher", "admin"):
+        accessible = course_service.get_accessible_course(db, user, task.course_id)
+        if not accessible:
+            raise HTTPException(404, "任务不存在")
     return task
 
 
@@ -152,6 +149,10 @@ def cancel_task(task_id: int, user: User = Depends(get_current_user), db: Sessio
     task = db.get(ParseTask, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
+    if user.role not in ("teacher", "admin"):
+        accessible = course_service.get_accessible_course(db, user, task.course_id)
+        if not accessible:
+            raise HTTPException(404, "任务不存在")
     if task.status == "succeeded":
         return task
     if task.status != "failed":

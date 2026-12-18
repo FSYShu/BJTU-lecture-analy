@@ -6,6 +6,10 @@
   width: 20px;
   height: 24px;
 }
+*::-webkit-scrollbar-track {
+  background-color: rgba(245, 235, 220, 0.5);
+
+}
 *::-webkit-scrollbar-thumb {
   border: 6px solid transparent;
   background-clip: padding-box;
@@ -15,6 +19,9 @@
 *::-webkit-scrollbar-thumb:hover {
   background-color: rgba(47, 125, 112, 0.5);
 }
+.dark *::-webkit-scrollbar-track {
+  background-color: rgba(60, 55, 45, 0.4);
+}
 .dark *::-webkit-scrollbar-thumb {
   border: 6px solid transparent;
   background-clip: padding-box;
@@ -22,6 +29,57 @@
 }
 .dark *::-webkit-scrollbar-thumb:hover {
   background-color: rgba(77, 155, 142, 0.5);
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+/* 侧栏 replay 子项跑马灯滚动 */
+@keyframes sidebar-marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(var(--marquee-distance, 0px)); }
+}
+.sidebar-replay-link:hover .sidebar-marquee,
+.sidebar-replay-link:has(.sidebar-marquee-active) .sidebar-marquee {
+  animation: sidebar-marquee 1.5s linear infinite alternate;
+}
+/* 右侧遮罩层：默认有遮罩，滚动时宽度从 1rem 缩小到 0 */
+.sidebar-right-mask {
+  -webkit-mask-image: linear-gradient(to left, transparent, black 1rem);
+  mask-image: linear-gradient(to left, transparent, black 1rem);
+}
+@keyframes sidebar-right-mask-anim {
+  0% {
+    -webkit-mask-image: linear-gradient(to left, transparent, black 1rem);
+    mask-image: linear-gradient(to left, transparent, black 1rem);
+  }
+960
+  100% {
+    -webkit-mask-image: linear-gradient(to left, transparent, black 0);
+    mask-image: linear-gradient(to left, transparent, black 0);
+  }
+}
+.sidebar-replay-link:hover .sidebar-right-mask,
+.sidebar-replay-link:has(.sidebar-right-mask-active) .sidebar-right-mask {
+  animation: sidebar-right-mask-anim 1.5s linear infinite alternate;
+}
+/* 左侧遮罩层：默认无遮罩，滚动时宽度从 0 扩大到 1rem */
+.sidebar-left-mask {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 0);
+  mask-image: linear-gradient(to right, transparent, black 0);
+}
+@keyframes sidebar-left-mask-anim {
+  0% {
+    -webkit-mask-image: linear-gradient(to right, transparent, black 0);
+    mask-image: linear-gradient(to right, transparent, black 0);
+  }
+  100% {
+    -webkit-mask-image: linear-gradient(to right, transparent, black 1rem);
+    mask-image: linear-gradient(to right, transparent, black 1rem);
+  }
+}
+.sidebar-replay-link:hover .sidebar-left-mask,
+.sidebar-replay-link:has(.sidebar-left-mask-active) .sidebar-left-mask {
+  animation: sidebar-left-mask-anim 1.5s linear infinite alternate;
 }
 /* markmap 默认按浅色输出文字，暗色模式下统一改为浅色前景 */
 .dark .markmap text {

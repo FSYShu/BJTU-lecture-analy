@@ -2,11 +2,14 @@
 
 对应 docs/06-risk-handling.md 权限鉴权拦截；NFR-07。
 """
+from datetime import datetime
+
 from fastapi import Depends, Header
+from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AuthError, ForbiddenError
+from app.core.exceptions import AppError, AuthError, ForbiddenError
 from app.core.security import decode_access_token
 from app.db.models import CourseAuthorization, Lecture, User
 from app.db.session import get_db
@@ -21,7 +24,7 @@ def get_current_user(
     token = authorization.removeprefix("Bearer ").strip()
     try:
         payload = decode_access_token(token)
-    except Exception as exc:
+    except JWTError as exc:
         raise AuthError("无效或过期的 Token") from exc
     user = db.get(User, payload["sub"])
     if not user or not user.is_active:
@@ -40,7 +43,6 @@ def require_role(*roles: str):
 def require_course_access(course_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
     if user.role in ("teacher", "admin"):
         return user
-    from datetime import datetime
 
     now = datetime.now().replace(microsecond=0)
     stmt = select(CourseAuthorization).where(
@@ -59,7 +61,6 @@ def require_lecture_access(
     db: Session = Depends(get_db),
 ) -> Lecture:
     """按回放 id 校验权限：查 lecture → 复用课程级授权校验。"""
-    from app.core.exceptions import AppError
 
     lecture = db.get(Lecture, lecture_id)
     if not lecture:

@@ -34,7 +34,7 @@ def format_transcript(transcripts: list[dict]) -> str:
             start = float(item.get("start_sec", 0.0))
         except (TypeError, ValueError):
             start = 0.0
-        lines.append(f"[{start:.1f}] {text}")
+        lines.append(f"[{start:.0f}] {text}")
     return "\n".join(lines)
 
 

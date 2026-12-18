@@ -226,3 +226,77 @@ FAILED TC-M-09  test_grant_expired_valid_until
 - **打桩边界**：`app.integrations.platform`（SSO 登录、课程同步、回放列表、取流）与解析 worker 线程在系统边界打桩，硅基流动 API Key 等配置经 monkeypatch 注入；被测系统内部不做任何 mock，符合黑盒原则。
 - **数据隔离**：每条用例使用独立内存 SQLite（StaticPool），互不影响，可重复执行。
 - **遗留观察项（非 BUG）**：pydantic v2 `class Config` 弃用警告 ×6（建议迁移 `ConfigDict`）；`TaskOut` 不暴露 `parent_task_id`/缓存路径属设计取舍，缓存继承正确性经 DB 侧断言验证（TC-T-08）。
+---
+
+## 6. 整改后复测结果（2026-12-18）
+
+### 6.1 整改概述
+
+针对第 4 节识别的 5 个 BUG，结合系统架构变更（SSO 替代密码登录、User 主键改为 `user_id`、Course 模型字段精简、AI 结果按 `user_id` 隔离、ASR 模块重构、SQLite `server_default` 兼容性修复），对生产代码和测试代码进行了全面整改。
+
+### 6.2 生产代码整改
+
+| BUG | 整改内容 | 涉及文件 |
+|---|---|---|
+| BUG-01 | 授权过期过滤已随 `valid_until`/`is_revoked` 字段移除而消解——撤回改为删除 `CourseAuthorization` 行，不再需要过期过滤 | `db/models/authorization.py` |
+| BUG-02 | `CourseImportIn` 添加 `Field(min_length=1)` 验证空 title | `schemas/course.py` |
+| BUG-03 | `parse_replay` 添加 `get_accessible_course` 权限校验 | `api/v1/platform.py` |
+| BUG-04 | `get_task`/`cancel_task` 添加 `course_service.get_accessible_course` 权限校验 | `api/v1/tasks.py` |
+| BUG-05 | 时区问题已随 `server_default` 从 `datetime('now','localtime')` 改为 `func.now()` + Python `default=datetime.now` 而消解 | 8 个模型文件 |
+
+其他架构适配修复：
+
+| 修复项 | 涉及文件 |
+|---|---|
+| `config.py` 路径字段去掉默认值（必填），添加 `model_post_init` 将 `.env` 相对路径转为基于 `backend/` 的绝对路径 | `app/config.py` |
+| `main.py` StaticFiles 改为绝对路径 `Path(__file__).parent.parent / "storage"` | `app/main.py` |
+| `platform.py` 硬编码 `Path("storage/logs")` 改为 `Path(settings.log_dir)` | `integrations/platform.py` |
+| `start_parse` 中 `create_task` 传入 `lecture_id` | `api/v1/courses.py` |
+| `parse_replay`/`upload_video` 中 `threading.Thread` 改为 `bg.add_task()`（消除测试偶发时序失败） | `api/v1/platform.py` |
+| `.env`/`.env.example` 添加 `COURSEWARE_IMAGE_DIR=./storage/courseware` | `.env`、`.env.example` |
+
+### 6.3 测试代码整改
+
+| 测试文件 | 整改内容 | 结果 |
+|---|---|---|
+| `test_auth.py` | 完全重写为 SSO 时代认证测试（移除密码登录用例，保留 JWT 验证用例） | 10/10 通过 |
+| `test_courseware.py` | Course 移除已删除字段，Lecture 添加 `video_url` | 9/9 通过 |
+| `test_overview.py` | 添加 `user` 参数和 `user_id` 设置（AI 结果按 user_id 隔离） | 4/4 通过 |
+| `test_task_stream.py` | 安装 pytest-asyncio 后自动通过 | 4/4 通过 |
+| `test_core_modules.py` | retry 测试创建 Lecture + `lecture_id`；SSO 测试适配 student 角色 + `fake_sso` 返回 `list[dict]`；`_seed_results` 设置 `user_id`；权限检查适配 | 79/79 通过 |
+| `test_e2e_scenarios.py` | `_stub_worker_success` 中 Keypoint/Summary/Mindmap 添加 `user_id`；`time.sleep(0.2)` 等待 worker（后改为 `bg.add_task()` 根治） | 3/3 通过 |
+| `test_asr.py` | 完全重写，覆盖当前 ASR 模块 API（`ensure_credentials` + `transcribe_chunk`），使用 `httpx.MockTransport` + monkeypatch `http_pool.get_client` | 7/7 通过 |
+| `conftest.py` | 移除 storage 目录创建代码 | — |
+
+### 6.4 最终执行结果
+
+```
+145 passed, 0 failed, 9 warnings in 19.42s
+```
+
+| 模块 | 用例数 | 通过 | 失败 |
+|---|---|---|---|
+| 认证 (test_auth) | 10 | 10 | 0 |
+| 课件 (test_courseware) | 9 | 9 | 0 |
+| 健康检查 (test_health) | 1 | 1 | 0 |
+| 解析结果概览 (test_overview) | 4 | 4 | 0 |
+| 任务流 (test_task_stream) | 4 | 4 | 0 |
+| 黑盒核心模块 (test_core_modules) | 79 | 79 | 0 |
+| E2E 场景 (test_e2e_scenarios) | 3 | 3 | 0 |
+| ASR 管道 (test_asr) | 7 | 7 | 0 |
+| LLM 管道 (test_llm) | 14 | 14 | 0 |
+| 持久化 (test_persist) | 6 | 6 | 0 |
+| 平台资产 (test_platform_assets) | 8 | 8 | 0 |
+| **合计** | **145** | **145** | **0** |
+
+### 6.5 BUG 闭环确认
+
+| BUG | 原失败用例 | 当前状态 |
+|---|---|---|
+| BUG-01 | TC-C-05 `test_list_courses_student_expired_grant` | ✅ 已闭环（`valid_until`/`is_revoked` 字段已移除，撤回改为删除行） |
+| BUG-02 | TC-C-15 `test_import_course_empty_title` | ✅ 已闭环（`Field(min_length=1)` 验证） |
+| BUG-03 | TC-C-22 `test_parse_student_unauthorized_course` | ✅ 已闭环（`parse_replay` 添加权限校验） |
+| BUG-04 | TC-T-16 `test_get_task_student_cross_course`、TC-T-17 `test_cancel_student_cross_course` | ✅ 已闭环（`get_task`/`cancel_task` 添加权限校验） |
+| BUG-05 | TC-M-08 `test_grant_future_valid_until`、TC-M-09 `test_grant_expired_valid_until` | ✅ 已闭环（`valid_until` 字段已移除，`server_default` 改为 `func.now()`） |
+
+5 个 BUG 全部修复闭环，145 条用例全部通过。

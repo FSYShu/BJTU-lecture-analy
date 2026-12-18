@@ -10,14 +10,26 @@ interface MindmapProps {
   onSeek?: (t: number) => void;
   onRegenerate?: () => void;
   regenerating?: boolean;
+  style?: React.CSSProperties;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
 }
 
-export default function MindmapView({ mindmap, onSeek, onRegenerate, regenerating }: MindmapProps) {
+export default function MindmapView({ mindmap, onSeek, onRegenerate, regenerating, style, collapsed: collapsedProp, onCollapsedChange }: MindmapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const mmRef = useRef<Markmap | null>(null);
   const onSeekRef = useRef(onSeek);
   const seek = useContext(SeekContext) ?? onSeek;
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const collapsed = collapsedProp ?? internalCollapsed;
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    if (onCollapsedChange) onCollapsedChange(next);
+    else setInternalCollapsed(next);
+  };
   const [isFullscreen, setIsFullscreen] = useState(false);
+
 
   useEffect(() => {
     onSeekRef.current = seek;
@@ -26,7 +38,7 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
   const md = buildMarkdown(mindmap);
 
   useEffect(() => {
-    if (!svgRef.current) return;
+    if (collapsed || !svgRef.current) return;
     const { root } = new Transformer().transform(md);
 
     if (!mmRef.current) {
@@ -39,7 +51,20 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
       mmRef.current?.destroy();
       mmRef.current = null;
     };
-  }, [md]);
+  }, [md, collapsed]);
+
+  // 容器尺寸变化时自动 fit（展开/收起、拖拽调整高度等场景）
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (mmRef.current && !collapsed) {
+        requestAnimationFrame(() => mmRef.current?.fit());
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [collapsed]);
 
   useEffect(() => {
     if (isFullscreen && mmRef.current) {
@@ -66,14 +91,20 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
 
   return (
     <>
-      <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
-        <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700">
-          <div className="flex items-center gap-2">
+      <div
+        className={`flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 overflow-hidden min-h-0 ${collapsed ? 'shrink-0' : ''}`}
+        style={collapsed ? undefined : style}
+      >
+        <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
+          <button
+            onClick={toggleCollapsed}
+            className="flex items-center gap-2"
+          >
             <span className="text-sm font-medium">思维导图</span>
             <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
-          </div>
+          </button>
           <div className="flex items-center gap-3">
-            {onRegenerate && (
+            {mindmap && onRegenerate && (
               <button
                 onClick={onRegenerate}
                 disabled={regenerating}
@@ -97,21 +128,35 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
             <button
                 onClick={() => setIsFullscreen(true)}
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
-                title="全屏显示"
+                title="扩展显示"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
                 </svg>
             </button>
+            <button
+              onClick={toggleCollapsed}
+              className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+            >
+              <svg
+                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                strokeLinecap="round" strokeLinejoin="round"
+                className={`transition-transform ${collapsed ? '' : 'rotate-180'}`}
+              >
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
           </div>
         </div>
-        <div className="p-2">
-          <svg ref={svgRef} className="w-full h-[32rem]" />
-        </div>
+        {!collapsed && (
+          <div ref={containerRef} className="flex-1 min-h-0 p-2">
+            <svg ref={svgRef} className="w-full h-full" />
+          </div>
+        )}
       </div>
 
       {isFullscreen && createPortal(
-        <div className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4" onClick={() => setIsFullscreen(false)}>
+        <div className="fixed inset-0 z-[100] bg-black/10 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setIsFullscreen(false)}>
           <div className="bg-gray-25 dark:bg-gray-800 rounded-lg shadow-xl w-[90vw] h-[80vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center gap-2">

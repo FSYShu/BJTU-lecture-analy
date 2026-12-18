@@ -1,0 +1,79 @@
+name: Auto-merge PRs
+
+on:
+  schedule:
+    # UTC 20:00 = 北京时间凌晨 04:00
+    - cron: '0 20 * * *'
+  # 支持手动触发
+  workflow_dispatch:
+
+permissions:
+  pull-requests: write
+  contents: write
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+
+            // 查找所有 open PR
+            const prs = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              sort: 'updated',
+              per_page: 100,
+            });
+
+            if (prs.data.length === 0) {
+              core.info('没有待合并的 PR');
+              return;
+            }
+
+            let merged = 0;
+            let skipped = 0;
+
+            for (const pr of prs.data) {
+              // 跳过 draft PR
+              if (pr.draft) {
+                core.info(`PR #${pr.number} 是 draft，跳过`);
+                skipped++;
+                continue;
+              }
+
+              // 获取 PR 详细状态（含 mergeable 信息）
+              const detail = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: pr.number,
+              });
+
+              const { mergeable, mergeable_state } = detail.data;
+
+              core.info(`PR #${pr.number} "${pr.title}" — mergeable: ${mergeable}, state: ${mergeable_state}`);
+
+              // 只合并状态为 clean 的 PR（所有 required checks 已通过）
+              if (mergeable && mergeable_state === 'clean') {
+                try {
+                  await github.rest.pulls.merge({
+                    owner,
+                    repo,
+                    pull_number: pr.number,
+                    merge_method: 'merge',
+                  });
+                  core.info(`✅ 已合并 PR #${pr.number}: ${pr.title}`);
+                  merged++;
+                } catch (err) {
+                  core.warning(`❌ 合并 PR #${pr.number} 失败: ${err.message}`);
+                }
+              } else {
+                core.info(`⏭️ PR #${pr.number} 状态为 ${mergeable_state}，跳过`);
+                skipped++;
+              }
+            }
+
+            core.info(`\n汇总: 合并 ${merged} 个, 跳过 ${skipped} 个`);

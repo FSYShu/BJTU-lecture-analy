@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
 import { uploadVideo } from '@/api/courses';
 import { toast } from '@/store/toast';
+import { useCourseListStore } from '@/store/courseListData';
 
 const ALLOWED_EXTENSIONS = ['.mp4', '.flv', '.avi', '.mov', '.mkv', '.webm'];
 
@@ -55,6 +56,7 @@ export default function UploadVideoModal() {
       toast.success(`视频上传成功，解析任务已创建（#${task.id}）`);
       setOpen(false);
       reset();
+      useCourseListStore.getState().refresh();
     } catch (e: any) {
       const msg = e.response?.data?.message || e.response?.data?.detail || '上传失败';
       toast.error(msg);
@@ -147,12 +149,12 @@ export default function UploadVideoModal() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">课程标题 *</label>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">回放标题 *</label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="请输入课程标题"
+                  placeholder="请输入回放标题"
                   disabled={uploading}
                   className="w-full border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none disabled:opacity-50"
                 />

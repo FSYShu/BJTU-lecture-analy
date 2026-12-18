@@ -15,16 +15,23 @@ export interface CourseDetailCache {
   activeTaskId: number | null;
   lastStep: string | null;
   fetchedAt: number;
+  sidebarExpanded: boolean;
+  splitRatio: number;
+  cardRatios: { keypoints: number; mindmap: number; summary: number };
+  cardCollapsed: { keypoints: boolean; mindmap: boolean; summary: boolean };
 }
 
 interface CourseCacheState {
   cache: Record<string, CourseDetailCache>;
   patch: (courseKey: string, partial: Partial<CourseDetailCache>) => void;
   get: (courseKey: string) => CourseDetailCache | undefined;
+  isStale: (courseKey: string) => boolean;
   clear: (courseKey: string) => void;
+  clearAll: () => void;
 }
 
 const MAX_ENTRIES = 5;
+const CACHE_TTL = 30 * 60 * 1000; // 30 分钟过期
 
 const EMPTY: CourseDetailCache = {
   course: null,
@@ -39,6 +46,10 @@ const EMPTY: CourseDetailCache = {
   activeTaskId: null,
   lastStep: null,
   fetchedAt: 0,
+  sidebarExpanded: true,
+  splitRatio: 0.66,
+  cardRatios: { keypoints: 1, mindmap: 1, summary: 1.5 },
+  cardCollapsed: { keypoints: false, mindmap: false, summary: false },
 };
 
 export const useCourseCacheStore = create<CourseCacheState>()(
@@ -60,10 +71,18 @@ export const useCourseCacheStore = create<CourseCacheState>()(
         set({ cache: entries });
       },
       get: (courseKey) => get().cache[courseKey],
+      isStale: (courseKey) => {
+        const entry = get().cache[courseKey];
+        if (!entry) return true;
+        return Date.now() - entry.fetchedAt > CACHE_TTL;
+      },
       clear: (courseKey) => {
         const next = { ...get().cache };
         delete next[courseKey];
         set({ cache: next });
+      },
+      clearAll: () => {
+        set({ cache: {} });
       },
     }),
     {

@@ -33,6 +33,7 @@ class ReplayOut(BaseModel):
     uuid: str | None = None
     latest_task_status: str | None = None
     has_result: bool = False
+    has_full_result: bool = False
 
 class ReplayStreamOut(BaseModel):
     video_url: str

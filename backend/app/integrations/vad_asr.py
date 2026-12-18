@@ -29,6 +29,8 @@ from loguru import logger
 
 from app.config import settings
 from app.integrations import siliconflow_asr
+from app.pipeline import proc_registry
+from app.pipeline.errors import StepError
 
 # 句末标点
 _SENTENCE_END = "。！？!?；;…"
@@ -37,7 +39,47 @@ _MAX_SENTENCE_CHARS = 80
 _GAP_WARN_SEC = 10.0
 
 
-def transcribe(audio_path: str, progress_callback=None, cancel_check=None) -> list[dict]:
+def _run_subprocess(cmd: list[str], timeout: int, task_id: int | None = None) -> subprocess.CompletedProcess:
+    """运行 ffmpeg/ffprobe 子进程，注册到 proc_registry 以支持取消时立即终止。
+
+    与 subprocess.run 不同，进程注册到 proc_registry，
+    用户取消时 proc_registry.terminate(task_id) 能立即杀掉此进程。
+    """
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if task_id is not None:
+        proc_registry.register(task_id, proc)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        if proc.returncode != 0 and task_id is not None and proc_registry.was_killed(task_id):
+            raise StepError("CANCELLED", "用户取消", step="asr")
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    finally:
+        if task_id is not None:
+            proc_registry.unregister(task_id)
+            proc_registry.clear_killed(task_id)
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                except Exception:  # noqa: BLE001
+                    try:
+                        proc.kill()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+
+def transcribe(audio_path: str, progress_callback=None, cancel_check=None, task_id: int | None = None) -> list[dict]:
     """语音转写：音频 → 句级时间戳 ``[{"text", "start_sec", "end_sec"}, ...]``。
 
     pipeline Step 4 的唯一入口，签名必须保持同步。
@@ -47,14 +89,14 @@ def transcribe(audio_path: str, progress_callback=None, cancel_check=None) -> li
         raise RuntimeError(f"音频文件不存在：{audio_path}")
     siliconflow_asr.ensure_credentials()
 
-    duration = _probe_duration(str(path))
+    duration = _probe_duration(str(path), task_id=task_id)
     if duration <= 0:
         raise RuntimeError(f"无法获取音频时长：{audio_path}")
 
     logger.info("[asr] VAD 分句 + 云端 API 转写，音频 {:.0f}s", duration)
 
     # 1. ffmpeg silencedetect 检测静音段
-    silences = _detect_silence(str(path))
+    silences = _detect_silence(str(path), task_id=task_id)
     logger.info("[asr] 检测到 {} 个静音段", len(silences))
 
     # 2. 从静音段计算语音段（时间戳来源）
@@ -65,7 +107,7 @@ def transcribe(audio_path: str, progress_callback=None, cancel_check=None) -> li
     tmpdir = Path(tempfile.mkdtemp(prefix="vad_asr_"))
     try:
         sentences = _parallel_transcribe(
-            path, speech_segments, tmpdir, progress_callback, cancel_check
+            path, speech_segments, tmpdir, progress_callback, cancel_check, task_id=task_id
         )
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -82,7 +124,7 @@ def transcribe(audio_path: str, progress_callback=None, cancel_check=None) -> li
 # --------------------------------------------------------------------------- #
 # ffmpeg VAD 静音检测
 # --------------------------------------------------------------------------- #
-def _detect_silence(audio_path: str) -> list[tuple[float, float]]:
+def _detect_silence(audio_path: str, task_id: int | None = None) -> list[tuple[float, float]]:
     """用 ffmpeg silencedetect 检测静音段，返回 [(start, end), ...]。"""
     noise_db = settings.vad_noise_db
     min_silence = settings.vad_min_silence_sec
@@ -92,7 +134,7 @@ def _detect_silence(audio_path: str) -> list[tuple[float, float]]:
         "-af", f"silencedetect=noise={noise_db}dB:d={min_silence}",
         "-f", "null", "-",
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = _run_subprocess(cmd, timeout=600, task_id=task_id)
 
     silences: list[tuple[float, float]] = []
     start: float | None = None
@@ -155,54 +197,58 @@ def _parallel_transcribe(
     tmpdir: Path,
     progress_callback=None,
     cancel_check=None,
+    task_id: int | None = None,
 ) -> list[dict]:
-    """切分音频 + 并行上传 API 转写 + 合并时间戳。"""
+    """切分音频 + 并行上传 API 转写 + 合并时间戳。
+
+    每个线程自行切分自己的片段再上传，切分与上传重叠，
+    避免预先串行切分所有片段的等待。并行切分时不注册 proc_registry
+   （避免 task_id 注册冲突），重试阶段串行切分时仍注册。
+    """
     total = len(speech_segments)
     workers = min(settings.siliconflow_asr_workers, total)
     logger.info("[asr] {} 个片段，{} 并发转写", total, workers)
 
-    # 先切分所有片段（ffmpeg -ss + -t + -c copy，无损且快）
-    chunks: list[tuple[int, Path, float, float]] = []
-    for idx, (start, end) in enumerate(speech_segments):
-        if cancel_check:
-            cancel_check()
-        chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
-        _cut_segment(audio_path, chunk_path, start, end)
-        chunks.append((idx, chunk_path, start, end))
-
-    # 并行上传 API 转写
     results: dict[int, str] = {}
     completed = 0
-    failed: list[tuple[int, Path, float, float]] = []
+    failed: list[tuple[int, float, float]] = []
+
+    def _cut_and_transcribe(idx: int, start: float, end: float) -> tuple[int, str]:
+        chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
+        _cut_segment(audio_path, chunk_path, start, end)
+        text = siliconflow_asr.transcribe_chunk(chunk_path)
+        return idx, text
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures: dict[Any, tuple[int, Path, float, float]] = {}
-        for idx, chunk_path, start, end in chunks:
+        futures: dict[Any, tuple[int, float, float]] = {}
+        for idx, (start, end) in enumerate(speech_segments):
             if cancel_check:
                 cancel_check()
-            future = executor.submit(siliconflow_asr.transcribe_chunk, chunk_path)
-            futures[future] = (idx, chunk_path, start, end)
+            future = executor.submit(_cut_and_transcribe, idx, start, end)
+            futures[future] = (idx, start, end)
 
         for future in as_completed(futures):
             if cancel_check:
                 cancel_check()
-            idx, chunk_path, start, end = futures[future]
+            idx, start, end = futures[future]
             try:
-                text = future.result()
+                _, text = future.result()
                 results[idx] = text
             except Exception as exc:  # noqa: BLE001
                 logger.error("[asr] 片段 {} 转写失败：{}", idx + 1, exc)
-                failed.append((idx, chunk_path, start, end))
+                failed.append((idx, start, end))
             completed += 1
             if progress_callback:
                 progress_callback(completed, total, f"ASR {completed}/{total}")
 
-    # 串行重试失败片段
-    for idx, chunk_path, start, end in failed:
+    # 串行重试失败片段（重新切分 + 上传）
+    for idx, start, end in failed:
         if cancel_check:
             cancel_check()
         logger.warning("[asr] 片段 {} 重试中...", idx + 1)
         try:
+            chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
+            _cut_segment(audio_path, chunk_path, start, end, task_id=task_id)
             text = siliconflow_asr.transcribe_chunk(chunk_path)
             results[idx] = text
         except Exception as exc:  # noqa: BLE001
@@ -221,7 +267,7 @@ def _parallel_transcribe(
     return sentences
 
 
-def _cut_segment(audio_path: Path, chunk_path: Path, start: float, end: float) -> None:
+def _cut_segment(audio_path: Path, chunk_path: Path, start: float, end: float, task_id: int | None = None) -> None:
     """用 ffmpeg 切分音频片段（-c copy 无损快速）。"""
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
@@ -231,7 +277,7 @@ def _cut_segment(audio_path: Path, chunk_path: Path, start: float, end: float) -
         "-c", "copy",
         str(chunk_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    result = _run_subprocess(cmd, timeout=120, task_id=task_id)
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg 切分片段失败：{result.stderr[-300:]}")
 
@@ -368,12 +414,14 @@ def _validate(sentences: list[dict]) -> list[dict]:
 # --------------------------------------------------------------------------- #
 # ffprobe
 # --------------------------------------------------------------------------- #
-def _probe_duration(source: str) -> float:
+def _probe_duration(source: str, task_id: int | None = None) -> float:
     """用 ffprobe 获取媒体总时长（秒）。"""
     cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration",
            "-of", "default=noprint_wrappers=1:nokey=1", source]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = _run_subprocess(cmd, timeout=30, task_id=task_id)
         return float(result.stdout.strip()) if result.returncode == 0 else 0.0
+    except StepError:
+        raise
     except Exception:
         return 0.0

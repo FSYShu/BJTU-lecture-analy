@@ -31,6 +31,7 @@ _MAX_WAIT_SEC = 120.0
 _RATE_LIMIT_MIN_WAIT = 30.0
 _RATE_LIMIT_MAX_WAIT = 120.0
 _RATE_LIMIT_JITTER = 0.3
+_LEGAL_BLOCK_WAIT = 3.0
 
 
 def _retry_after_seconds(exc: BaseException) -> float | None:
@@ -60,7 +61,7 @@ def _should_retry(exc: BaseException, exceptions: tuple[type[Exception], ...]) -
         return True
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
-        return status == 429 or status >= 500
+        return status == 429 or status == 451 or status >= 500
     if isinstance(exc, httpx.TransportError):
         return True
     return isinstance(exc, exceptions)
@@ -82,6 +83,10 @@ def _wait(retry_state) -> float:
             jitter = random.uniform(0, base * _RATE_LIMIT_JITTER)
             logger.warning("[retry] 命中 429（无 Retry-After），退避 {:.1f}s + 抖动 {:.1f}s", base, jitter)
             return base + jitter
+        # 451 Unavailable For Legal Reasons：临时性限制，短延迟重试即可
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 451:
+            logger.warning("[retry] 命中 451（临时限制），等待 {:.0f}s 后重试", _LEGAL_BLOCK_WAIT)
+            return _LEGAL_BLOCK_WAIT
     return wait_exponential(multiplier=1, min=2, max=30)(retry_state)
 
 

@@ -48,6 +48,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected(_: Request, exc: Exception) -> JSONResponse:
+        from fastapi import HTTPException
+
+        if isinstance(exc, HTTPException):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"code": "HTTP_ERROR", "message": exc.detail},
+            )
         logger.exception("[api] 未处理异常: {}", exc)
         return JSONResponse(
             status_code=500,

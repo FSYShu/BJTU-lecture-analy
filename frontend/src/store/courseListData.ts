@@ -11,6 +11,7 @@ export interface ReplayWithCourse extends Replay {
 interface CourseListState {
   courses: Course[];
   replayCounts: Record<number, number>;
+  replayErrors: Record<number, boolean>;
   parsedCounts: Record<number, number>;
   latestReplayDate: Record<number, number>;
   allReplays: ReplayWithCourse[];
@@ -29,77 +30,113 @@ function computeMaxDate(replays: Replay[]): number {
   }, 0);
 }
 
+const RETRY_DELAY = 3000;
+const MAX_RETRY = 3;
+
+function isPlatformUnreachable(err: unknown): boolean {
+  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+  return code === 'PLATFORM_UNREACHABLE';
+}
+
+async function fetchReplaysWithRetry(
+  course: Course,
+  attempt = 0,
+): Promise<Replay[]> {
+  try {
+    return await fetchReplays(courseKey(course));
+  } catch (err) {
+    // 平台不可达（熔断中）时不重试，后端会返回 DB 缓存数据
+    if (isPlatformUnreachable(err)) {
+      throw err;
+    }
+    if (attempt < MAX_RETRY) {
+      await new Promise((r) => setTimeout(r, RETRY_DELAY));
+      return fetchReplaysWithRetry(course, attempt + 1);
+    }
+    throw err;
+  }
+}
+
+async function loadReplaysForCourses(
+  courses: Course[],
+): Promise<{
+  replayCounts: Record<number, number>;
+  replayErrors: Record<number, boolean>;
+  parsedCounts: Record<number, number>;
+  latestReplayDate: Record<number, number>;
+  allReplays: ReplayWithCourse[];
+}> {
+  const allReplays: ReplayWithCourse[] = [];
+  const replayCounts: Record<number, number> = {};
+  const replayErrors: Record<number, boolean> = {};
+  const parsedCounts: Record<number, number> = {};
+  const latestReplayDate: Record<number, number> = {};
+  await Promise.all(
+    courses.map((c) =>
+      fetchReplaysWithRetry(c)
+        .then((replays) => {
+          replayCounts[c.id] = replays.length;
+          parsedCounts[c.id] = replays.filter((r) => r.has_result).length;
+          latestReplayDate[c.id] = computeMaxDate(replays);
+          for (const r of replays) {
+            allReplays.push({ ...r, course: c, key: courseKey(c) });
+          }
+        })
+        .catch(() => {
+          replayErrors[c.id] = true;
+        }),
+    ),
+  );
+  return { replayCounts, replayErrors, parsedCounts, latestReplayDate, allReplays };
+}
+
 export const useCourseListStore = create<CourseListState>()(
   persist(
     (set, get) => ({
       courses: [],
       replayCounts: {},
+      replayErrors: {},
       parsedCounts: {},
       latestReplayDate: {},
       allReplays: [],
       loaded: false,
       loading: false,
       load: async () => {
-        if ((get().loaded && get().courses.length > 0) || get().loading) return;
+        if (get().loading) return;
+        // 课程列表及回放数据均已缓存（刷新后从 sessionStorage 恢复）
+        if (get().loaded && get().courses.length > 0 && get().allReplays.length > 0) return;
+        // 课程列表已缓存但回放数据缺失，只需补拉回放
+        if (get().loaded && get().courses.length > 0 && Object.keys(get().replayCounts).length === 0) {
+          set({ loading: true });
+          try {
+            const result = await loadReplaysForCourses(get().courses);
+            set({ ...result, loaded: true, loading: false });
+            _silentRetryFailed(get, set);
+          } catch {
+            set({ loading: false });
+          }
+          return;
+        }
         set({ loading: true });
         try {
-          const list = await listCourses();
+          const list = get().courses.length > 0 ? get().courses : await listCourses();
           set({ courses: list });
-          const allReplays: ReplayWithCourse[] = [];
-          const replayCounts: Record<number, number> = {};
-          const parsedCounts: Record<number, number> = {};
-          const latestReplayDate: Record<number, number> = {};
-          await Promise.all(
-            list.map((c) =>
-              fetchReplays(courseKey(c))
-                .then((replays) => {
-                  replayCounts[c.id] = replays.length;
-                  parsedCounts[c.id] = replays.filter((r) => r.has_result).length;
-                  latestReplayDate[c.id] = computeMaxDate(replays);
-                  for (const r of replays) {
-                    allReplays.push({ ...r, course: c, key: courseKey(c) });
-                  }
-                })
-                .catch(() => {
-                  replayCounts[c.id] = 0;
-                  parsedCounts[c.id] = 0;
-                  latestReplayDate[c.id] = 0;
-                }),
-            ),
-          );
-          set({ replayCounts, parsedCounts, latestReplayDate, allReplays, loaded: true, loading: false });
+          const result = await loadReplaysForCourses(list);
+          set({ ...result, loaded: true, loading: false });
+          _silentRetryFailed(get, set);
         } catch {
           set({ loading: false });
         }
       },
       refresh: async () => {
+        if (get().loading) return;
         set({ loading: true });
         try {
           const list = await listCourses();
           set({ courses: list });
-          const allReplays: ReplayWithCourse[] = [];
-          const replayCounts: Record<number, number> = {};
-          const parsedCounts: Record<number, number> = {};
-          const latestReplayDate: Record<number, number> = {};
-          await Promise.all(
-            list.map((c) =>
-              fetchReplays(courseKey(c))
-                .then((replays) => {
-                  replayCounts[c.id] = replays.length;
-                  parsedCounts[c.id] = replays.filter((r) => r.has_result).length;
-                  latestReplayDate[c.id] = computeMaxDate(replays);
-                  for (const r of replays) {
-                    allReplays.push({ ...r, course: c, key: courseKey(c) });
-                  }
-                })
-                .catch(() => {
-                  replayCounts[c.id] = 0;
-                  parsedCounts[c.id] = 0;
-                  latestReplayDate[c.id] = 0;
-                }),
-            ),
-          );
-          set({ replayCounts, parsedCounts, latestReplayDate, allReplays, loaded: true, loading: false });
+          const result = await loadReplaysForCourses(list);
+          set({ ...result, loaded: true, loading: false });
+          _silentRetryFailed(get, set);
         } catch {
           set({ loading: false });
         }
@@ -110,12 +147,54 @@ export const useCourseListStore = create<CourseListState>()(
       storage: createJSONStorage(() => sessionStorage),
       partialize: (s) => ({
         courses: s.courses,
+        loaded: s.loaded,
         replayCounts: s.replayCounts,
         parsedCounts: s.parsedCounts,
         latestReplayDate: s.latestReplayDate,
         allReplays: s.allReplays,
-        loaded: s.loaded,
       }),
     },
   ),
 );
+
+/** 后台静默重试加载失败的课程回放，成功后更新 store */
+function _silentRetryFailed(
+  get: () => CourseListState,
+  set: (fn: (s: CourseListState) => Partial<CourseListState>) => void,
+) {
+  const { replayErrors, courses } = get();
+  const failedIds = Object.keys(replayErrors)
+    .filter((id) => replayErrors[Number(id)])
+    .map(Number);
+  if (failedIds.length === 0) return;
+
+  for (const courseId of failedIds) {
+    const course = courses.find((c) => c.id === courseId);
+    if (!course) continue;
+    setTimeout(async () => {
+      try {
+        const replays = await fetchReplaysWithRetry(course);
+        set((s) => {
+          const newReplayCounts = { ...s.replayCounts, [courseId]: replays.length };
+          const newReplayErrors = { ...s.replayErrors };
+          delete newReplayErrors[courseId];
+          const newParsedCounts = { ...s.parsedCounts, [courseId]: replays.filter((r) => r.has_result).length };
+          const newLatestReplayDate = { ...s.latestReplayDate, [courseId]: computeMaxDate(replays) };
+          const newAllReplays = s.allReplays.filter((r) => r.course.id !== courseId);
+          for (const r of replays) {
+            newAllReplays.push({ ...r, course, key: courseKey(course) });
+          }
+          return {
+            replayCounts: newReplayCounts,
+            replayErrors: newReplayErrors,
+            parsedCounts: newParsedCounts,
+            latestReplayDate: newLatestReplayDate,
+            allReplays: newAllReplays,
+          };
+        });
+      } catch {
+        // 仍然失败，保持 replayErrors 标记，下次 load/refresh 时会再次尝试
+      }
+    }, RETRY_DELAY);
+  }
+}

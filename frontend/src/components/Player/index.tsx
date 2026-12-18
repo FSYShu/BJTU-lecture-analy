@@ -53,6 +53,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
   const subtitleUrlRef = useRef<string>('');
   const transcriptsRef = useRef<Transcript[] | undefined>(undefined);
   const hlsRef = useRef<Hls | null>(null);
+  const pipObserverRef = useRef<IntersectionObserver | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wasPlayingRef = useRef(false);
   const onTimeUpdateRef = useRef(onTimeUpdate);
@@ -168,6 +169,21 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
 
       artRef.current = art;
 
+      // 自动画中画：播放器滚出视口时自动进入 PiP，滚回时退出
+      const pipObserver = new IntersectionObserver(
+        ([entry]) => {
+          const video = art.video as HTMLVideoElement;
+          if (entry.intersectionRatio < 0.5 && art.playing && !document.pictureInPictureElement) {
+            video.requestPictureInPicture?.().catch(() => {});
+          } else if (entry.intersectionRatio >= 0.5 && document.pictureInPictureElement === video) {
+            document.exitPictureInPicture?.().catch(() => {});
+          }
+        },
+        { threshold: [0, 0.5, 1] }
+      );
+      pipObserver.observe(container);
+      pipObserverRef.current = pipObserver;
+
       art.on('ready', () => {
         if (pendingSeekRef.current !== null) {
           const t = pendingSeekRef.current;
@@ -207,6 +223,8 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
     }
 
     return () => {
+      pipObserverRef.current?.disconnect();
+      pipObserverRef.current = null;
       if (hlsRef.current) {
         try { hlsRef.current.destroy(); } catch { /* noop */ }
         hlsRef.current = null;

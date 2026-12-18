@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { User } from '@/types';
 import { useTaskStore } from '@/store/task';
+import { useCourseCacheStore } from '@/store/courseCache';
+import { useCourseListStore } from '@/store/courseListData';
 
 interface AuthState {
   user: User | null;
@@ -30,10 +32,17 @@ export const useAuthStore = create<AuthState>((set) => ({
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('task-store');
+    sessionStorage.removeItem('course-detail-cache');
+    sessionStorage.removeItem('course-list-cache');
     useTaskStore.getState().setTask(null);
     useTaskStore.getState().setActiveTasks([]);
-
     useTaskStore.getState().clearSucceededTasks();
+    useCourseCacheStore.getState().clearAll();
+    useCourseListStore.setState({
+      courses: [], replayCounts: {}, replayErrors: {},
+      parsedCounts: {}, latestReplayDate: {}, allReplays: [],
+      loaded: false, loading: false,
+    });
     set({ user: null, token: null });
   },
 }));

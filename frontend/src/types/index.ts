@@ -26,6 +26,7 @@ export interface Replay {
   uuid?: string;
   latest_task_status?: string | null;
   has_result?: boolean;
+  has_full_result?: boolean;
 }
 
 export interface Task {

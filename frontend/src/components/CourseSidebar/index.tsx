@@ -1,10 +1,53 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { courseKey } from '@/api/courses';
 import { useTaskStore } from '@/store/task';
 import { useCourseListStore } from '@/store/courseListData';
 import { useCourseUIStore } from '@/store/courseUI';
 import type { Replay } from '@/types';
+
+/** 文本溢出时 hover 或选中跑马灯滚动，左右遮罩独立控制 */
+function MarqueeText({ children, active }: { children: React.ReactNode; active?: boolean }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  const [distance, setDistance] = useState(0);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const inner = innerRef.current;
+    if (!container || !inner) return;
+    const dist = inner.scrollWidth - container.clientWidth;
+    setOverflowing(dist > 1);
+    setDistance(-dist);
+  }, [children]);
+
+  const scrollClass = overflowing
+    ? `sidebar-marquee ${active ? 'sidebar-marquee-active' : ''}`
+    : '';
+  const maskClass = overflowing
+    ? `sidebar-right-mask ${active ? 'sidebar-right-mask-active' : ''}`
+    : '';
+
+  return (
+    <div
+      ref={containerRef}
+      className="overflow-hidden flex-1 min-w-0"
+    >
+      <div className={maskClass}>
+        <div className={overflowing ? `sidebar-left-mask ${active ? 'sidebar-left-mask-active' : ''}` : ''}>
+          <div
+            ref={innerRef}
+            className={`inline-block whitespace-nowrap ${overflowing ? 'pr-2' : ''} ${scrollClass}`}
+            style={overflowing ? { '--marquee-distance': `${distance}px` } as React.CSSProperties : undefined}
+          >
+            {children}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface CourseSidebarProps {
   selectedReplayId?: number | null;
@@ -36,9 +79,31 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
     return () => observer.disconnect();
   }, [expanded]);
 
-  const { courses, replayCounts, latestReplayDate, allReplays, loaded, loading, load } = useCourseListStore();
+  const { courses, replayCounts, replayErrors, latestReplayDate, allReplays, loaded, loading, load, refresh } = useCourseListStore();
   const { searchQuery, sortKey, setSearchQuery, setSortKey } = useCourseUIStore();
   const justCollapsedRef = useRef(false);
+  const prevActiveCountRef = useRef<number>(0);
+
+  // 有活跃任务时定期刷新（/replays 已改为读 DB，不访问平台，成本很低）
+  useEffect(() => {
+    const prevCount = prevActiveCountRef.current;
+    prevActiveCountRef.current = activeTasks.length;
+
+    if (activeTasks.length > 0) {
+      const timer = window.setInterval(() => {
+        refresh();
+      }, 3000);
+      return () => window.clearInterval(timer);
+    }
+
+    // 任务从有到无时，延迟刷新确保后端数据已落库
+    if (prevCount > 0 && activeTasks.length === 0) {
+      const timer = window.setTimeout(() => {
+        refresh();
+      }, 2000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeTasks.length, refresh]);
 
   const handleCollapse = () => {
     onExpandedChange(false);
@@ -93,19 +158,24 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
     return activeTasks.some((t) => t.lecture_id === r.lecture_id && ACTIVE_STATUSES.has(t.status) && t.status !== 'queued');
   };
 
+  const isReplayParsed = (r: Replay): boolean => {
+    return !!r.has_full_result && !isReplayQueued(r) && !isReplayParsing(r);
+  };
+
+  const isReplayPartialParsed = (r: Replay): boolean => {
+    return !!r.has_result && !r.has_full_result && !isReplayQueued(r) && !isReplayParsing(r);
+  };
+
   const dateDigits = searchQuery.trim().replace(/\D/g, '');
   const isDateSearch = dateDigits.length > 0;
 
   return (
-    <div className="shrink-0 h-full relative">
-      <div
-        className={`h-full flex flex-col transition-all duration-300 overflow-hidden ${
-          expanded
-            ? 'w-[21rem] border-r border-gray-200 dark:border-gray-700/50 bg-gray-100/50 dark:bg-gray-800/50 backdrop-blur-sm'
-            : 'w-0'
-        }`}
-      >
-        <div className="min-w-[21rem] h-full flex flex-col">
+    <div
+      className="absolute top-0 left-0 h-full w-[21rem] transition-transform duration-300 z-20"
+      style={{ transform: expanded ? 'translateX(0)' : 'translateX(-100%)' }}
+    >
+        <div className="h-full flex flex-col border-r border-gray-200 dark:border-gray-700/50 bg-gray-100/50 dark:bg-gray-800/50 backdrop-blur-sm">
+          <div className="h-full flex flex-col">
           <div className="flex items-center px-4 py-3">
             <div className="flex items-center gap-2">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-500 dark:text-primary-400">
@@ -166,10 +236,14 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                 {filteredCourses.map((c) => {
                   const key = courseKey(c);
                   const isCurrent = key === currentKey;
-                  const count = replayCounts[c.id] ?? 0;
-                  const hasReplays = count > 0;
+                    const hasError = !!replayErrors[c.id];
+                    const count = replayCounts[c.id];
+                    const hasReplays = (count ?? 0) > 0;
                   const courseLabel = c.course_num && c.fz_id ? `${c.course_num}[${c.fz_id}]` : c.course_num || '';
-                  const courseReplays = isCurrent ? replays : allReplays.filter((r) => r.course.id === c.id);
+                    const allReplaysForCourse = allReplays.filter((r) => r.course.id === c.id);
+                    const courseReplays = allReplaysForCourse.length > 0
+                      ? [...allReplaysForCourse].reverse()
+                      : (isCurrent ? replays : []);
                   const displayReplays = isDateSearch
                     ? courseReplays.filter((r) => {
                         const rawDate = r.teach_time_str || r.class_begin_time || '';
@@ -180,13 +254,16 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
 
                   return (
                     <div key={c.id}>
+                        {c.source === "upload" && (
+                          <div className="my-1.5 mx-3 border-t border-gray-300 dark:border-gray-600" />
+                        )}
                       <Link
-                        to={hasReplays ? `/courses/${key}` : '#'}
-                        onClick={(e) => { if (!hasReplays) e.preventDefault(); }}
+                          to={hasReplays || hasError ? `/courses/${key}` : '#'}
+                          onClick={(e) => { if (!hasReplays && !hasError) e.preventDefault(); }}
                         className={`relative block px-3 py-3 rounded-xl transition-all group ${
                           isCurrent
                             ? 'bg-primary-50 dark:bg-primary-900/30'
-                            : hasReplays
+                              : hasReplays || hasError
                               ? 'hover:bg-gray-25 dark:hover:bg-gray-700/40'
                               : 'opacity-50'
                         }`}
@@ -194,13 +271,30 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                         {isCurrent && (
                           <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-7 rounded-r-full bg-primary-500 dark:bg-primary-400" />
                         )}
-                        <div className={`text-base leading-snug line-clamp-2 ${
+                          <div className="flex items-center gap-2">
+                            <span className={`text-base leading-snug line-clamp-1 flex-1 ${
                           isCurrent
                             ? 'text-primary-700 dark:text-primary-300 font-medium'
                             : 'text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-gray-100'
                         }`}>
                           {c.title}
+                            </span>
+                            {isCurrent && courseLoading && (
+                              <svg className="animate-spin shrink-0 text-primary-500 dark:text-primary-400" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                              </svg>
+                            )}
+                            {replayCounts[c.id] != null && !((isCurrent && courseLoading)) && (
+                              <span className={`text-xs shrink-0 ${
+                                isCurrent
+                                  ? 'text-primary-500 dark:text-primary-400'
+                                  : 'text-gray-400 dark:text-gray-500'
+                              }`}>
+                                {count}节
+                              </span>
+                            )}
                         </div>
+                          {(courseLabel || c.teacher_name) && (
                         <div className="flex items-center gap-2 mt-1">
                           {courseLabel && (
                             <span className={`text-xs px-2 py-0.5 rounded ${
@@ -211,24 +305,13 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                               {courseLabel}
                             </span>
                           )}
+                              {c.teacher_name && (
                           <span className="text-sm text-gray-400 dark:text-gray-500">
-                            {c.teacher_name || ''}
+                                  {c.teacher_name}
                           </span>
-                          {isCurrent && courseLoading && (
-                            <svg className="animate-spin ml-auto text-primary-500 dark:text-primary-400" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                            </svg>
+                              )}
+                            </div>
                           )}
-                          {replayCounts[c.id] != null && !((isCurrent && courseLoading)) && (
-                            <span className={`text-xs ml-auto ${
-                              isCurrent
-                                ? 'text-primary-500 dark:text-primary-400'
-                                : 'text-gray-400 dark:text-gray-500'
-                            }`}>
-                              {count}节
-                            </span>
-                          )}
-                        </div>
                       </Link>
                       {showReplayList && (
                         <div className="ml-1 mt-0.5 mb-1 border-l border-gray-200 dark:border-gray-700 pl-2 space-y-0.5">
@@ -237,24 +320,30 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                             const digits = rawDate.replace(/\D/g, '');
                             const dateStr = digits.length >= 8
                               ? `${digits.slice(0,4)}-${digits.slice(4,6)}-${digits.slice(6,8)}`
-                              : rawDate || '—';
+                                : rawDate || '本地视频';
                             const section = r.course_between?.replace(/^\d{4}[-/]?\d{2}[-/]?\d{2}[\s·]*/, '') || '';
                             const isActive = selectedReplayId === String(r.id);
                             const isQueued = isReplayQueued(r);
                             const isParsing = isReplayParsing(r);
+                              const isParsed = isReplayParsed(r);
+                              const isPartialParsed = isReplayPartialParsed(r);
                             return (
                               <Link
                                 key={r.id}
                                 to={`/courses/${key}?replay=${r.id}`}
-                                className={`block px-2 py-1.5 rounded transition-all ${
+                                  onClick={(e) => { if (courseLoading) e.preventDefault(); }}
+                                  className={`sidebar-replay-link flex items-center px-2 py-1.5 rounded transition-all ${
+                                    courseLoading ? 'opacity-50' : ''
+                                  } ${
                                   isActive
-                                    ? 'bg-primary-100 dark:bg-primary-900/40 font-medium'
+                                      ? 'bg-primary-50 dark:bg-primary-900/30 font-medium'
                                     : 'hover:bg-gray-100 dark:hover:bg-gray-700/40'
                                 }`}
                               >
-                                <span className={`text-base ${isActive ? 'text-primary-700 dark:text-primary-300' : 'text-gray-700 dark:text-gray-200'}`}>
+                                  <span className={`text-base shrink-0 pr-1 ${isActive ? 'text-primary-700 dark:text-primary-300' : 'text-gray-700 dark:text-gray-200'}`}>
                                   {dateStr}
                                 </span>
+                                  <MarqueeText active={isActive}>
                                 {section && (
                                   <span className={`ml-1.5 text-sm ${isActive ? 'text-primary-500 dark:text-primary-400' : 'text-gray-400 dark:text-gray-500'}`}>
                                     {section}
@@ -265,8 +354,9 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                     {r.class_room}
                                   </span>
                                 )}
-                                {(isQueued || isParsing) && (
-                                  <span className="ml-1.5">
+                                  </MarqueeText>
+                                  {(isQueued || isParsing || isParsed || isPartialParsed) && (
+                                    <span className="ml-auto shrink-0 pl-1">
                                     {isQueued && (
                                       <span className="text-xs text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-800/40 px-1.5 py-0.5 rounded">
                                         排队中
@@ -277,6 +367,16 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                         解析中
                                       </span>
                                     )}
+                                      {isPartialParsed && (
+                                        <span className="text-xs text-success-600 dark:text-success-400 bg-success-100 dark:bg-success-800/40 px-1.5 py-0.5 rounded">
+                                          部分解析
+                                        </span>
+                                      )}
+                                      {isParsed && (
+                                        <span className="text-xs text-success-600 dark:text-success-400 bg-success-100 dark:bg-success-800/40 px-1.5 py-0.5 rounded">
+                                          已解析
+                                        </span>
+                                      )}
                                   </span>
                                 )}
                               </Link>
@@ -292,34 +392,36 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
           </div>
         </div>
       </div>
-      {expanded && (
-        <button
-          onClick={handleCollapse}
-          className="absolute left-full top-1/2 -translate-y-1/2 w-6 h-12 flex items-center justify-center rounded-r-lg bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-all border border-l-0 border-gray-200 dark:border-gray-700"
-          title="收起课程列表"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </button>
-      )}
+
       {!expanded && (
-        <>
           <div
-            className="absolute left-full top-0 bottom-0 w-6 z-10"
+          className="absolute left-full top-0 bottom-0 w-12 z-10"
             onMouseEnter={() => { if (!justCollapsedRef.current) onExpandedChange(true); }}
           />
+      )}
           <button
-            onClick={() => onExpandedChange(true)}
-            className="absolute left-full top-1/2 -translate-y-1/2 w-6 h-12 flex items-center justify-center rounded-r-lg bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-all border border-l-0 border-gray-200 dark:border-gray-700"
-            title="展开课程列表"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 18l6-6-6-6" />
+        onClick={expanded ? handleCollapse : () => onExpandedChange(true)}
+        className="absolute left-full top-1/2 -translate-y-1/2 group z-20"
+        title={expanded ? "收起课程列表" : "展开课程列表"}
+      >
+        <svg width="24" height="128" viewBox="0 0 24 128" fill="none">
+          <path
+            d="M0,0 A102,102 0 0 1 0,128 Z"
+            className="fill-primary-50 dark:fill-primary-900/30 group-hover:fill-primary-100 dark:group-hover:fill-primary-900/50 transition-colors"
+          />
+          <path
+            d="M0,0 A102,102 0 0 1 0,128"
+            className="stroke-primary-200 dark:stroke-primary-700"
+            strokeWidth="1" fill="none"
+          />
+          <path
+            d="M0,-6 L6,0 L0,6"
+            transform={expanded ? "translate(11,64) scale(-1,1)" : "translate(5,64)"}
+            className="stroke-primary-600 dark:stroke-primary-400"
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"
+          />
             </svg>
           </button>
-        </>
-      )}
     </div>
   );
 }

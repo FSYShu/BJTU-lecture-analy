@@ -1,10 +1,16 @@
 """按课次回放查询 AI 解析结果。每节回放对应独立的解析。"""
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+import io
+import re
+import tempfile
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_lecture_access
-from app.db.models import Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
+from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
 from app.db.session import get_db
 from app.schemas.keypoint import KeypointOut
 from app.schemas.mindmap import MindmapOut
@@ -13,6 +19,7 @@ from app.schemas.summary import SummaryOut
 from app.schemas.task import TaskOut
 from app.schemas.transcript import TranscriptOut
 from app.services import task_service
+from app.services.subtitle_export_service import FORMAT_MAP, MIME_MAP
 
 router = APIRouter()
 
@@ -38,6 +45,48 @@ def list_transcripts(
         return []
     stmt = select(Transcript).where(Transcript.task_id == latest_task_id).order_by(Transcript.start_sec)
     return list(db.execute(stmt).scalars())
+
+
+@router.get("/{lecture_id}/export_subtitle")
+def export_subtitle(
+    lecture_id: int,
+    format: str = Query("srt", description="导出格式：srt / vtt / ass"),
+    ids: str | None = None,
+    _lecture: Lecture = Depends(require_lecture_access),
+    db: Session = Depends(get_db),
+) -> Response:
+    if format not in FORMAT_MAP:
+        raise HTTPException(422, f"不支持的格式：{format}，允许值：srt / vtt / ass")
+
+    latest_task_id = _latest_transcript_task_id(db, lecture_id)
+    if not latest_task_id:
+        raise HTTPException(404, "该课次暂无字幕")
+
+    stmt = select(Transcript).where(Transcript.task_id == latest_task_id).order_by(Transcript.start_sec)
+    transcripts = list(db.execute(stmt).scalars())
+
+    if ids:
+        selected_ids = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        transcripts = [t for t in transcripts if t.id in selected_ids]
+
+    content = FORMAT_MAP[format](transcripts)
+
+    # 文件名：课程名_日期.格式
+    course = db.get(Course, _lecture.course_id)
+    course_title = course.title if course else "课程"
+    date_str = _lecture.teach_time_str or ""
+    filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
+    filename = f"{safe_prefix}.{format}"
+    ascii_fallback = re.sub(r'[^\x20-\x7e]', '', safe_prefix) or f"subtitle_{lecture_id}"
+    cd = f"attachment; filename=\"{ascii_fallback}.{format}\"; filename*=UTF-8''{quote(filename)}"
+
+
+    return Response(
+        content=content,
+        media_type=MIME_MAP[format],
+        headers={"Content-Disposition": cd},
+    )
 
 
 @router.get("/{lecture_id}/keypoints", response_model=list[KeypointOut])

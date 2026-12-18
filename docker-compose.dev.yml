@@ -24,7 +24,7 @@ services:
       - EXPORT_DIR=/app/storage/exports
       - CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
     ports:
-      - "8000:8000"
+      - "8001:8000"
     volumes:
       # 源码挂载：宿主改代码 → 容器内热重载
       - ./backend/app:/app/app:cached

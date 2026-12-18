@@ -62,10 +62,10 @@ cd backend
 uv sync                 # 按 pyproject.toml + uv.lock 安装锁定依赖
 uv run playwright install chromium   # 安装 Playwright 浏览器二进制（SSO 登录依赖）
 uv run python scripts/init_db.py   # 初始化 SQLite 表
-uv run python run.py              # 启动后端（单进程 + ProactorEventLoop）
+uv run uvicorn app.main:app --port 8001   # 启动后端
 ```
 
-> **Windows 注意**：不要用 `uvicorn --reload` 启动。reload 会强制 `WindowsSelectorEventLoop`，而 Playwright async API 依赖 `ProactorEventLoop` 的 subprocess 支持，二者冲突会导致 SSO 登录 500。`run.py` 已显式设置 `ProactorEventLoop` 并单进程启动；改代码后需手动重启（Ctrl+C 后重新运行）。
+> **Windows 注意**：不要用 `uvicorn --reload` 启动。reload 会强制 `WindowsSelectorEventLoop`，而 Playwright async API 依赖 `ProactorEventLoop` 的 subprocess 支持，二者冲突会导致 SSO 登录 500。推荐用 `powershell scripts/run.ps1` 启动，脚本已内置 ProactorEventLoop 设置；手动启动时需在代码中显式设置事件循环策略。
 
 API 文档：http://localhost:8000/docs
 

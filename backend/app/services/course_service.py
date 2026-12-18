@@ -1,7 +1,10 @@
 """课程服务。P0-01。"""
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import AppError
 from app.db.models import Course, CourseAuthorization, Lecture, User
 from app.schemas.course import CourseImportIn
 
@@ -9,7 +12,7 @@ from app.schemas.course import CourseImportIn
 def list_accessible_courses(db: Session, user: User) -> list[Course]:
     if user.role in ("teacher", "admin"):
         return list(db.query(Course).all())
-    from datetime import datetime
+
     now = datetime.now().replace(microsecond=0)
     stmt = (
         select(Course)
@@ -27,7 +30,7 @@ def get_accessible_course(db: Session, user: User, course_id: int) -> Course | N
     """单条课程查询（带授权校验）。未授权返回 None。"""
     if user.role in ("teacher", "admin"):
         return db.get(Course, course_id)
-    from datetime import datetime
+
     now = datetime.now().replace(microsecond=0)
     stmt = (
         select(Course)
@@ -48,7 +51,7 @@ def _pick_unique_course(rows: list[Course], course_key: str) -> Course | None:
         return None
     if len(rows) == 1:
         return rows[0]
-    from app.core.exceptions import AppError
+
 
     raise AppError(
         code="COURSE_KEY_AMBIGUOUS",
