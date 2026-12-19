@@ -11,6 +11,7 @@
 每个用例 docstring 标注用例编号（TC-XXX-nn），与测试报告一一对应。
 """
 import json
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -978,21 +979,39 @@ class TestBlackboxFailures:
     """异常路径黑盒测试：TC-B-03/04。"""
 
     def _patch_session_local(self, monkeypatch, engine):
-        """让 SessionLocal 使用测试引擎，使 worker 能看到测试数据。"""
+        """让 SessionLocal 使用测试引擎，使 worker 能看到测试数据。
+
+        返回 TestingSL 供 fake_worker 闭包捕获，避免 daemon thread 在
+        monkeypatch 撤销后才执行时拿到原始 SessionLocal。
+        """
         from sqlalchemy.orm import sessionmaker
         TestingSL = sessionmaker(bind=engine, autoflush=False, autocommit=False)
         import app.db.session as session_mod
         monkeypatch.setattr(session_mod, "SessionLocal", TestingSL)
+        return TestingSL
+
+    def _make_sync_thread(self, monkeypatch):
+        """将 threading.Thread 替换为同步执行，消除 daemon thread 竞态。"""
+        class _SyncThread:
+            def __init__(self, target, args=(), kwargs=None, daemon=False):
+                self._target = target
+                self._args = args
+                self._kwargs = kwargs or {}
+            def start(self):
+                self._target(*self._args, **self._kwargs)
+            def join(self, timeout=None):
+                pass
+        monkeypatch.setattr(threading, "Thread", _SyncThread)
 
     def test_audio_extraction_failure_marks_task_failed(self, client, db, monkeypatch, engine):
         """TC-B-03 音频提取异常时任务标记 failed，error_code 为 IO_ERROR。"""
         _enable_ai(monkeypatch)
-        self._patch_session_local(monkeypatch, engine)
+        TestingSL = self._patch_session_local(monkeypatch, engine)
+        self._make_sync_thread(monkeypatch)
 
         def fake_worker(task_id):
-            from app.db.session import SessionLocal
             from app.services import task_service
-            s = SessionLocal()
+            s = TestingSL()
             try:
                 task_service.mark_failed(s, task_id, "IO_ERROR", "音频提取失败：ffmpeg 返回码 1")
             finally:
@@ -1020,12 +1039,12 @@ class TestBlackboxFailures:
     def test_asr_failure_then_retry_preserves_history(self, client, db, monkeypatch, engine):
         """TC-B-04 ASR 服务异常时任务标记 failed（ASR_ERROR），重试重置原任务。"""
         _enable_ai(monkeypatch)
-        self._patch_session_local(monkeypatch, engine)
+        TestingSL = self._patch_session_local(monkeypatch, engine)
+        self._make_sync_thread(monkeypatch)
 
         def fake_worker(task_id):
-            from app.db.session import SessionLocal
             from app.services import task_service
-            s = SessionLocal()
+            s = TestingSL()
             try:
                 task_service.mark_failed(s, task_id, "ASR_ERROR", "ASR 转写失败：连接超时")
             finally:

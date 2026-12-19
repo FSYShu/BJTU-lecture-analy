@@ -60,9 +60,8 @@ jobs:
     environment: production
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
       - name: Deploy
-        run: bash scripts/deploy.sh
+        run: bash /home/FSYShu/BJTU-lecture-analy/scripts/deploy.sh
       - name: Failure notify
         if: failure()
         run: |

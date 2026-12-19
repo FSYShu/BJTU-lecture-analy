@@ -30,5 +30,5 @@ export const uploadVideo = (title: string, file: File, teacherName?: string) => 
     timeout: 300000,
   }).then((r) => r.data);
 };
-export const regenerateLecture = (lectureId: number, target: 'transcript' | 'keypoints' | 'summary' | 'mindmap') =>
+export const regenerateLecture = (lectureId: number, target: 'transcript' | 'keypoints' | 'summary' | 'mindmap' | 'courseware') =>
   client.post<Task>(`/lectures/${lectureId}/regenerate`, null, { params: { target } }).then((r) => r.data);

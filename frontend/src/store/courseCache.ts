@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap } from '@/types';
+import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, CoursewarePage } from '@/types';
 
 export interface CourseDetailCache {
   course: Course | null;
@@ -8,6 +8,7 @@ export interface CourseDetailCache {
   keypoints: Keypoint[];
   summary: Summary | null;
   mindmap: Mindmap | null;
+  coursewarePages: CoursewarePage[];
   replays: Replay[];
   selectedReplayId: number | null;
   replayVideoUrl: string;
@@ -39,6 +40,7 @@ const EMPTY: CourseDetailCache = {
   keypoints: [],
   summary: null,
   mindmap: null,
+  coursewarePages: [],
   replays: [],
   selectedReplayId: null,
   replayVideoUrl: '',

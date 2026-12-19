@@ -50,7 +50,9 @@ client.interceptors.response.use(
 
     if (err.response?.status === 404 && !err.config.__retried) {
       const msg = err.response?.data?.detail || err.response?.data?.message || '';
-      if (!msg.includes('尚未生成')) {
+      // 只有认证失效导致的 404 才清除 token 并弹重新登录；
+      // 业务级 404（任务不存在、资源未找到等）不应登出用户。
+      if (msg.includes('认证') || msg.includes('token') || msg.includes('登录')) {
         err.config.__retried = true;
         localStorage.removeItem('token');
 

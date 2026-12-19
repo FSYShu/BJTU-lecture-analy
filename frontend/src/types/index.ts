@@ -94,6 +94,17 @@ export interface TranscriptMeta {
   last: Transcript | null;
 }
 
+export interface CoursewarePage {
+  id: number;
+  page_no: number;
+  image_path: string;
+  start_sec: number;
+  end_sec: number | null;
+  phash: string | null;
+  width: number | null;
+  height: number | null;
+}
+
 /** 课次首屏聚合结果（docs/11 流量优化 F4）。 */
 export interface LectureOverview {
   lecture_id: number;

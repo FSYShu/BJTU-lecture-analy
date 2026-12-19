@@ -19,6 +19,10 @@ dependencies = [
     "tenacity>=8.2,<9",
     "playwright>=1.64.0",
     "bcrypt>=4,<6",
+    "Pillow>=10,<14",
+    "imagehash>=4,<5",
+    "python-pptx>=1.0.2",
+    "img2pdf>=0.6.3",
 ]
 
 [project.optional-dependencies]

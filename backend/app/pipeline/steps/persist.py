@@ -15,7 +15,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import Course, Keypoint, Mindmap, Summary, Transcript
+from app.db.models import Course, CoursewarePage, Keypoint, Mindmap, Summary, Transcript
 from app.db.models.keypoint import KEYPOINT_CATEGORIES
 from app.pipeline.errors import StepError
 
@@ -105,6 +105,38 @@ def save_mindmap(
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         raise StepError("PERSIST_FAIL", f"导图落库失败：{exc}", step="persist") from exc
+
+
+def save_courseware_pages(
+    db: Session,
+    task_id: int,
+    course_id: int,
+    lecture_id: int,
+    pages: list[dict],
+) -> None:
+    """保存课件页记录。同一 lecture 先清除旧记录再写入，避免重试产生重复。"""
+    try:
+        deleted = db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lecture_id).delete(synchronize_session=False)
+        if deleted:
+            logger.info("[persist] 课件页：清除旧记录 {} 条（lecture_id={}）", deleted, lecture_id)
+        for page in pages:
+            db.add(CoursewarePage(
+                task_id=task_id,
+                course_id=course_id,
+                lecture_id=lecture_id,
+                page_no=page["page_no"],
+                image_path=page["image_path"],
+                start_sec=page["start_sec"],
+                end_sec=page.get("end_sec"),
+                phash=page.get("phash"),
+                width=page.get("width"),
+                height=page.get("height"),
+            ))
+        db.commit()
+        logger.info("[persist] 课件页落库完成：{} 条（lecture_id={}）", len(pages), lecture_id)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise StepError("PERSIST_FAIL", f"课件页落库失败：{exc}", step="persist") from exc
 
 
 def _save_transcripts(

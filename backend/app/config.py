@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     # 平台 VTT 字幕覆盖时长占比达到该阈值时直接复用，不再调用 ASR（docs/01:948）
     vtt_min_coverage: float
 
+    # ---------- M4 课件页提取 ----------
+    courseware_frame_interval: float
+    courseware_similarity_threshold: float
+    courseware_min_consecutive_frames: int
+    courseware_image_dir: str
+
     oss_access_key_id: str
     oss_access_key_secret: str
     oss_endpoint: str
@@ -100,7 +106,7 @@ class Settings(BaseSettings):
         if self.database_url.startswith("sqlite:///./"):
             self.database_url = f"sqlite:///{_STORAGE_DIR / 'db' / 'app.db'}"
         for attr in ("storage_root", "video_cache_dir", "audio_cache_dir",
-                     "log_dir", "export_dir"):
+                     "log_dir", "export_dir", "courseware_image_dir"):
             v = getattr(self, attr)
             if v.startswith("./"):
                 setattr(self, attr, str(_BACKEND_DIR / v[2:]))

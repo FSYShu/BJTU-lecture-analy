@@ -31,6 +31,7 @@ class CourseContext:
     video_url: str | None = None
     vtt_sentences: list[dict] = field(default_factory=list)
     zsd_items: list[dict] = field(default_factory=list)
+    vga_stream_url: str | None = None
     platform_error: str | None = None
 
 
@@ -43,12 +44,20 @@ def fetch_metadata(db: Session, course_id: int, lecture_id: int | None = None) -
 
     # 人工导入的课程：lecture.video_url 已存在，无需访问课程平台
     if course.source != "platform":
-        return CourseContext(course=course, video_url=lecture.video_url if lecture else None)
+        return CourseContext(
+            course=course,
+            video_url=lecture.video_url if lecture else None,
+            vga_stream_url=lecture.vga_stream_url if lecture else None,
+        )
 
     # 平台课程但 video_url 已由 parse_replay 端点设置，无需再次拉取平台元数据
     if lecture and lecture.video_url:
         logger.info("[metadata] lecture video_url 已存在，跳过平台元数据拉取")
-        return CourseContext(course=course, video_url=lecture.video_url)
+        return CourseContext(
+            course=course,
+            video_url=lecture.video_url,
+            vga_stream_url=lecture.vga_stream_url,
+        )
 
     if not course.platform_course_id:
         raise StepError("PLATFORM_UNRECOGNIZED", "平台课程缺少 platform_course_id", step="metadata")
@@ -73,6 +82,7 @@ def fetch_metadata(db: Session, course_id: int, lecture_id: int | None = None) -
         replay_id=replay_id,
         duration_sec=duration_sec,
         video_url=lecture.video_url if lecture else None,
+        vga_stream_url=lecture.vga_stream_url if lecture else None,
     )
     _prefetch_platform_assets(ctx, meta)
     return ctx
@@ -126,6 +136,10 @@ def _apply_meta(course: Course, lecture: Lecture | None, meta: dict, entry: dict
     )
     if video_url and lecture:
         lecture.video_url = str(video_url)[:1024]
+
+    vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl")
+    if vga_url and lecture:
+        lecture.vga_stream_url = str(vga_url)[:1024]
 
     replay_id = _replay_id_of(entry)
 

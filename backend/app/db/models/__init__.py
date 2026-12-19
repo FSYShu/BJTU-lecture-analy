@@ -1,6 +1,7 @@
 """ORM 模型聚合。对应 docs/04-data-model.md。"""
 from app.db.models.authorization import CourseAuthorization
 from app.db.models.course import Course
+from app.db.models.courseware_page import CoursewarePage
 from app.db.models.keypoint import Keypoint
 from app.db.models.lecture import Lecture
 from app.db.models.mindmap import Mindmap
@@ -19,4 +20,5 @@ __all__ = [
     "Keypoint",
     "Summary",
     "Mindmap",
+    "CoursewarePage",
 ]

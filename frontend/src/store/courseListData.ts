@@ -103,6 +103,8 @@ export const useCourseListStore = create<CourseListState>()(
       loading: false,
       load: async () => {
         if (get().loading) return;
+        // 未登录时跳过，避免退出登录后无限重试
+        if (!localStorage.getItem('token')) return;
         // 课程列表及回放数据均已缓存（刷新后从 sessionStorage 恢复）
         if (get().loaded && get().courses.length > 0 && get().allReplays.length > 0) return;
         // 课程列表已缓存但回放数据缺失，只需补拉回放
@@ -130,6 +132,7 @@ export const useCourseListStore = create<CourseListState>()(
       },
       refresh: async () => {
         if (get().loading) return;
+        if (!localStorage.getItem('token')) return;
         set({ loading: true });
         try {
           const list = await listCourses();
