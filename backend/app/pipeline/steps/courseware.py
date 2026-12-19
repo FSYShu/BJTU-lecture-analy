@@ -90,20 +90,29 @@ def _extract_frames(
     进程注册到 proc_registry，用户取消时 proc_registry.terminate(task_id)
     能立即杀掉此 ffmpeg 进程。
     """
-    cmd = [
-        "ffmpeg", "-v", "quiet", "-y",
-        "-protocol_whitelist", "https,http,tcp,tls",
-        "-rw_timeout", "10000000",
-        "-reconnect", "1",
-        "-reconnect_streamed", "1",
-        "-reconnect_delay_max", "5",
-        "-http_persistent", "1",
-        "-multiple_requests", "1",
-        "-tls_verify", "0",
-        "-i", stream_url,
-        "-vf", f"fps=1/{interval}",
-        str(out_dir / "frame_%05d.png"),
-    ]
+    is_local = not stream_url.startswith(("http://", "https://"))
+    if is_local:
+        cmd = [
+            "ffmpeg", "-v", "quiet", "-y",
+            "-i", stream_url,
+            "-vf", f"fps=1/{interval}",
+            str(out_dir / "frame_%05d.png"),
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-v", "quiet", "-y",
+            "-protocol_whitelist", "https,http,tcp,tls",
+            "-rw_timeout", "10000000",
+            "-reconnect", "1",
+            "-reconnect_streamed", "1",
+            "-reconnect_delay_max", "5",
+            "-http_persistent", "1",
+            "-multiple_requests", "1",
+            "-tls_verify", "0",
+            "-i", stream_url,
+            "-vf", f"fps=1/{interval}",
+            str(out_dir / "frame_%05d.png"),
+        ]
     logger.debug("[courseware] ffmpeg 命令：{}", " ".join(cmd))
     proc: subprocess.Popen | None = None
     try:

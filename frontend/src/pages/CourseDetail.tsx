@@ -44,6 +44,7 @@ export default function CourseDetail() {
   const [replayVideoUrl, setReplayVideoUrl] = useState<string>('');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [loadingStream, setLoadingStream] = useState<number | null>(null);
+  const loadingStreamRef = useRef<number | null>(null);
   const [parseStarting, setParseStarting] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
@@ -489,7 +490,7 @@ export default function CourseDetail() {
 
   // 点击回放项：加载视频 + 对应 AI 解析
   const handleSelectReplay = async (r: Replay) => {
-    if (loadingStream !== null) {
+    if (loadingStreamRef.current !== null) {
       pendingReplayRef.current = r;
       return;
     }
@@ -501,6 +502,7 @@ export default function CourseDetail() {
     setReplayVideoUrl('');
     const lid = r.lecture_id ?? null;
 
+    loadingStreamRef.current = r.id;
     setLoadingStream(r.id);
 
     const streamPromise = fetchReplayStream(courseKey, r.id).catch((err: any) => {
@@ -515,6 +517,7 @@ export default function CourseDetail() {
 
     setReplayVideoUrl(url);
     if (!url) toast.error('未获取到视频地址');
+    loadingStreamRef.current = null;
     setLoadingStream(null);
 
     if (lid) {

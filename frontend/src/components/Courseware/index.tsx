@@ -4,7 +4,8 @@ import type { CoursewarePage } from '@/types';
 import { formatTime } from '@/utils/time';
 import Empty from '@/components/Empty';
 import { SeekContext } from '@/components/Player';
-import { client } from '@/api/client';
+
+
 
 type CoursewareFormat = 'pptx' | 'pdf';
 
@@ -23,13 +24,17 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
   const wheelLockRef = useRef(false);
 
   const previewRef = useRef<HTMLDivElement>(null);
+  const fullscreenPreviewRef = useRef<HTMLDivElement>(null);
+  const fullscreenOverlayRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const fullscreenListRef = useRef<HTMLDivElement>(null);
 
   // 导出弹窗状态
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState<CoursewareFormat>('pdf');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [exporting, setExporting] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
 
   // 默认全选
   useEffect(() => {
@@ -135,14 +140,39 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
     }
   };
 
+  const handlePreview = async () => {
+    if (selectedIds.size === 0 || !lectureId) return;
+    setPreviewing(true);
+    try {
+      const idsParam = selectedIds.size === pages.length
+        ? undefined
+        : Array.from(selectedIds).join(',');
+      const params: Record<string, string> = { format: exportFormat };
+      if (idsParam) params.ids = idsParam;
+
+      const query = new URLSearchParams(params).toString();
+      const token = localStorage.getItem('token');
+      // 后端端点直接返回 HTML 页面（含 iframe），window.open 打开新标签页
+      // token 通过 query 参数传递（window.open 无法设置 Authorization 头）
+      const previewUrl = `/api/v1/lectures/${lectureId}/preview_courseware?${query}${token ? `&token=${token}` : ''}`;
+      window.open(previewUrl, '_blank');
+    } catch (err: any) {
+      alert(`预览失败：${err?.message || '未知错误'}`);
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   const allSelected = selectedIds.size === pages.length;
 
   useEffect(() => {
-    const el = previewRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
+    const makeOnWheel = (blockAtBoundary: boolean) => (e: WheelEvent) => {
       const idx = pages.findIndex((p) => p.page_no === (selectedPage ?? activePageNo ?? pages[0]?.page_no));
       if ((e.deltaY < 0 && idx <= 0) || (e.deltaY > 0 && idx >= pages.length - 1)) {
+        if (blockAtBoundary) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
         return;
       }
       e.preventDefault();
@@ -157,19 +187,43 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
         setSelectedPage(pages[idx - 1].page_no);
       }
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [pages, selectedPage, activePageNo]);
+
+    const handlers: { el: HTMLDivElement; fn: (e: WheelEvent) => void }[] = [];
+    if (previewRef.current) handlers.push({ el: previewRef.current, fn: makeOnWheel(false) });
+    if (fullscreenPreviewRef.current) handlers.push({ el: fullscreenPreviewRef.current, fn: makeOnWheel(true) });
+    handlers.forEach(({ el, fn }) => el.addEventListener('wheel', fn, { passive: false }));
+    return () => handlers.forEach(({ el, fn }) => el.removeEventListener('wheel', fn));
+  }, [pages, selectedPage, activePageNo, isFullscreen]);
+
+  // 全屏弹窗：阻止背景滚动 — scroll 事件捕获阶段重置弹窗外元素的 scrollTop
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const overlay = fullscreenOverlayRef.current;
+
+    const onScrollCapture = (e: Event) => {
+      const t = e.target as HTMLElement;
+      if (!t) return;
+      if (overlay && overlay.contains(t)) return;
+      if (t.scrollTop > 0) {
+        t.scrollTop = 0;
+      }
+    };
+
+    document.addEventListener('scroll', onScrollCapture, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', onScrollCapture, { capture: true });
+  }, [isFullscreen]);
+
 
   useEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const idx = pages.findIndex((p) => p.page_no === currentPageNo);
-    if (idx < 0) return;
-    const btn = list.children[idx] as HTMLElement | undefined;
-    if (btn) {
-      btn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
+    const lists = [listRef.current, fullscreenListRef.current].filter(Boolean) as HTMLDivElement[];
+    lists.forEach((list) => {
+      const idx = pages.findIndex((p) => p.page_no === currentPageNo);
+      if (idx < 0) return;
+      const btn = list.children[idx] as HTMLElement | undefined;
+      if (btn) {
+        btn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    });
   }, [currentPageNo, pages]);
 
   if (pages.length === 0) {
@@ -238,12 +292,12 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 type="button"
                 onClick={() => setShowExportModal(true)}
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
-                title="导出课件"
+                title="预览和导出课件"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
+                  <path d="M14 3h7v7" />
+                  <path d="M10 14L21 3" />
+                  <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" />
                 </svg>
               </button>
             )}
@@ -316,7 +370,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
         </div>
 
         {isFullscreen && createPortal(
-          <div className="fixed inset-0 z-[100] bg-black/10 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setIsFullscreen(false)}>
+          <div ref={fullscreenOverlayRef} className="fixed inset-0 z-[100] bg-black/10 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setIsFullscreen(false)}>
             <div className="bg-gray-25 dark:bg-gray-800 rounded-lg shadow-xl w-[90vw] h-[80vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <div className="flex items-center gap-2">
@@ -334,7 +388,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 </button>
               </div>
               <div className="flex-1 flex min-h-0 overflow-hidden">
-                <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 py-4 overflow-hidden">
+                <div ref={fullscreenPreviewRef} className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 py-4 overflow-hidden">
                   {previewPage && (
                     <img
                       src={`${STORAGE_BASE}/${previewPage.image_path}`}
@@ -356,7 +410,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                     )}
                   </div>
                 </div>
-                <div className="w-64 shrink-0 border-l border-gray-200 dark:border-gray-700 p-2 flex flex-col gap-2 overflow-y-auto">
+                <div ref={fullscreenListRef} className="w-64 shrink-0 border-l border-gray-200 dark:border-gray-700 p-2 flex flex-col gap-2 overflow-y-auto">
                   {pages.map((p) => (
                     <button
                       key={p.id}
@@ -400,7 +454,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
             {/* 标题栏 */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">导出课件</h3>
+                <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">预览和导出课件</h3>
                 <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
               </div>
               <button
@@ -482,6 +536,13 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                     </button>
                   ))}
                 </div>
+                <button
+                  onClick={handlePreview}
+                  disabled={selectedIds.size === 0 || previewing}
+                  className="px-4 py-2 text-sm rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-40 transition-colors whitespace-nowrap"
+                >
+                  {previewing ? '准备预览...' : '在线预览'}
+                </button>
                 <button
                   onClick={handleExport}
                   disabled={selectedIds.size === 0 || exporting}

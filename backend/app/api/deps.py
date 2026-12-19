@@ -4,7 +4,7 @@
 """
 from datetime import datetime
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Query
 from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,13 +17,19 @@ from app.db.session import get_db
 
 def get_current_user(
     authorization: str | None = Header(default=None),
+    token: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> User:
-    if not authorization or not authorization.startswith("Bearer "):
+    # 优先从 Authorization 头获取 token，fallback 到 query 参数（用于 window.open 等无法设头的场景）
+    raw_token = None
+    if authorization and authorization.startswith("Bearer "):
+        raw_token = authorization.removeprefix("Bearer ").strip()
+    elif token:
+        raw_token = token
+    if not raw_token:
         raise AuthError("缺少认证信息")
-    token = authorization.removeprefix("Bearer ").strip()
     try:
-        payload = decode_access_token(token)
+        payload = decode_access_token(raw_token)
     except JWTError as exc:
         raise AuthError("无效或过期的 Token") from exc
     user = db.get(User, payload["sub"])

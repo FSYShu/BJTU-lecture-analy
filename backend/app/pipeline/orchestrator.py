@@ -268,43 +268,54 @@ def _run_courseware_step(db: Session, task: ParseTask, ctx: CourseContext, start
 
     vga_url = ctx.vga_stream_url
 
-    # vga_stream_url 缺失时，尝试通过平台 API 重新获取
+    # vga_stream_url 缺失时，非平台课程直接用上传视频文件抽帧
     if not vga_url:
         lecture = db.get(Lecture, task.lecture_id) if task.lecture_id else None
-        if not lecture or not lecture.platform_replay_id:
-            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台回放信息，跳过课件页提取", task.id)
+        if not lecture:
+            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：lecture 不存在，跳过课件页提取", task.id)
             return
 
         course = ctx.course
-        if not course.platform_c_id:
+        if course.source != "platform":
+            # 上传视频：直接用本地视频文件抽帧，无需 VGA 流
+            if lecture.video_url:
+                vga_url = lecture.video_url
+                logger.info("[task={}] 非平台课程，使用本地视频文件提取课件页：{}", task.id, vga_url[:80])
+            else:
+                logger.warning("[task={}] COURSEWARE_STREAM_MISSING：上传视频无 video_url，跳过课件页提取", task.id)
+                return
+        elif not lecture.platform_replay_id:
+            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台回放信息，跳过课件页提取", task.id)
+            return
+        elif not course.platform_c_id:
             logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且课程无平台 cId，跳过课件页提取", task.id)
             return
-
-        user = db.get(User, task.initiated_by) if task.initiated_by else None
-        if not user or not user.platform_cookies:
-            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台登录凭证，跳过课件页提取", task.id)
-            return
-
-        try:
-            cookies = _normalize_cookies(json.loads(user.platform_cookies))
-            replay_id = int(lecture.platform_replay_id)
-            logger.info("[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}", task.id, course.id, replay_id)
-            stream_map, extracted_uid = asyncio.run(platform.get_stream_map_via_browser(
-                cookies, replay_id, user.ve_user_id, course.platform_c_id
-            ))
-            vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
-            if not vga_url:
-                logger.warning("[task={}] COURSEWARE_STREAM_MISSING：重新获取后仍无 vga 流，跳过课件页提取", task.id)
+        else:
+            user = db.get(User, task.initiated_by) if task.initiated_by else None
+            if not user or not user.platform_cookies:
+                logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台登录凭证，跳过课件页提取", task.id)
                 return
 
-            lecture.vga_stream_url = vga_url[:1024]
-            if extracted_uid and user.ve_user_id != extracted_uid:
-                user.ve_user_id = extracted_uid
-            db.commit()
-            logger.info("[task={}] vga_stream_url 重新获取成功", task.id)
-        except Exception as exc:
-            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：重新获取 vga 流失败，跳过课件页提取：{}", task.id, exc)
-            return
+            try:
+                cookies = _normalize_cookies(json.loads(user.platform_cookies))
+                replay_id = int(lecture.platform_replay_id)
+                logger.info("[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}", task.id, course.id, replay_id)
+                stream_map, extracted_uid = asyncio.run(platform.get_stream_map_via_browser(
+                    cookies, replay_id, user.ve_user_id, course.platform_c_id
+                ))
+                vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
+                if not vga_url:
+                    logger.warning("[task={}] COURSEWARE_STREAM_MISSING：重新获取后仍无 vga 流，跳过课件页提取", task.id)
+                    return
+
+                lecture.vga_stream_url = vga_url[:1024]
+                if extracted_uid and user.ve_user_id != extracted_uid:
+                    user.ve_user_id = extracted_uid
+                db.commit()
+                logger.info("[task={}] vga_stream_url 重新获取成功", task.id)
+            except Exception as exc:
+                logger.warning("[task={}] COURSEWARE_STREAM_MISSING：重新获取 vga 流失败，跳过课件页提取：{}", task.id, exc)
+                return
 
     if not task.lecture_id:
         logger.warning("[task={}] 课件页提取跳过：任务无 lecture_id", task.id)

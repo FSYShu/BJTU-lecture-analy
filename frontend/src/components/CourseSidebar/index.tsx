@@ -84,6 +84,13 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
   const justCollapsedRef = useRef(false);
   const prevActiveCountRef = useRef<number>(0);
 
+  // 侧栏自主加载：确保在任何页面（CourseDetail 等）都能自动拉取课程列表
+  useEffect(() => {
+    if (!loaded && !loading) {
+      load().catch(() => {});
+    }
+  }, [loaded, loading, load]);
+
   // 有活跃任务时定期刷新（/replays 已改为读 DB，不访问平台，成本很低）
   useEffect(() => {
     const prevCount = prevActiveCountRef.current;
@@ -128,8 +135,10 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
           (c.course_num ?? '').toLowerCase().includes(q) ||
           (c.teacher_name ?? '').toLowerCase().includes(q);
         if (textMatch) return true;
+        const courseReplays = allReplays.filter((r) => r.course.id === c.id);
+        // 匹配回放标题（上传视频的回放名称存在 teach_time_str 中）
+        if (courseReplays.some((r) => (r.teach_time_str ?? '').toLowerCase().includes(q))) return true;
         if (dateDigits.length > 0) {
-          const courseReplays = allReplays.filter((r) => r.course.id === c.id);
           return courseReplays.some((r) => {
             const rawDate = r.teach_time_str || r.class_begin_time || '';
             return rawDate.replace(/\D/g, '').includes(dateDigits);
@@ -166,7 +175,9 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
     return !!r.has_result && !r.has_full_result && !isReplayQueued(r) && !isReplayParsing(r);
   };
 
-  const dateDigits = searchQuery.trim().replace(/\D/g, '');
+  const q = searchQuery.trim().toLowerCase();
+  const isSearch = q.length > 0;
+  const dateDigits = q.replace(/\D/g, '');
   const isDateSearch = dateDigits.length > 0;
 
   return (
@@ -222,7 +233,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
               </div>
             </div>
             <div ref={scrollRef} className={`flex-1 overflow-y-auto pl-2 pb-3 sidebar-scroll ${hasScrollbar ? '' : 'pr-2'}`}>
-              {loading && !loaded ? (
+              {!loaded || loading ? (
                 <div className="h-full flex flex-col items-center justify-center gap-3">
                   <div className="w-8 h-8 border-[3px] border-primary-200 border-t-primary-600 rounded-full animate-spin" />
                   <span className="text-base text-gray-500 dark:text-gray-400">加载课程列表...</span>
@@ -244,13 +255,27 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                     const courseReplays = allReplaysForCourse.length > 0
                       ? [...allReplaysForCourse].reverse()
                       : (isCurrent ? replays : []);
-                    const displayReplays = isDateSearch
+                    const courseTitleMatched = isSearch && (
+                      c.title.toLowerCase().includes(q) ||
+                      (c.course_num ?? '').toLowerCase().includes(q) ||
+                      (c.teacher_name ?? '').toLowerCase().includes(q)
+                    );
+                    const displayReplays = isSearch && !courseTitleMatched
                       ? courseReplays.filter((r) => {
-                          const rawDate = r.teach_time_str || r.class_begin_time || '';
-                          return rawDate.replace(/\D/g, '').includes(dateDigits);
+                          if ((r.teach_time_str ?? '').toLowerCase().includes(q)) return true;
+                          if (isDateSearch) {
+                            const rawDate = r.teach_time_str || r.class_begin_time || '';
+                            return rawDate.replace(/\D/g, '').includes(dateDigits);
+                          }
+                          return false;
                         })
-                      : courseReplays;
-                    const showReplayList = showReplays && (isCurrent || isDateSearch) && displayReplays.length > 0;
+                      : isDateSearch
+                        ? courseReplays.filter((r) => {
+                            const rawDate = r.teach_time_str || r.class_begin_time || '';
+                            return rawDate.replace(/\D/g, '').includes(dateDigits);
+                          })
+                        : courseReplays;
+                    const showReplayList = showReplays && (isCurrent || isSearch) && displayReplays.length > 0;
 
                     return (
                       <div key={c.id}>
