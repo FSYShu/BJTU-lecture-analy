@@ -310,10 +310,15 @@ if ($Docker) {
 
     $backendLog = Join-Path $logDir "backend.log"
     $frontendLog = Join-Path $logDir "frontend.log"
-    # 先清理可能残留的旧进程（避免日志文件被占用）
+    # 先清理可能残留的旧进程（避免端口占用和日志文件被占用）
     Get-Process -Name "python","uv","node" -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -like "*$WORK_DIR*"
     } | Stop-Process -Force -ErrorAction SilentlyContinue
+    # 按端口清理残留监听进程（Vite fork 的子进程可能不在工作目录下）
+    foreach ($port in @(5173, 5174, 8001, 8080)) {
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+            ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+    }
 
     if (Test-Path $backendLog) { Clear-Content $backendLog -ErrorAction SilentlyContinue }
     if (Test-Path $frontendLog) { Clear-Content $frontendLog -ErrorAction SilentlyContinue }
@@ -403,9 +408,15 @@ uvicorn.run('app.main:app', host='127.0.0.1', port=8001, reload=False)
         }
     } finally {
         Write-Host "`n  正在停止服务..." -ForegroundColor Yellow
+        # 先杀进程树（taskkill /T 覆盖子进程）
         taskkill /PID $backendProc.Id /T /F 2>$null
         taskkill /PID $frontendProc.Id /T /F 2>$null
         taskkill /PID $dbWebProc.Id /T /F 2>$null
+        # 再按端口确认清理（Vite fork 的子进程可能脱离进程树）
+        foreach ($port in @(5173, 5174, 8001, 8080)) {
+            Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+                ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+        }
         Remove-Item $pyFile -ErrorAction SilentlyContinue
         Write-Ok "服务已停止"
     }

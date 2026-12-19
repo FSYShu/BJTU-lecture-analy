@@ -114,6 +114,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
     const container = containerRef.current;
     if (!container) return;
 
+
     if (artRef.current) {
       try { artRef.current.destroy(); } catch { /* noop */ }
       artRef.current = null;

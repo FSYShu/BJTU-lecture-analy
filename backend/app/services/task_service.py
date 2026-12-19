@@ -1,8 +1,11 @@
 """任务服务。P0-02/08，失败重试。"""
+from datetime import datetime
+
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript
+from app.core.exceptions import AppError
+from app.db.models import Course, CoursewarePage, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript
 from app.db.models.task import TASK_STATUSES
 
 
@@ -12,6 +15,7 @@ ACTIVE_TASK_STATUSES = (
     "extracting_audio",
     "asr_running",
     "llm_running",
+    "courseware_running",
     "persisting",
 )
 
@@ -40,7 +44,7 @@ def ensure_parse_ready(course: Course, lecture: Lecture | None = None) -> None:
         raise AppError("VIDEO_URL_MISSING", "课程缺少视频地址，无法开始解析", 400)
 
 
-def create_task(db: Session, course_id: int, user_id: int, lecture_id: int | None = None) -> ParseTask:
+def create_task(db: Session, course_id: int, user_id: str, lecture_id: int | None = None) -> ParseTask:
     cleanup_failed_tasks(db, lecture_id=lecture_id, course_id=course_id)
     task = ParseTask(course_id=course_id, lecture_id=lecture_id, initiated_by=user_id, status="queued")
     db.add(task)
@@ -91,13 +95,12 @@ def find_active_task(
     return query.order_by(ParseTask.id.desc()).first()
 
 
-def retry_task(db: Session, failed_task_id: int, user_id: int) -> ParseTask:
+def retry_task(db: Session, failed_task_id: int, user_id: str) -> ParseTask:
     """失败任务重试：直接重置原任务状态，复用已落库的转写/音频缓存。
 
     重置原任务而非新建任务，避免产生重复任务记录。orchestrator 会自动
     复用该任务已落库的转写结果和 audio_cache_path，跳过已完成的步骤。
     """
-    from app.core.exceptions import AppError
 
     task = db.get(ParseTask, failed_task_id)
     if not task or task.status != "failed":
@@ -161,8 +164,11 @@ def find_reusable_task(db: Session, lecture_id: int, user_id: str | None = None)
     has_mindmap = db.query(Mindmap).filter(
         Mindmap.lecture_id == lecture_id, Mindmap.user_id == user_id
     ).first() is not None
-    if has_transcripts and has_keypoints and has_summary and has_mindmap:
-        logger.info("[task] lecture_id={} user_id={} 已有完整解析结果，复用任务 {}", lecture_id, user_id, succeeded.id)
+    has_courseware = db.query(CoursewarePage).filter(
+        CoursewarePage.lecture_id == lecture_id
+    ).first() is not None
+    if has_transcripts and has_keypoints and has_summary and has_mindmap and has_courseware:
+        logger.info("[task] lecture_id={} user_id={} 已有完整解析结果（含课件），复用任务 {}", lecture_id, user_id, succeeded.id)
         return succeeded
     return None
 
@@ -200,7 +206,7 @@ def update_status(db: Session, task_id: int, status: str, progress: int | None =
 
 
 def mark_failed(db: Session, task_id: int, error_code: str, error_message: str) -> None:
-    from datetime import datetime
+
     task = db.get(ParseTask, task_id)
     if not task:
         return

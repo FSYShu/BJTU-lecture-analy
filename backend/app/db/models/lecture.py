@@ -17,6 +17,7 @@ class Lecture(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False, index=True)
     platform_replay_id: Mapped[str] = mapped_column(String(64), nullable=False)
     video_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    vga_stream_url: Mapped[str | None] = mapped_column(String(1024))
     teach_time_str: Mapped[str | None] = mapped_column(String(64))
     class_room: Mapped[str | None] = mapped_column(String(64))
     course_between: Mapped[str | None] = mapped_column(String(64))

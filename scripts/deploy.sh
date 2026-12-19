@@ -20,6 +20,10 @@ KEEP_BACKUPS=10             # 只保留最近 N 个备份
 
 cd "$WORK_DIR"
 
+# 拉取最新代码
+echo "  → 拉取最新代码..."
+git pull origin main --ff-only
+
 echo "============================================================"
 echo "  交大课录智析 · 部署开始  $(date '+%Y-%m-%d %H:%M:%S')"
 echo "  工作目录: $WORK_DIR"
@@ -75,8 +79,16 @@ if [ -f "$MIGRATION_SCRIPT" ] && [ -s "$MIGRATION_SCRIPT" ]; then
   echo "  → 发现迁移脚本，执行中..."
   docker compose -f "$COMPOSE_FILE" exec -T backend uv run python scripts/db_migration.py
   if [ $? -eq 0 ]; then
-    echo "  ✓ 迁移完成，清空脚本内容"
-    > "$MIGRATION_SCRIPT"
+    echo "  ✓ 迁移完成，重置脚本为模板"
+    cat > "$MIGRATION_SCRIPT" << 'MIGRATION_EOF'
+"""数据库迁移脚本：由 deploy.sh 在部署时自动检测并执行。
+
+每次需要数据库迁移时，将迁移逻辑写入此文件，部署后自动清空。
+脚本在容器内执行，可使用 SQLAlchemy 和项目配置。
+
+当前迁移内容：
+"""
+MIGRATION_EOF
   else
     echo "  ❌ 迁移失败！请检查迁移脚本"
     exit 1

@@ -5,9 +5,10 @@ import Subtitle from '@/components/Subtitle';
 import Keypoints from '@/components/Keypoints';
 import SummaryView from '@/components/Summary';
 import MindmapView from '@/components/Mindmap';
+import Courseware from '@/components/Courseware';
 import CourseSidebar from '@/components/CourseSidebar';
 import { getCourse, fetchReplays, parseReplay, fetchReplayStream, regenerateLecture } from '@/api/courses';
-import { getLectureOverview, listTranscripts } from '@/api';
+import { getLectureOverview, listTranscripts, listCoursewarePages } from '@/api';
 import { getTask, cancelTask } from '@/api/tasks';
 import { useTaskWatcher } from '@/hooks/useTask';
 import { toast } from '@/store/toast';
@@ -16,9 +17,9 @@ import { useTaskStore } from '@/store/task';
 import { useCourseCacheStore, loadCurrentSec, saveCurrentSec } from '@/store/courseCache';
 import { useCourseListStore } from '@/store/courseListData';
 import { Skeleton, PlayerSkeleton } from '@/components/Loading';
-import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview } from '@/types';
+import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview, CoursewarePage } from '@/types';
 
-const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'persisting']);
+const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
 
 
 export default function CourseDetail() {
@@ -33,6 +34,7 @@ export default function CourseDetail() {
   const [keypoints, setKeypoints] = useState<Keypoint[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [mindmap, setMindmap] = useState<Mindmap | null>(null);
+  const [coursewarePages, setCoursewarePages] = useState<CoursewarePage[]>([]);
 
   const [seek, setSeek] = useState<(t: number) => void>(() => {});
   const [replays, setReplays] = useState<Replay[]>([]);
@@ -42,6 +44,7 @@ export default function CourseDetail() {
   const [replayVideoUrl, setReplayVideoUrl] = useState<string>('');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [loadingStream, setLoadingStream] = useState<number | null>(null);
+  const loadingStreamRef = useRef<number | null>(null);
   const [parseStarting, setParseStarting] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
@@ -98,14 +101,16 @@ export default function CourseDetail() {
   /** 首屏聚合：1 次 overview + 1 次转写（docs/11 流量优化 F4）。 */
   const refreshAll = useCallback(async (lectureId: number): Promise<LectureOverview | null> => {
     try {
-      const [overview, transcriptList] = await Promise.all([
+      const [overview, transcriptList, coursewareList] = await Promise.all([
         getLectureOverview(lectureId),
         listTranscripts(lectureId),
+        listCoursewarePages(lectureId).catch(() => []),
       ]);
       setKeypoints(overview.keypoints);
       setSummary(overview.summary);
       setMindmap(overview.mindmap);
       setTranscripts(transcriptList);
+      setCoursewarePages(coursewareList);
       return overview;
     } catch {
       return null;
@@ -169,7 +174,7 @@ export default function CourseDetail() {
   };
 
   /** 单项重新生成：调 regenerateLecture 后写入 task store 并订阅。 */
-  const handleRegenerate = async (target: 'transcript' | 'keypoints' | 'summary' | 'mindmap') => {
+  const handleRegenerate = async (target: 'transcript' | 'keypoints' | 'summary' | 'mindmap' | 'courseware') => {
     if (!activeLectureId) return;
     try {
       const res: Task = await regenerateLecture(activeLectureId, target);
@@ -297,7 +302,9 @@ export default function CourseDetail() {
     setSummary(null);
      
     setMindmap(null);
-     
+    
+    setCoursewarePages([]);
+    
     setActiveLectureId(null);
      
     setActiveTaskId(null);
@@ -319,6 +326,7 @@ export default function CourseDetail() {
       setKeypoints(cached.keypoints);
       setSummary(cached.summary);
       setMindmap(cached.mindmap);
+      setCoursewarePages(cached.coursewarePages ?? []);
       setReplays(cached.replays);
       setSelectedReplayId(cached.selectedReplayId);
       setReplayVideoUrl(cached.replayVideoUrl);
@@ -407,7 +415,7 @@ export default function CourseDetail() {
         if (attempt < 3) {
           setTimeout(() => { if (!cancelled) loadReplaysWithRetry(attempt + 1); }, 3000);
         } else {
-        setLoadingReplays(false);
+          setLoadingReplays(false);
         }
       }
     };
@@ -425,14 +433,14 @@ export default function CourseDetail() {
   useEffect(() => {
     if (course || transcripts.length > 0 || replays.length > 0) {
       useCourseCacheStore.getState().patch(courseKey, {
-        course, transcripts, keypoints, summary, mindmap,
+        course, transcripts, keypoints, summary, mindmap, coursewarePages,
         replays, selectedReplayId, replayVideoUrl,
         activeLectureId, activeTaskId,
         lastStep: lastStepRef.current,
         sidebarExpanded, splitRatio, cardRatios, cardCollapsed,
       });
     }
-  }, [course, transcripts, keypoints, summary, mindmap, replays, selectedReplayId, replayVideoUrl, activeLectureId, activeTaskId, sidebarExpanded, splitRatio, cardRatios, cardCollapsed, courseKey]);
+  }, [course, transcripts, keypoints, summary, mindmap, coursewarePages, replays, selectedReplayId, replayVideoUrl, activeLectureId, activeTaskId, sidebarExpanded, splitRatio, cardRatios, cardCollapsed, courseKey]);
 
   // 浏览器刷新/关闭前保存播放进度
   useEffect(() => {
@@ -482,7 +490,7 @@ export default function CourseDetail() {
 
   // 点击回放项：加载视频 + 对应 AI 解析
   const handleSelectReplay = async (r: Replay) => {
-    if (loadingStream !== null) {
+    if (loadingStreamRef.current !== null) {
       pendingReplayRef.current = r;
       return;
     }
@@ -494,6 +502,7 @@ export default function CourseDetail() {
     setReplayVideoUrl('');
     const lid = r.lecture_id ?? null;
 
+    loadingStreamRef.current = r.id;
     setLoadingStream(r.id);
 
     const streamPromise = fetchReplayStream(courseKey, r.id).catch((err: any) => {
@@ -508,6 +517,7 @@ export default function CourseDetail() {
 
     setReplayVideoUrl(url);
     if (!url) toast.error('未获取到视频地址');
+    loadingStreamRef.current = null;
     setLoadingStream(null);
 
     if (lid) {
@@ -524,6 +534,7 @@ export default function CourseDetail() {
       setKeypoints([]);
       setSummary(null);
       setMindmap(null);
+      setCoursewarePages([]);
       setTask(null);
       setActiveLectureId(null);
       setActiveTaskId(null);
@@ -632,7 +643,8 @@ export default function CourseDetail() {
   const isLoading = loadingReplays || loadingStream !== null;
   const hasParseResult = keypoints.length > 0 || !!summary || !!mindmap;
   const isPlatformCourse = course?.source === 'platform';
-  const allParsed = transcripts.length > 0 && keypoints.length > 0 && !!summary && !!mindmap;
+  const coursewareReady = coursewarePages.length > 0;
+  const allParsed = transcripts.length > 0 && keypoints.length > 0 && !!summary && !!mindmap && coursewareReady;
   const hasSomeResult = transcripts.length > 0 || hasParseResult;
   const hasReplays = replays.length > 0;
   const currentTask = useTaskStore((s) => s.task);
@@ -645,13 +657,13 @@ export default function CourseDetail() {
         <CourseSidebar selectedReplayId={selectedReplayId} expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} replays={replays} courseLoading={isLoading} />
         <div className="h-full overflow-y-auto space-y-6 py-6 pr-6 transition-[margin-left] duration-300" style={{ marginLeft: sidebarExpanded ? '22.5rem' : '1.5rem' }}>
         <div className="flex items-center gap-4 min-w-0">
-          {!course ? (
-            <>
-              <Skeleton className="h-8 w-64" />
-              <Skeleton className="h-4 w-32" />
+            {!course ? (
+              <>
+                <Skeleton className="h-8 w-64" />
+                <Skeleton className="h-4 w-32" />
                 <Skeleton className="h-7 w-24 ml-auto rounded-lg" />
-            </>
-          ) : (
+              </>
+            ) : (
             <>
               <h1 className="text-2xl font-bold truncate">
                 {isPlatformCourse
@@ -661,8 +673,8 @@ export default function CourseDetail() {
               {isPlatformCourse ? (
                 course?.teacher_name && (
                   <span className="text-base text-gray-500 dark:text-gray-400 shrink-0">
-                  {course.teacher_name}
-                </span>
+                    {course.teacher_name}
+                  </span>
                 )
               ) : (
                 <span className="text-base text-gray-500 dark:text-gray-400 shrink-0">
@@ -672,8 +684,8 @@ export default function CourseDetail() {
               {isLoading ? (
                 <Skeleton className="h-7 w-24 ml-auto shrink-0 rounded-lg" />
               ) : (
-              <button
-                onClick={() => {
+                <button
+                  onClick={() => {
                     console.log('[解析按钮] 点击:', {
                       isCurrentReplayParsing,
                       selectedReplayId,
@@ -684,39 +696,39 @@ export default function CourseDetail() {
                       selectedReplay,
                       activeTasks: useTaskStore.getState().activeTasks,
                     });
-                  if (isCurrentReplayParsing) {
-                    handleCancelParse();
-                  } else {
-                    const r = replays.find((rp) => rp.id === selectedReplayId);
+                    if (isCurrentReplayParsing) {
+                      handleCancelParse();
+                    } else {
+                      const r = replays.find((rp) => rp.id === selectedReplayId);
                       console.log('[解析按钮] 找到 replay:', r);
                       if (r) enqueueParse(r);
-                  }
-                }}
-                disabled={!selectedReplayId || parseStarting || (allParsed && !isCurrentReplayParsing)}
-                className={`ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-40 ${
-                  isCurrentReplayParsing
-                    ? 'bg-danger-50 dark:bg-danger-900/30 text-danger-600 dark:text-danger-300 hover:bg-danger-100 dark:hover:bg-danger-900/50'
-                    : allParsed
-                      ? 'bg-green-50 dark:bg-green-900/30 text-green-600 dark:text-green-300'
-                      : 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50'
-                }`}
-                title={isCurrentReplayParsing ? "取消解析" : allParsed ? "已解析" : hasSomeResult ? "继续解析" : "解析"}
-              >
-                {parseStarting ? (
-                  <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                  </svg>
-                ) : isCurrentReplayParsing ? (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                  </svg>
-                ) : allParsed ? (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                ) : null}
-                {parseStarting ? '任务创建中...' : isCurrentReplayParsing ? '取消解析' : allParsed ? '已解析' : hasSomeResult ? '继续解析' : '解析'}
-              </button>
+                    }
+                  }}
+                  disabled={!selectedReplayId || parseStarting || (allParsed && !isCurrentReplayParsing)}
+                  className={`ml-auto shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-40 ${
+                    isCurrentReplayParsing
+                      ? 'bg-danger-50 dark:bg-danger-900/30 text-danger-600 dark:text-danger-300 hover:bg-danger-100 dark:hover:bg-danger-900/50'
+                      : allParsed
+                        ? 'bg-green-50 dark:bg-green-900/30 text-green-600 dark:text-green-300'
+                        : 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300 hover:bg-primary-100 dark:hover:bg-primary-900/50'
+                  }`}
+                  title={isCurrentReplayParsing ? "取消解析" : allParsed ? "已解析" : hasSomeResult ? "继续解析" : "解析"}
+                >
+                  {parseStarting ? (
+                    <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                    </svg>
+                  ) : isCurrentReplayParsing ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="6" y="6" width="12" height="12" rx="2" />
+                    </svg>
+                  ) : allParsed ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                  ) : null}
+                  {parseStarting ? '任务创建中...' : isCurrentReplayParsing ? '取消解析' : allParsed ? '已解析' : hasSomeResult ? '继续解析' : '解析'}
+                </button>
               )}
             </>
           )}
@@ -765,14 +777,25 @@ export default function CourseDetail() {
                 </div>
               </div>
             ) : hasReplays ? (
-              mindmap ? (
-                <MindmapView mindmap={mindmap} onRegenerate={() => handleRegenerate('mindmap')} regenerating={regeneratingTarget === 'mindmap'} />
+              coursewarePages.length > 0 ? (
+                <Courseware
+                  pages={coursewarePages}
+                  currentSec={currentSec}
+
+                  lectureId={selectedReplay?.lecture_id}
+                  onRegenerate={() => handleRegenerate('courseware')}
+                  regenerating={regeneratingTarget === 'courseware'}
+                />
               ) : (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
                   <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
-                    <span className="text-sm font-medium">思维导图</span>
+                    <span className="text-sm font-medium">课件</span>
+                    <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
+                    <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
                   </div>
-                  <div className="h-[32rem] flex items-center justify-center text-gray-400 dark:text-gray-500 text-sm">解析完成后自动生成</div>
+                  <div className="flex items-center justify-center text-gray-400 dark:text-gray-500 text-sm" style={{ minHeight: '30rem' }}>
+                    解析完成后自动提取
+                  </div>
                 </div>
               )
             ) : null}
@@ -842,6 +865,47 @@ export default function CourseDetail() {
                     />
                     <div
                       onMouseDown={(e) => handleCardResizeMouseDown(e, 'keypoints', 'mindmap')}
+                      className="shrink-0 h-3 cursor-row-resize flex items-center justify-center group"
+                      title="拖拽调整高度"
+                    >
+                      <div className="w-full h-px bg-transparent group-hover:bg-primary-400 dark:group-hover:bg-primary-500 transition-colors" />
+                    </div>
+                    {mindmap ? (
+                      <MindmapView
+                        mindmap={mindmap}
+                        onRegenerate={() => handleRegenerate('mindmap')}
+                        regenerating={regeneratingTarget === 'mindmap'}
+                        style={{ flexGrow: cardRatios.mindmap, flexBasis: 0, minHeight: '10rem' }}
+                        collapsed={cardCollapsed.mindmap}
+                        onCollapsedChange={() => toggleCardCollapsed('mindmap')}
+                      />
+                    ) : (
+                      <div
+                        className={`flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 overflow-hidden min-h-0 ${cardCollapsed.mindmap ? 'shrink-0' : ''}`}
+                        style={cardCollapsed.mindmap ? undefined : { flexGrow: cardRatios.mindmap, flexBasis: '25rem', minHeight: '10rem' }}
+                      >
+                        <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
+                          <span className="text-sm font-medium">思维导图</span>
+                          <button
+                            onClick={() => toggleCardCollapsed('mindmap')}
+                            className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+                          >
+                            <svg
+                              width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                              strokeLinecap="round" strokeLinejoin="round"
+                              className={`transition-transform ${cardCollapsed.mindmap ? '' : 'rotate-180'}`}
+                            >
+                              <path d="M6 9l6 6 6-6" />
+                            </svg>
+                          </button>
+                        </div>
+                        {!cardCollapsed.mindmap && (
+                          <div className="flex-1 flex items-center justify-center text-gray-400 dark:text-gray-500 text-sm min-h-0">解析完成后自动生成</div>
+                        )}
+                      </div>
+                    )}
+                    <div
+                      onMouseDown={(e) => handleCardResizeMouseDown(e, 'mindmap', 'summary')}
                       className="shrink-0 h-3 cursor-row-resize flex items-center justify-center group"
                       title="拖拽调整高度"
                     >

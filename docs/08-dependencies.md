@@ -8,7 +8,7 @@
 [project]
 name = "bjtu-lecture-analy-backend"
 version = "0.1.0"
-description = "交大课录智析后端 - 课程回放AI解析平台"
+description = "交大课录智析后端 - 北京交通大学课程回放AI解析平台"
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
 
@@ -35,7 +35,12 @@ dependencies = [
     "python-multipart>=0.0.9",   # FastAPI 表单/文件上传
     "tenacity>=8.2,<9",          # 重试策略
     # 浏览器自动化（SSO 登录）
-    "playwright>=1.64",
+    "playwright>=1.64.0",
+    # 课件页提取（M4 模块）
+    "Pillow>=10,<14",            # 图片处理
+    "imagehash>=4,<5",           # 感知哈希去重
+    "python-pptx>=1.0.2",        # PPTX 导出
+    "img2pdf>=0.6.3",            # PDF 导出
 ]
 
 [project.optional-dependencies]
@@ -59,6 +64,9 @@ packages = ["app"]
 line-length = 100
 target-version = "py311"
 
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
@@ -68,6 +76,8 @@ testpaths = ["tests"]
 - `passlib[bcrypt]` → `bcrypt`（直接使用 bcrypt 库，不再经 passlib 间接依赖）
 - `playwright` 从 optional `captcha` 分组提升为 required（SSO 登录依赖 Playwright）
 - Python 版本约束 `>=3.11` → `>=3.11,<3.15`
+- 新增 `Pillow` / `imagehash` / `python-pptx` / `img2pdf`（M4 课件模块依赖）
+- 新增 `[tool.ruff.lint]` 配置（select = E/F/I/UP/B）
 
 **锁定方式**：
 ```bash
@@ -90,7 +100,6 @@ uv lock --upgrade       # 升级锁
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "lint": "eslint src --ext ts,tsx",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -100,6 +109,7 @@ uv lock --upgrade       # 升级锁
     "axios": "^1.7.7",
     "artplayer": "^5.4.0",
     "hls.js": "^1.7.4",
+    "markmap-common": "^0.18.8",
     "markmap-lib": "^0.18.11",
     "markmap-view": "^0.18.0",
     "zustand": "^5.0.1"
@@ -112,16 +122,15 @@ uv lock --upgrade       # 升级锁
     "vite": "^5.4.10",
     "tailwindcss": "^3.4.14",
     "postcss": "^8.4.47",
-    "autoprefixer": "^10.4.20",
-    "eslint": "^9.13.0",
-    "@typescript-eslint/eslint-plugin": "^8.11.0",
-    "@typescript-eslint/parser": "^8.11.0"
+    "autoprefixer": "^10.4.20"
   }
 }
 ```
 
 **与文档初版的差异**：
 - `video.js` → `artplayer` + `hls.js`（ArtPlayer 更轻量，配合 hls.js 处理 HLS 流）
+- 新增 `markmap-common`（markmap 依赖项）
+- 移除 `eslint` 相关 devDependencies（项目未使用 ESLint）
 
 **锁定方式**：
 ```bash
@@ -135,7 +144,7 @@ npm install <pkg>       # 新增依赖会更新 package-lock.json
 
 | 依赖 | 用途 | 部署要求 |
 | --- | --- | --- |
-| ffmpeg | 视频音频提取与降噪 | 容器内安装；本地开发需系统安装 ffmpeg |
+| ffmpeg | 视频音频提取、降噪、VAD 分句、课件抽帧 | 容器内安装；本地开发需系统安装 ffmpeg |
 | SQLite | 业务数据库 | Python 内置 sqlite3，无需单独部署 |
 | Playwright | SSO 登录（必需）| `uv run playwright install chromium`；SSO 登录依赖 Playwright 模拟浏览器操作 |
 

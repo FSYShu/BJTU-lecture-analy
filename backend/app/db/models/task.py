@@ -8,7 +8,7 @@ from app.db.base import Base
 
 TASK_STATUSES = (
     "queued", "downloading", "extracting_audio",
-    "asr_running", "llm_running", "persisting",
+    "asr_running", "llm_running", "courseware_running", "persisting",
     "succeeded", "failed",
 )
 

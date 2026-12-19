@@ -26,6 +26,13 @@ async def lifespan(app: FastAPI):
 
     init_db()
 
+    # 清理预览缓存目录（每次重启后失效）
+    preview_dir = Path(settings.storage_root) / "previews"
+    if preview_dir.exists():
+        for f in preview_dir.iterdir():
+            f.unlink(missing_ok=True)
+        logger.info("[app] 清理预览缓存目录")
+
     # 单测用 TestClient 也会触发 lifespan。若不跳过，跑一次测试就会把真实库里
     # 正在正常解析的任务误判成“后端重启，任务被中断”。
     if "pytest" in sys.modules:

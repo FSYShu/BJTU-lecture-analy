@@ -2,15 +2,16 @@
 import io
 import re
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_lecture_access
-from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
+from app.db.models import Course, CoursewarePage, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
 from app.db.session import get_db
 from app.schemas.keypoint import KeypointOut
 from app.schemas.mindmap import MindmapOut
@@ -20,6 +21,12 @@ from app.schemas.task import TaskOut
 from app.schemas.transcript import TranscriptOut
 from app.services import task_service
 from app.services.subtitle_export_service import FORMAT_MAP, MIME_MAP
+from app.config import settings
+from app.services.courseware_export_service import (
+    COURSEWARE_MIME_MAP,
+    export_courseware_to_pdf,
+    export_courseware_to_pptx,
+)
 
 router = APIRouter()
 
@@ -86,6 +93,178 @@ def export_subtitle(
         content=content,
         media_type=MIME_MAP[format],
         headers={"Content-Disposition": cd},
+    )
+
+
+@router.get("/{lecture_id}/export_courseware")
+def export_courseware(
+    lecture_id: int,
+    format: str = "pdf",
+    ids: str | None = None,
+    _lecture: Lecture = Depends(require_lecture_access),
+    db: Session = Depends(get_db),
+) -> Response:
+    if format not in COURSEWARE_MIME_MAP:
+        raise HTTPException(422, f"不支持的格式：{format}，允许值：pptx / pdf")
+
+    stmt = (
+        select(CoursewarePage)
+        .where(CoursewarePage.lecture_id == lecture_id)
+        .order_by(CoursewarePage.page_no)
+    )
+    pages = list(db.execute(stmt).scalars())
+
+    if not pages:
+        raise HTTPException(404, "该课次暂无课件页")
+
+    if ids:
+        selected_ids = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        pages = [p for p in pages if p.id in selected_ids]
+
+    image_paths = [p.image_path for p in pages]
+
+    # 文件名：课程名_日期.格式
+    course = db.get(Course, _lecture.course_id)
+    course_title = course.title if course else "课程"
+    date_str = _lecture.teach_time_str or ""
+    filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
+    filename = f"{safe_prefix}_课件.{format}"
+    ascii_fallback = re.sub(r'[^\x20-\x7e]', '', safe_prefix) or f"courseware_{lecture_id}"
+
+    if format == "pdf":
+        # PDF: 不设 Content-Disposition（IDM 等下载管理器会拦截带该头的响应），
+        # 改用自定义 X-Filename 头传递文件名。
+        tmp_path = Path(tempfile.mktemp(suffix=".pdf"))
+        export_courseware_to_pdf(image_paths, tmp_path)
+        body_bytes = tmp_path.read_bytes()
+        tmp_path.unlink(missing_ok=True)
+
+
+        return Response(
+            content=body_bytes,
+            media_type="application/pdf",
+            headers={"X-Filename": quote(filename)},
+        )
+    else:
+        cd = f'attachment; filename="{ascii_fallback}_slides.{format}"; filename*=UTF-8\'\'{quote(filename)}'
+        # PPTX: 用 BytesIO + Response
+        output = io.BytesIO()
+        export_courseware_to_pptx(image_paths, output)
+        output.seek(0)
+        body_bytes = output.getvalue()
+
+
+        return Response(
+            content=body_bytes,
+            media_type=COURSEWARE_MIME_MAP[format],
+            headers={"Content-Disposition": cd},
+        )
+
+
+@router.get("/{lecture_id}/preview_courseware")
+def preview_courseware(
+    lecture_id: int,
+    request: Request,
+    format: str = "pdf",
+    ids: str | None = None,
+    _lecture: Lecture = Depends(require_lecture_access),
+    db: Session = Depends(get_db),
+) -> Response:
+    """在线预览课件：返回 HTML 页面，浏览器内嵌渲染，避免 IDM 拦截。
+
+    PDF: 用 <iframe> 指向同源的内嵌端点（非 .pdf 文件路径，IDM 不识别）。
+    PPTX: 用 <img> 逐页展示课件图片（不依赖 Office Online Viewer）。
+    """
+    if format not in COURSEWARE_MIME_MAP:
+        raise HTTPException(422, f"不支持的格式：{format}，允许值：pptx / pdf")
+
+    stmt = (
+        select(CoursewarePage)
+        .where(CoursewarePage.lecture_id == lecture_id)
+        .order_by(CoursewarePage.page_no)
+    )
+    pages = list(db.execute(stmt).scalars())
+
+    if not pages:
+        raise HTTPException(404, "该课次暂无课件页")
+
+    if ids:
+        selected_ids = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        pages = [p for p in pages if p.id in selected_ids]
+
+    image_paths = [p.image_path for p in pages]
+
+    # 文件名：课程名_日期_课件.格式（与导出端点一致）
+    course = db.get(Course, _lecture.course_id)
+    course_title = course.title if course else "课程"
+    date_str = _lecture.teach_time_str or ""
+    filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
+    preview_title = f"{safe_prefix}_课件.{format}"
+
+    preview_dir = Path(settings.storage_root) / "previews"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+
+    # 清理该 lecture 的旧预览文件
+    for old_file in preview_dir.glob(f"{lecture_id}_*"):
+        old_file.unlink(missing_ok=True)
+
+    unique_id = uuid.uuid4().hex[:8]
+
+    if format == "pdf":
+        # 生成 PDF 文件，但通过非 .pdf 路径提供，避免 IDM 拦截
+        filename = f"{lecture_id}_{safe_prefix}_课件_{unique_id}.pdf"
+        file_path = preview_dir / filename
+        export_courseware_to_pdf(image_paths, file_path)
+        # 内嵌端点路径不含 .pdf 扩展名，IDM 不会识别为下载
+        embed_url = f"/api/v1/lectures/{lecture_id}/preview_embed/{unique_id}"
+        html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{preview_title}</title>
+<style>*{{margin:0;padding:0;overflow:hidden}}html,body{{width:100%;height:100%}}</style>
+</head><body>
+<iframe src="{embed_url}" style="width:100vw;height:100vh;border:none"></iframe>
+</body></html>"""
+    else:
+        # PPTX: 生成文件，通过 Office Online Viewer 预览
+        filename = f"{lecture_id}_{safe_prefix}_课件_{unique_id}.pptx"
+        file_path = preview_dir / filename
+        output = io.BytesIO()
+        export_courseware_to_pptx(image_paths, output)
+        output.seek(0)
+        file_path.write_bytes(output.getvalue())
+        base_url = str(request.base_url).rstrip("/")
+        absolute_url = f"{base_url}/storage/previews/{filename}"
+        embed_url = f"https://view.officeapps.live.com/op/embed.aspx?src={quote(absolute_url)}"
+        html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{preview_title}</title>
+<style>*{{margin:0;padding:0;overflow:hidden}}html,body{{width:100%;height:100%}}</style>
+</head><body>
+<iframe src="{embed_url}" style="width:100vw;height:100vh;border:none"></iframe>
+</body></html>"""
+
+    return Response(content=html, media_type="text/html")
+
+
+@router.get("/{lecture_id}/preview_embed/{file_id}")
+def preview_embed(
+    lecture_id: int,
+    file_id: str,
+) -> Response:
+    """PDF 预览内嵌端点：返回 PDF 内容，URL 不含 .pdf 扩展名，避免 IDM 拦截。
+
+    不做认证：file_id 是 UUID，只有通过 preview_courseware 认证后才能获得。
+    """
+    preview_dir = Path(settings.storage_root) / "previews"
+    # 通过 file_id (uuid) 匹配该 lecture 的预览文件
+    matches = list(preview_dir.glob(f"{lecture_id}_*_{file_id}.pdf"))
+    if not matches:
+        raise HTTPException(404, "预览文件不存在或已过期")
+    body = matches[0].read_bytes()
+    return Response(
+        content=body,
+        media_type="application/pdf",
+        # 不设 Content-Disposition，避免 IDM 识别为下载
     )
 
 
@@ -202,14 +381,15 @@ def regenerate(
     _lecture: Lecture = Depends(require_lecture_access),
     db: Session = Depends(get_db),
 ):
-    """单独重新生成某一项（字幕/重点/总结/导图）。
+    """单独重新生成某一项（字幕/重点/总结/导图/课件页）。
 
     - target="transcript"：查找已有音频 → ASR → 保存字幕
     - target="keypoints"/"summary"/"mindmap"：加载已有字幕 → LLM → 保存结果
       若字幕不存在则先级联触发字幕重新生成
+    - target="courseware"：从 vga_stream_url 重新抽帧提取课件页
     """
-    if target not in ("transcript", "keypoints", "summary", "mindmap"):
-        raise HTTPException(422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap")
+    if target not in ("transcript", "keypoints", "summary", "mindmap", "courseware"):
+        raise HTTPException(422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap/courseware")
 
     # 防止并发：同一 lecture 下已有活跃任务时不允许重新生成
     active = task_service.find_active_task(db, lecture_id=lecture_id, user_id=user.user_id)

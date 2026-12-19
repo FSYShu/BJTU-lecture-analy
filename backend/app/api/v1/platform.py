@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.security import create_access_token
 from app.db.models import (
-    Course, CourseAuthorization, Keypoint,
+    Course, CourseAuthorization, CoursewarePage, Keypoint,
     Lecture, Mindmap, Summary, Transcript, User,
 )
 from app.db.session import get_db
@@ -57,6 +57,7 @@ def _build_replay_out_from_db(
             bool(db.query(Keypoint).filter(Keypoint.lecture_id == lec.id, Keypoint.user_id == user.user_id).first()),
             bool(db.query(Summary).filter(Summary.lecture_id == lec.id, Summary.user_id == user.user_id).first()),
             bool(db.query(Mindmap).filter(Mindmap.lecture_id == lec.id, Mindmap.user_id == user.user_id).first()),
+            bool(db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lec.id).first()),
         ]) if lec.id else False
         # platform 课程用 platform_replay_id 作为 id，本地课程用 lecture.id
         rid = int(lec.platform_replay_id) if lec.platform_replay_id and lec.platform_replay_id.isdigit() else lec.id
@@ -326,6 +327,7 @@ async def get_course_replays(
             bool(db.query(Keypoint).filter(Keypoint.lecture_id == lecture.id, Keypoint.user_id == user.user_id).first()),
             bool(db.query(Summary).filter(Summary.lecture_id == lecture.id, Summary.user_id == user.user_id).first()),
             bool(db.query(Mindmap).filter(Mindmap.lecture_id == lecture.id, Mindmap.user_id == user.user_id).first()),
+            bool(db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lecture.id).first()),
         ]) if lecture.id else False
         out.append(ReplayOut(
             id=rid,
@@ -407,7 +409,10 @@ async def get_replay_stream(
     if not video_url:
         raise AppError(code="NO_VIDEO_STREAM", message="未能获取视频流地址", status_code=400)
 
+    vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
     lecture.video_url = video_url
+    if vga_url:
+        lecture.vga_stream_url = vga_url
 
     if extracted_uid and user.ve_user_id != extracted_uid:
         user.ve_user_id = extracted_uid
@@ -479,8 +484,11 @@ async def parse_replay(
         if not video_url:
             raise AppError(code="NO_VIDEO_STREAM", message="未能获取视频流地址", status_code=400)
 
-        logger.info("[api] parse_replay: video_url={}...", video_url[:80])
+        vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
+        logger.info("[api] parse_replay: video_url={}... vga_url={}", video_url[:80], bool(vga_url))
         lecture.video_url = video_url
+        if vga_url:
+            lecture.vga_stream_url = vga_url
 
 
         if extracted_uid and user.ve_user_id != extracted_uid:
