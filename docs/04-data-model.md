@@ -1,6 +1,6 @@
 # 04 · 关键数据模型设计（SQLite）
 
-> 对应产出清单第 4 项。SQLite 表设计覆盖：用户、课程、课次回放、课程授权、解析任务、转写字幕、重点时间点、课程总结、思维导图记录。所有 AI 生成内容均记录来源时间戳与来源模型，前端固定展示 AI 标识。
+> 对应产出清单第 4 项。SQLite 表设计覆盖：用户、课程、课次回放、课程授权、解析任务、转写字幕、重点时间点、课程总结、思维导图记录、课件页。所有 AI 生成内容均记录来源时间戳与来源模型，前端固定展示 AI 标识。
 
 ## 一、ER 关系总览
 
@@ -9,6 +9,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
                                         │                         │            └── keypoint
                                         │                         │            └── summary
                                         │                         │            └── mindmap
+                                        │                         │            └── courseware_pages
                                         │                         └── (任务状态机)
                                         └── (课程元数据)
 ```
@@ -16,7 +17,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - 一个 `course` 可被授权给多个 `user`（课程级授权，撤回通过删除条目实现）。
 - 一个 `course` 可有多个 `lectures`（课次回放），每节回放独立解析。
 - 一个 `lecture` 可有多个 `parse_tasks`（重复解析/重试），但同一时刻仅一个进行中。
-- 一个 `parse_task` 成功后产出一组 `transcripts`（句级字幕）、`keypoints`（重点）、`summary`（分层总结，单条）、`mindmap`（两级导图，单条）。
+- 一个 `parse_task` 成功后产出一组 `transcripts`（句级字幕）、`keypoints`（重点）、`summary`（分层总结，单条）、`mindmap`（两级导图，单条）、`courseware_pages`（课件页）。
 
 ## 二、表结构定义
 
@@ -58,6 +59,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | course_id | INTEGER | FK→courses.id, NOT NULL | 所属课程 |
 | platform_replay_id | TEXT | NOT NULL | 平台回放 ID |
 | video_url | TEXT | NOT NULL | 视频源地址（MP4/FLV/HLS）|
+| vga_stream_url | TEXT | | 课件流地址（VGA）|
 | teach_time_str | TEXT | | 授课时间描述 |
 | class_room | TEXT | | 教室 |
 | course_between | TEXT | | 课程节次描述 |
@@ -65,7 +67,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | created_at | DATETIME | DEFAULT now | |
 
 - 复合唯一索引：`(course_id, platform_replay_id)` 用于同一课程下的回放去重。
-- 每节回放对应独立的 AI 解析结果（transcripts/keypoints/summary/mindmap）。
+- 每节回放对应独立的 AI 解析结果（transcripts/keypoints/summary/mindmap/courseware_pages）。
 
 ### 4. course_authorizations — 课程授权（P0，FR-13）
 
@@ -90,7 +92,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | course_id | INTEGER | FK→courses.id, NOT NULL | 课程 |
 | lecture_id | INTEGER | | 课次回放 ID（关联 lectures.id）|
 | initiated_by | TEXT | FK→users.user_id | 发起人 |
-| status | TEXT | NOT NULL, CHECK in ('queued','downloading','extracting_audio','asr_running','llm_running','persisting','succeeded','failed') | 任务状态机 |
+| status | TEXT | NOT NULL, CHECK in ('queued','downloading','extracting_audio','asr_running','llm_running','courseware_running','persisting','succeeded','failed') | 任务状态机 |
 | progress | INTEGER | DEFAULT 0 | 进度百分比 0–100 |
 | current_step | TEXT | | 当前执行步骤名 |
 | error_code | TEXT | | 失败错误码（如 `ASR_TIMEOUT`、`LLM_ERROR`、`DOWNLOAD_FAIL`、`CANCELLED`）|
@@ -102,7 +104,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | created_at | DATETIME | DEFAULT now | |
 
 - 索引：`(course_id, status)`、`(status)`、`(lecture_id)` 用于管理员监控。
-- **状态机**：`queued → downloading → extracting_audio → asr_running → llm_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（重置原任务状态，从失败步骤重新开始）。
+- **状态机**：`queued → downloading → extracting_audio → asr_running → llm_running → courseware_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（重置原任务状态，从失败步骤重新开始）。
 - **取消机制**：用户取消时标记 `status=failed, error_code=CANCELLED`，`proc_registry.terminate()` 终止 ffmpeg 子进程，ASR 分片循环通过 `cancel_check` 回调检测取消信号。
 
 ### 6. transcripts — 转写字幕（P0，FR-03，句级时间戳）
@@ -139,7 +141,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | category | TEXT | CHECK in ('concept','formula','example','exam_point') | 类型：概念/公式/例题/考点 |
 | summary | TEXT | | 一句话摘要 |
 | timestamp_sec | REAL | NOT NULL | 对应视频时间点（秒）|
-| source_model | TEXT | | 来源模型（如 `deepseek-v3`）|
+| source_model | TEXT | | 来源模型（如 `qwen3-8b`）|
 | source_transcript_ids | TEXT | | 关联转写句 ID（JSON 数组，溯源）|
 | generated_at | DATETIME | DEFAULT now | |
 
@@ -187,6 +189,28 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - **两级结构**：课程主题 → 知识模块 → 知识点。知识点可携带 `timestamp_sec`，点击跳转视频。
 - 不做跨课程知识图谱（MVP 范围外）。
 
+### 10. courseware_pages — 课件页（P0，FR-20/P0-10）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | 主键 |
+| task_id | INTEGER | FK→parse_tasks.id, NOT NULL | 来源任务 |
+| course_id | INTEGER | FK→courses.id, NOT NULL | 课程 |
+| lecture_id | INTEGER | NOT NULL | 课次回放 ID |
+| page_no | INTEGER | NOT NULL | 页序号 |
+| image_path | TEXT | NOT NULL | 课件页图片路径（storage/courseware）|
+| start_sec | REAL | NOT NULL | 对应视频起始时间（秒）|
+| end_sec | REAL | | 对应视频结束时间（秒）|
+| phash | TEXT | | 感知哈希值（去重用）|
+| width | INTEGER | | 图片宽度 |
+| height | INTEGER | | 图片高度 |
+| ocr_text | TEXT | | OCR 提取的文字内容 |
+| created_at | DATETIME | DEFAULT now | |
+
+- 复合唯一索引：`(lecture_id, page_no)`。
+- **pHash 去重**：相邻帧相似度超过 `COURSEWARE_SIMILARITY_THRESHOLD`（默认 0.85）时跳过，连续相同帧 ≥ `COURSEWARE_MIN_CONSECUTIVE_FRAMES`（默认 2）才保留。
+- **跳转联动**：课件页携带 `start_sec`，前端点击后调用 `player.currentTime(t)` 跳转视频对应位置。
+
 ## 三、P1 扩展表（仅设计，MVP 不建表）
 
 | 表 | 用途 | 对应 P1 |
@@ -201,5 +225,6 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 ## 四、初始化与索引
 
 - 建表脚本：`backend/scripts/init_db.py`，使用 `app/db/base.py` 的 metadata.create_all。
+- **轻量迁移**：`init_db.py` 内含 `_ADDED_COLUMNS` 机制，检测新增列并自动 `ALTER TABLE ADD COLUMN`。
 - SQLite 启用 `WAL` 模式（`PRAGMA journal_mode=WAL`）提升并发读。
 - 关键查询索引已在上表标注，保证按课程 + 时间点查询的低延迟。

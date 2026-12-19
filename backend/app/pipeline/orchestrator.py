@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import time
@@ -20,10 +21,11 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript
+from app.db.models import Course, CoursewarePage, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
 from app.db.session import SessionLocal
+from app.integrations import platform
 from app.pipeline.errors import StepError, error_code_for, error_message_for
-from app.pipeline.steps import asr, audio, download, llm, metadata, persist, platform_assets
+from app.pipeline.steps import asr, audio, courseware, download, llm, metadata, persist, platform_assets
 from app.pipeline.steps.metadata import CourseContext
 from app.services import task_service
 
@@ -46,7 +48,7 @@ def run_pipeline(task_id: int) -> None:
 
         user_id = task.initiated_by
 
-        # ---------- Step 1 元数据（含平台字幕/知识点预取） ----------
+        # ---------- Step 1/6 元数据（含平台字幕/知识点预取） ----------
         _ensure_deadline(deadline)
         _check_cancelled(db, task_id)
         task_service.update_status(db, task_id, "downloading", 2, "metadata")
@@ -73,11 +75,12 @@ def run_pipeline(task_id: int) -> None:
                 logger.info("[task={}] 已有字幕 {} 句，跳过音频提取与 ASR", task_id, len(rows))
 
         audio_path: str | None = None
-        if db_transcripts:
-            transcripts = db_transcripts
+        if db_transcripts or reused["transcripts"]:
+            transcripts = db_transcripts or reused["transcripts"]
+            logger.info("[task={}] 已有字幕 {} 句，跳过音频提取与 ASR", task_id, len(transcripts))
 
         else:
-            # ---------- Step 2+3 直接从 URL 提取音频（跳过完整视频下载） ----------
+            # ---------- Step 2/6 音频提取 + Step 3/6 转写 ----------
             _check_cancelled(db, task_id)
             task_service.update_status(db, task_id, "extracting_audio", 2, "audio")
             audio_path = _reuse_cached(task.audio_cache_path) or _find_audio_by_replay_id(audio_id)
@@ -89,9 +92,9 @@ def run_pipeline(task_id: int) -> None:
                     detail = f"audio|{out_time}|{speed}x|{size_kb}KB"
                     out_sec = _parse_out_time(out_time)
                     if total_sec > 0:
-                        sub_pct = min(35, int(out_sec / total_sec * 35))
+                        sub_pct = min(33, int(out_sec / total_sec * 33))
                     else:
-                        sub_pct = min(35, int(out_sec / 3600 * 35))
+                        sub_pct = min(33, int(out_sec / 3600 * 33))
                     task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
 
                 audio_path = download.download_audio_from_url(
@@ -103,66 +106,109 @@ def run_pipeline(task_id: int) -> None:
                 db.commit()
                 audio_mb = Path(audio_path).stat().st_size / 1024 / 1024
                 logger.info("[task={}] 音频提取完成：{} ({:.1f}MB)", task_id, audio_path, audio_mb)
-            task_service.update_status(db, task_id, "extracting_audio", 37, "audio")
+            task_service.update_status(db, task_id, "extracting_audio", 35, "audio")
 
-            # ---------- Step 4 转写：优先平台 VTT，否则 ASR ----------
+            # ---------- Step 3/6 转写：优先平台 VTT，否则 ASR ----------
             _ensure_deadline(deadline)
             _check_cancelled(db, task_id)
-            task_service.update_status(db, task_id, "asr_running", 37, "asr")
+            task_service.update_status(db, task_id, "asr_running", 35, "asr")
             if reused["transcripts"]:
                 logger.info("[task={}] Step 3/6 转写（复用已落库结果）", task_id)
             transcripts = reused["transcripts"] or _resolve_transcripts(ctx, audio_path, task_id, db, task_id)
             logger.info("[task={}] 转写完成：{} 句", task_id, len(transcripts))
-            task_service.update_status(db, task_id, "asr_running", 67, "asr")
+            task_service.update_status(db, task_id, "asr_running", 65, "asr")
 
         # ---------- 转写完成立即落库 ----------
-        if not reused["complete"] and not db_transcripts:
+        if not reused["complete"] and not db_transcripts and not reused["transcripts"]:
             seq_to_id = persist.save_transcripts(db, task_id, task.course_id, transcripts, lecture_id=task.lecture_id, duration_sec=ctx.duration_sec)
             logger.info("[task={}] 转写已落库：{} 句", task_id, len(transcripts))
 
-        # ---------- Step 5 大模型语义解析（每子任务完成即落库） ----------
+        # ---------- Step 4/6 课件页提取（非阻塞，失败不影响任务成功） ----------
+        logger.info("[task={}] Step 4/6 课件页提取", task_id)
+        courseware_start_pct = 2 if (db_transcripts or reused["transcripts"]) else 65
+        _run_courseware_step(db, task, ctx, start_pct=courseware_start_pct)
+
+        # ---------- Step 5/6 大模型语义解析（每子任务完成即落库） ----------
         _ensure_deadline(deadline)
         _check_cancelled(db, task_id)
-        llm_start_pct = 2 if db_transcripts else 67
-        task_service.update_status(db, task_id, "llm_running", llm_start_pct, "llm|keypoints")
+        llm_start_pct = 88
+        task_service.update_status(db, task_id, "llm_running", llm_start_pct, "llm|running")
         failures: list[str] = []
         if reused["complete"]:
-            logger.info("[task={}] Step 4/6 LLM（复用已落库结果）", task_id)
+            logger.info("[task={}] Step 5/6 LLM（复用已落库结果）", task_id)
             _ensure_deadline(deadline)
             _check_cancelled(db, task_id)
-            task_service.update_status(db, task_id, "persisting", 100, "persist")
+            task_service.update_status(db, task_id, "llm_running", 98, "llm|running")
             kp = llm.link_source_transcripts(reused["keypoints"], transcripts)
             kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
             persist.save_results(db, task_id, task.course_id, transcripts, kp, reused["summary"], reused["mindmap"], lecture_id=task.lecture_id, user_id=user_id)
         else:
-            logger.info("[task={}] Step 4/6 LLM 语义解析", task_id)
+            missing_targets: list[str] = []
+            if not reused["has_keypoints"]:
+                missing_targets.append("keypoints")
+            if not reused["has_summary"]:
+                missing_targets.append("summary")
+            if not reused["has_mindmap"]:
+                missing_targets.append("mindmap")
 
-            llm_done = 0
-            llm_total = 3
+            if len(missing_targets) < 3:
+                logger.info("[task={}] Step 5/6 LLM（部分复用，重新生成：{}）", task_id, missing_targets)
+                llm_done = 0
+                llm_total = len(missing_targets)
+                for target in missing_targets:
+                    _ensure_deadline(deadline)
+                    _check_cancelled(db, task_id)
+                    try:
+                        result = llm.run_single_llm(
+                            target, transcripts, course, task.id,
+                            cancel_check=lambda: _check_cancelled(db, task_id),
+                        )
+                        if target == "keypoints":
+                            kp = llm.link_source_transcripts(result, transcripts)
+                            kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
+                            persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id, user_id=user_id)
+                            logger.info("[task={}] 重点已落库：{} 条", task_id, len(kp))
+                        elif target == "summary":
+                            persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
+                            logger.info("[task={}] 总结已落库", task_id)
+                        elif target == "mindmap":
+                            persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
+                            logger.info("[task={}] 导图已落库", task_id)
+                    except Exception as exc:  # noqa: BLE001
+                        failures.append(f"{target}: {str(exc)[:200]}")
+                        logger.warning("[task={}] LLM 子任务 {} 失败：{}", task_id, target, exc)
+                    llm_done += 1
+                    pct = llm_start_pct + int((98 - llm_start_pct) * llm_done / llm_total)
+                    task_service.update_status(db, task_id, "llm_running", pct, f"llm|{target}|done|{llm_done}/{llm_total}")
+            else:
+                logger.info("[task={}] Step 5/6 LLM 语义解析", task_id)
 
-            def _on_llm_result(key: str, result: Any) -> None:
-                nonlocal llm_done
-                if key == "keypoints":
-                    kp = llm.link_source_transcripts(result, transcripts)
-                    kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
-                    persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id, user_id=user_id)
-                    logger.info("[task={}] 重点已落库：{} 条", task_id, len(kp))
-                elif key == "summary":
-                    persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
-                    logger.info("[task={}] 总结已落库", task_id)
-                elif key == "mindmap":
-                    persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
-                    logger.info("[task={}] 导图已落库", task_id)
-                llm_done += 1
-                pct = llm_start_pct + int((100 - llm_start_pct) * llm_done / llm_total)
-                task_service.update_status(db, task_id, "llm_running", pct, f"llm|{key}|done")
+                llm_done = 0
+                llm_total = 3
 
-            _, _, _, failures = llm.run_llm(
-                transcripts, course, task.id,
-                cancel_check=lambda: _check_cancelled(db, task_id),
-                on_result=_on_llm_result,
-            )
-        logger.info("[task={}] Step 6/6 完成", task_id)
+                def _on_llm_result(key: str, result: Any) -> None:
+                    nonlocal llm_done
+                    if key == "keypoints":
+                        kp = llm.link_source_transcripts(result, transcripts)
+                        kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
+                        persist.save_keypoints(db, task_id, task.course_id, kp, seq_to_id, lecture_id=task.lecture_id, user_id=user_id)
+                        logger.info("[task={}] 重点已落库：{} 条", task_id, len(kp))
+                    elif key == "summary":
+                        persist.save_summary(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
+                        logger.info("[task={}] 总结已落库", task_id)
+                    elif key == "mindmap":
+                        persist.save_mindmap(db, task_id, task.course_id, result, lecture_id=task.lecture_id, user_id=user_id)
+                        logger.info("[task={}] 导图已落库", task_id)
+                    llm_done += 1
+                    pct = llm_start_pct + int((98 - llm_start_pct) * llm_done / llm_total)
+                    task_service.update_status(db, task_id, "llm_running", pct, f"llm|{key}|done|{llm_done}/{llm_total}")
+
+                _, _, _, failures = llm.run_llm(
+                    transcripts, course, task.id,
+                    cancel_check=lambda: _check_cancelled(db, task_id),
+                    on_result=_on_llm_result,
+                )
+        logger.info("[task={}] Step 5/6 LLM 完成", task_id)
 
         if failures:
             task_service.mark_failed(db, task_id, LLM_PARTIAL_FAIL,
@@ -171,6 +217,8 @@ def run_pipeline(task_id: int) -> None:
             return
 
         _check_cancelled(db, task_id)
+        logger.info("[task={}] Step 6/6 保存与完成", task_id)
+        task_service.update_status(db, task_id, "persisting", 98, "persist")
         task_service.update_status(db, task_id, "succeeded", 100, "done")
         task.finished_at = datetime.now().replace(microsecond=0)
         db.commit()
@@ -203,6 +251,109 @@ def run_pipeline(task_id: int) -> None:
 # --------------------------------------------------------------------------- #
 # 内部工具
 # --------------------------------------------------------------------------- #
+def _run_courseware_step(db: Session, task: ParseTask, ctx: CourseContext, start_pct: int = 65) -> None:
+    """课件页提取步骤（M4）。非阻塞：失败只记 warning，不影响任务成功状态。
+
+    已有课件页时跳过提取；课件流缺失时尝试通过平台 API 重新获取；
+    提取失败记 COURSEWARE_EXTRACT_FAIL。
+    使用 courseware_running 状态，进度区间 start_pct→88%，带子进度。
+    """
+    if task.lecture_id:
+        existing_pages = db.query(CoursewarePage).filter(
+            CoursewarePage.lecture_id == task.lecture_id
+        ).count()
+        if existing_pages > 0:
+            logger.info("[task={}] 已有课件页 {} 页，跳过课件页提取", task.id, existing_pages)
+            return
+
+    vga_url = ctx.vga_stream_url
+
+    # vga_stream_url 缺失时，尝试通过平台 API 重新获取
+    if not vga_url:
+        lecture = db.get(Lecture, task.lecture_id) if task.lecture_id else None
+        if not lecture or not lecture.platform_replay_id:
+            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台回放信息，跳过课件页提取", task.id)
+            return
+
+        course = ctx.course
+        if not course.platform_c_id:
+            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且课程无平台 cId，跳过课件页提取", task.id)
+            return
+
+        user = db.get(User, task.initiated_by) if task.initiated_by else None
+        if not user or not user.platform_cookies:
+            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台登录凭证，跳过课件页提取", task.id)
+            return
+
+        try:
+            cookies = _normalize_cookies(json.loads(user.platform_cookies))
+            replay_id = int(lecture.platform_replay_id)
+            logger.info("[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}", task.id, course.id, replay_id)
+            stream_map, extracted_uid = asyncio.run(platform.get_stream_map_via_browser(
+                cookies, replay_id, user.ve_user_id, course.platform_c_id
+            ))
+            vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
+            if not vga_url:
+                logger.warning("[task={}] COURSEWARE_STREAM_MISSING：重新获取后仍无 vga 流，跳过课件页提取", task.id)
+                return
+
+            lecture.vga_stream_url = vga_url[:1024]
+            if extracted_uid and user.ve_user_id != extracted_uid:
+                user.ve_user_id = extracted_uid
+            db.commit()
+            logger.info("[task={}] vga_stream_url 重新获取成功", task.id)
+        except Exception as exc:
+            logger.warning("[task={}] COURSEWARE_STREAM_MISSING：重新获取 vga 流失败，跳过课件页提取：{}", task.id, exc)
+            return
+
+    if not task.lecture_id:
+        logger.warning("[task={}] 课件页提取跳过：任务无 lecture_id", task.id)
+        return
+
+    lecture = db.get(Lecture, task.lecture_id)
+    if not lecture:
+        logger.warning("[task={}] 课件页提取跳过：lecture 不存在", task.id)
+        return
+
+    duration = float(ctx.duration_sec or 0)
+    try:
+        task_service.update_status(db, task.id, "courseware_running", start_pct, "courseware|frame")
+
+        def _on_courseware_progress(phase: str, current: int = 0, total: int = 0, pages: int = 0):
+            _check_cancelled(db, task.id)
+            if phase == "frame":
+                pct = start_pct + 2
+                detail = "courseware|frame"
+            elif phase == "phash":
+                pct = start_pct + 2 + int(3 * current / max(1, total))
+                detail = f"courseware|phash|{current}/{total}"
+            elif phase == "detect":
+                pct = start_pct + 5
+                detail = f"courseware|detect|{pages}"
+            elif phase == "dedup":
+                pct = start_pct + 7
+                detail = f"courseware|dedup|{pages}"
+            elif phase == "save":
+                pct = start_pct + 7 + int(3 * current / max(1, total))
+                detail = f"courseware|save|{current}/{total}"
+            else:
+                return
+            task_service.update_status(db, task.id, "courseware_running", pct, detail)
+
+        pages = courseware.extract_courseware_pages(
+            vga_url, lecture.platform_replay_id, duration,
+            progress_callback=_on_courseware_progress,
+            task_id=task.id,
+        )
+        if pages:
+            persist.save_courseware_pages(db, task.id, task.course_id, task.lecture_id, pages)
+            logger.info("[task={}] 课件页已落库：{} 页", task.id, len(pages))
+        else:
+            logger.info("[task={}] 课件页提取完成但无有效页面", task.id)
+    except Exception as exc:  # noqa: BLE001 - 课件失败不影响主结果
+        logger.warning("[task={}] COURSEWARE_EXTRACT_FAIL：课件页提取失败，不影响任务成功：{}", task.id, exc)
+
+
 def _parse_out_time(out_time: str) -> float:
     """解析 ffmpeg out_time（HH:MM:SS.us）为秒数。"""
     try:
@@ -285,7 +436,11 @@ def _find_audio_by_replay_id(replay_id: str) -> str | None:
     return None
 
 
-def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: Session = None, tid: int = None) -> list[dict]:
+def _resolve_transcripts(
+    ctx: CourseContext, audio_path: str, task_id: int,
+    db: Session = None, tid: int = None,
+    asr_start_pct: int = 35, asr_range: int = 30,
+) -> list[dict]:
     """平台 VTT 覆盖足够时直接使用，否则调用 ASR（docs/01:948）。"""
     duration = ctx.duration_sec or 0
     if ctx.vtt_sentences:
@@ -299,7 +454,7 @@ def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: 
 
     def on_progress(current, total, msg):
         _check_cancelled(db, tid)
-        pct = 37 + int(30 * current / max(1, total))
+        pct = asr_start_pct + int(asr_range * current / max(1, total))
         if db and tid:
             detail = f"asr|{current}/{total}|{msg or ''}"
             task_service.update_status(db, tid, "asr_running", pct, detail)
@@ -310,47 +465,67 @@ def _resolve_transcripts(ctx: CourseContext, audio_path: str, task_id: int, db: 
 
 
 def _load_existing_results(db: Session, task: ParseTask) -> dict:
-    """重试任务复用自身已落库的结果，实现"从失败步骤继续"。"""
-    empty = {"transcripts": [], "keypoints": [], "summary": {}, "mindmap": {}, "complete": False}
+    """加载已有结果，实现"从失败步骤继续"或"只执行缺失步骤"。
+
+    查询按 lecture_id + user_id（而非 task_id），使得即使创建新任务，
+    也能复用同一 lecture 下同一用户已落库的 LLM 结果。
+    """
+    empty = {
+        "transcripts": [], "keypoints": [], "summary": {}, "mindmap": {},
+        "has_keypoints": False, "has_summary": False, "has_mindmap": False,
+        "complete": False,
+    }
+
+    if not task.lecture_id:
+        return empty
 
     transcript_rows = (
         db.query(Transcript)
-        .filter(Transcript.task_id == task.id)
-        .order_by(Transcript.seq_index)
+        .filter(Transcript.lecture_id == task.lecture_id)
+        .order_by(Transcript.start_sec)
         .all()
     )
     if not transcript_rows:
         return empty
 
+    user_id = task.initiated_by
     keypoint_rows = (
         db.query(Keypoint)
-        .filter(Keypoint.task_id == task.id)
+        .filter(Keypoint.lecture_id == task.lecture_id, Keypoint.user_id == user_id)
         .order_by(Keypoint.timestamp_sec)
         .all()
     )
     summary_row = (
         db.query(Summary)
-        .filter(Summary.task_id == task.id)
+        .filter(Summary.lecture_id == task.lecture_id, Summary.user_id == user_id)
         .order_by(Summary.generated_at.desc())
         .first()
     )
     mindmap_row = (
         db.query(Mindmap)
-        .filter(Mindmap.task_id == task.id)
+        .filter(Mindmap.lecture_id == task.lecture_id, Mindmap.user_id == user_id)
         .order_by(Mindmap.generated_at.desc())
         .first()
     )
 
-    logger.info("[task={}] 复用已落库结果：转写 {} 句 / 重点 {} 条 / 总结 {} / 导图 {}",
-                task.id, len(transcript_rows), len(keypoint_rows),
-                bool(summary_row), bool(mindmap_row))
+    has_kp = bool(keypoint_rows)
+    has_sm = bool(summary_row)
+    has_mm = bool(mindmap_row)
+
+    logger.info(
+        "[task={}] 复用已有结果（lecture={} user={}）：转写 {} 句 / 重点 {} / 总结 {} / 导图 {}",
+        task.id, task.lecture_id, user_id, len(transcript_rows), has_kp, has_sm, has_mm,
+    )
 
     return {
         "transcripts": [_transcript_to_dict(row) for row in transcript_rows],
         "keypoints": [_keypoint_to_dict(row) for row in keypoint_rows],
         "summary": _summary_to_dict(summary_row),
         "mindmap": _mindmap_to_dict(mindmap_row),
-        "complete": bool(keypoint_rows and summary_row and mindmap_row),
+        "has_keypoints": has_kp,
+        "has_summary": has_sm,
+        "has_mindmap": has_mm,
+        "complete": has_kp and has_sm and has_mm,
     }
 
 
@@ -430,14 +605,18 @@ def run_regeneration(task_id: int, target: str) -> None:
         if target == "transcript":
             _regenerate_transcript(db, task, lecture, course)
         elif target in ("keypoints", "summary", "mindmap"):
-            # 没有字幕时先级联生成字幕
+            # 没有字幕时先级联生成字幕（进度区间：音频0-30%，ASR 30-60%，LLM 60-95%）
             has_transcripts = db.query(Transcript).filter(
                 Transcript.lecture_id == lecture.id
             ).first() is not None
             if not has_transcripts:
                 logger.info("[task={}] 字幕不存在，先重新生成字幕", task_id)
-                _regenerate_transcript(db, task, lecture, course)
-            _regenerate_llm_item(db, task, lecture, course, target)
+                _regenerate_transcript(db, task, lecture, course, audio_end_pct=30, asr_end_pct=60)
+                _regenerate_llm_item(db, task, lecture, course, target, llm_start_pct=60)
+            else:
+                _regenerate_llm_item(db, task, lecture, course, target)
+        elif target == "courseware":
+            _regenerate_courseware(db, task, lecture, course)
         else:
             raise StepError("INVALID_INPUT", f"未知的重新生成目标：{target}", step="orchestrator")
 
@@ -468,8 +647,13 @@ def run_regeneration(task_id: int, target: str) -> None:
 
 def _regenerate_transcript(
     db: Session, task: ParseTask, lecture: Lecture, course: Course,
+    audio_end_pct: int = 50, asr_end_pct: int = 95,
 ) -> None:
-    """重新生成字幕：查找已有音频 → 下载音频（若需要）→ ASR → 保存字幕。"""
+    """重新生成字幕：查找已有音频 → 下载音频（若需要）→ ASR → 保存字幕。
+
+    进度区间：音频提取 0→audio_end_pct%，ASR audio_end_pct→asr_end_pct%，保存 asr_end_pct→100%。
+    级联生成 LLM 时传入更小的区间，为后续 LLM 步骤留出进度空间。
+    """
     audio_id = lecture.platform_replay_id
     task_id = task.id
 
@@ -484,7 +668,7 @@ def _regenerate_transcript(
                 "缺少视频地址，无法下载音频。请先播放回放以获取视频流",
                 step="download_audio",
             )
-        task_service.update_status(db, task_id, "extracting_audio", 2, "audio")
+        task_service.update_status(db, task_id, "extracting_audio", 0, "audio")
         logger.info("[task={}] 重新生成字幕：下载音频", task_id)
 
         def _on_audio_progress(out_time: str, speed: str, size_kb: int, total_sec: float = 0):
@@ -492,10 +676,10 @@ def _regenerate_transcript(
             detail = f"audio|{out_time}|{speed}x|{size_kb}KB"
             out_sec = _parse_out_time(out_time)
             if total_sec > 0:
-                sub_pct = min(35, int(out_sec / total_sec * 35))
+                sub_pct = min(audio_end_pct, int(out_sec / total_sec * audio_end_pct))
             else:
-                sub_pct = min(35, int(out_sec / 3600 * 35))
-            task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
+                sub_pct = min(audio_end_pct, int(out_sec / 3600 * audio_end_pct))
+            task_service.update_status(db, task_id, "extracting_audio", sub_pct, detail)
 
         audio_path = download.download_audio_from_url(
             lecture.video_url, task_id, audio_id=audio_id, progress_callback=_on_audio_progress,
@@ -506,18 +690,22 @@ def _regenerate_transcript(
         db.commit()
         logger.info("[task={}] 音频下载完成：{}", task_id, audio_path)
 
-    task_service.update_status(db, task_id, "extracting_audio", 37, "audio")
+    task_service.update_status(db, task_id, "extracting_audio", audio_end_pct, "audio")
 
     # 3. ASR 转写
-    task_service.update_status(db, task_id, "asr_running", 37, "asr")
+    task_service.update_status(db, task_id, "asr_running", audio_end_pct, "asr")
     ctx = CourseContext(
         course=course,
         video_url=lecture.video_url,
         duration_sec=lecture.duration_sec,
     )
-    transcripts = _resolve_transcripts(ctx, audio_path, task_id, db, task_id)
+    asr_range = asr_end_pct - audio_end_pct
+    transcripts = _resolve_transcripts(
+        ctx, audio_path, task_id, db, task_id,
+        asr_start_pct=audio_end_pct, asr_range=asr_range,
+    )
     logger.info("[task={}] ASR 完成：{} 句", task_id, len(transcripts))
-    task_service.update_status(db, task_id, "asr_running", 67, "asr")
+    task_service.update_status(db, task_id, "asr_running", asr_end_pct, "asr")
 
     # 4. 保存字幕
     persist.save_transcripts(
@@ -525,13 +713,18 @@ def _regenerate_transcript(
         lecture_id=task.lecture_id, duration_sec=ctx.duration_sec,
     )
     logger.info("[task={}] 字幕已落库：{} 句", task_id, len(transcripts))
-    task_service.update_status(db, task_id, "persisting", 100, "persist")
+    task_service.update_status(db, task_id, "persisting", asr_end_pct, "persist")
 
 
 def _regenerate_llm_item(
     db: Session, task: ParseTask, lecture: Lecture, course: Course, target: str,
+    llm_start_pct: int = 0,
 ) -> None:
-    """重新生成单个 LLM 子任务（keypoints/summary/mindmap）。"""
+    """重新生成单个 LLM 子任务（keypoints/summary/mindmap）。
+
+    进度区间：LLM llm_start_pct→95%，保存 95→100%。
+    级联生成（先字幕再LLM）时传入 llm_start_pct>0。
+    """
     task_id = task.id
     user_id = task.initiated_by
 
@@ -550,7 +743,7 @@ def _regenerate_llm_item(
     logger.info("[task={}] 加载已有字幕 {} 句", task_id, len(transcripts))
 
     # 2. 运行单个 LLM 子任务
-    task_service.update_status(db, task_id, "llm_running", 67, f"llm|{target}")
+    task_service.update_status(db, task_id, "llm_running", llm_start_pct, f"llm|{target}|running|0/1")
     result = llm.run_single_llm(
         target, transcripts, course, task_id,
         cancel_check=lambda: _check_cancelled(db, task_id),
@@ -576,4 +769,90 @@ def _regenerate_llm_item(
         )
         logger.info("[task={}] 导图已落库", task_id)
 
-    task_service.update_status(db, task_id, "persisting", 100, "persist")
+    task_service.update_status(db, task_id, "llm_running", 95, f"llm|{target}|done|1/1")
+    task_service.update_status(db, task_id, "persisting", 95, "persist")
+
+def _normalize_cookies(raw: list | dict) -> list[dict]:
+    """将旧格式 cookie dict 规范化为完整 cookie 对象 list。"""
+    if isinstance(raw, list):
+        return raw
+    return [
+        {"name": k, "value": v, "domain": ".bjtu.edu.cn", "path": "/"}
+        for k, v in raw.items()
+    ]
+
+
+def _regenerate_courseware(
+    db: Session, task: ParseTask, lecture: Lecture, course: Course,
+) -> None:
+    """重新生成课件页：从 vga_stream_url 重新抽帧提取。
+
+    进度区间：courseware_running 0→95%，persisting 95→100%。
+    若 vga_stream_url 缺失，先通过平台 API 重新获取。
+    """
+    task_id = task.id
+    vga_url = lecture.vga_stream_url
+
+    # 1. vga_stream_url 缺失时通过平台 API 重新获取
+    if not vga_url:
+        if not course.platform_c_id:
+            raise StepError("NO_VGA_STREAM", "课件流地址缺失，且课程无平台信息，无法重新获取", step="courseware")
+
+        user = db.get(User, task.initiated_by) if task.initiated_by else None
+        if not user or not user.platform_cookies:
+            raise StepError("NO_PLATFORM_COOKIES", "未找到平台登录凭证，请重新登录", step="courseware")
+
+        cookies = _normalize_cookies(json.loads(user.platform_cookies))
+        replay_id = int(lecture.platform_replay_id)
+
+        logger.info("[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}", task_id, course.id, replay_id)
+        stream_map, extracted_uid = asyncio.run(platform.get_stream_map_via_browser(
+            cookies, replay_id, user.ve_user_id, course.platform_c_id
+        ))
+        vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
+        if not vga_url:
+            raise StepError("NO_VGA_STREAM", "课件流地址缺失，重新获取后仍无 vga 流", step="courseware")
+
+        lecture.vga_stream_url = vga_url[:1024]
+        if extracted_uid and user.ve_user_id != extracted_uid:
+            user.ve_user_id = extracted_uid
+        db.commit()
+
+    # 2. 课件页提取（带子进度回调，进度区间 0-95%）
+    duration = float(lecture.duration_sec or 0)
+
+    def _on_courseware_progress(phase: str, current: int = 0, total: int = 0, pages: int = 0):
+        _check_cancelled(db, task_id)
+        if phase == "frame":
+            pct = 5
+            detail = "courseware|frame"
+        elif phase == "phash":
+            pct = 5 + int(15 * current / max(1, total))
+            detail = f"courseware|phash|{current}/{total}"
+        elif phase == "detect":
+            pct = 25
+            detail = f"courseware|detect|{pages}"
+        elif phase == "dedup":
+            pct = 30
+            detail = f"courseware|dedup|{pages}"
+        elif phase == "save":
+            pct = 30 + int(65 * current / max(1, total))
+            detail = f"courseware|save|{current}/{total}"
+        else:
+            return
+        task_service.update_status(db, task_id, "courseware_running", pct, detail)
+
+    task_service.update_status(db, task_id, "courseware_running", 0, "courseware|frame")
+    pages = courseware.extract_courseware_pages(
+        vga_url, lecture.platform_replay_id, duration,
+        progress_callback=_on_courseware_progress,
+        task_id=task_id,
+    )
+
+    # 3. 保存课件页
+    task_service.update_status(db, task_id, "persisting", 95, "persist")
+    if pages:
+        persist.save_courseware_pages(db, task_id, task.course_id, task.lecture_id, pages)
+        logger.info("[task={}] 课件页已落库：{} 页", task_id, len(pages))
+    else:
+        logger.info("[task={}] 课件页提取完成但无有效页面", task_id)

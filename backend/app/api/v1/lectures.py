@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_lecture_access
-from app.db.models import Course, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
+from app.db.models import Course, CoursewarePage, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
 from app.db.session import get_db
 from app.schemas.keypoint import KeypointOut
 from app.schemas.mindmap import MindmapOut
@@ -20,6 +20,11 @@ from app.schemas.task import TaskOut
 from app.schemas.transcript import TranscriptOut
 from app.services import task_service
 from app.services.subtitle_export_service import FORMAT_MAP, MIME_MAP
+from app.services.courseware_export_service import (
+    COURSEWARE_MIME_MAP,
+    export_courseware_to_pdf,
+    export_courseware_to_pptx,
+)
 
 router = APIRouter()
 
@@ -87,6 +92,72 @@ def export_subtitle(
         media_type=MIME_MAP[format],
         headers={"Content-Disposition": cd},
     )
+
+
+@router.get("/{lecture_id}/export_courseware")
+def export_courseware(
+    lecture_id: int,
+    format: str = "pdf",
+    ids: str | None = None,
+    _lecture: Lecture = Depends(require_lecture_access),
+    db: Session = Depends(get_db),
+) -> Response:
+    if format not in COURSEWARE_MIME_MAP:
+        raise HTTPException(422, f"不支持的格式：{format}，允许值：pptx / pdf")
+
+    stmt = (
+        select(CoursewarePage)
+        .where(CoursewarePage.lecture_id == lecture_id)
+        .order_by(CoursewarePage.page_no)
+    )
+    pages = list(db.execute(stmt).scalars())
+
+    if not pages:
+        raise HTTPException(404, "该课次暂无课件页")
+
+    if ids:
+        selected_ids = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        pages = [p for p in pages if p.id in selected_ids]
+
+    image_paths = [p.image_path for p in pages]
+
+    # 文件名：课程名_日期.格式
+    course = db.get(Course, _lecture.course_id)
+    course_title = course.title if course else "课程"
+    date_str = _lecture.teach_time_str or ""
+    filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
+    filename = f"{safe_prefix}_课件.{format}"
+    ascii_fallback = re.sub(r'[^\x20-\x7e]', '', safe_prefix) or f"courseware_{lecture_id}"
+
+    if format == "pdf":
+        # PDF: 不设 Content-Disposition（IDM 等下载管理器会拦截带该头的响应），
+        # 改用自定义 X-Filename 头传递文件名。
+        tmp_path = Path(tempfile.mktemp(suffix=".pdf"))
+        export_courseware_to_pdf(image_paths, tmp_path)
+        body_bytes = tmp_path.read_bytes()
+        tmp_path.unlink(missing_ok=True)
+
+
+        return Response(
+            content=body_bytes,
+            media_type="application/pdf",
+            headers={"X-Filename": quote(filename)},
+        )
+    else:
+        cd = f'attachment; filename="{ascii_fallback}_slides.{format}"; filename*=UTF-8\'\'{quote(filename)}'
+        # PPTX: 用 BytesIO + Response
+        output = io.BytesIO()
+        export_courseware_to_pptx(image_paths, output)
+        output.seek(0)
+        body_bytes = output.getvalue()
+
+
+        return Response(
+            content=body_bytes,
+            media_type=COURSEWARE_MIME_MAP[format],
+            headers={"Content-Disposition": cd},
+        )
 
 
 @router.get("/{lecture_id}/keypoints", response_model=list[KeypointOut])
@@ -202,14 +273,15 @@ def regenerate(
     _lecture: Lecture = Depends(require_lecture_access),
     db: Session = Depends(get_db),
 ):
-    """单独重新生成某一项（字幕/重点/总结/导图）。
+    """单独重新生成某一项（字幕/重点/总结/导图/课件页）。
 
     - target="transcript"：查找已有音频 → ASR → 保存字幕
     - target="keypoints"/"summary"/"mindmap"：加载已有字幕 → LLM → 保存结果
       若字幕不存在则先级联触发字幕重新生成
+    - target="courseware"：从 vga_stream_url 重新抽帧提取课件页
     """
-    if target not in ("transcript", "keypoints", "summary", "mindmap"):
-        raise HTTPException(422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap")
+    if target not in ("transcript", "keypoints", "summary", "mindmap", "courseware"):
+        raise HTTPException(422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap/courseware")
 
     # 防止并发：同一 lecture 下已有活跃任务时不允许重新生成
     active = task_service.find_active_task(db, lecture_id=lecture_id, user_id=user.user_id)

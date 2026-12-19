@@ -7,7 +7,7 @@ import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 import type { Task } from '@/types';
 
 const ACTIVE_STATUSES = new Set([
-  'queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'persisting',
+  'queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting',
 ]);
 
 const STATUS_LABEL: Record<string, string> = {
@@ -16,6 +16,7 @@ const STATUS_LABEL: Record<string, string> = {
   extracting_audio: '提取音频',
   asr_running: '语音识别',
   llm_running: 'AI 解析',
+  courseware_running: '提取课件',
   persisting: '保存结果',
   succeeded: '解析完成',
   failed: '解析失败',
@@ -26,6 +27,14 @@ const LLM_STEP_LABEL: Record<string, string> = {
   keypoints: '重点',
   summary: '总结',
   mindmap: '导图',
+};
+
+const COURSEWARE_STEP_LABEL: Record<string, string> = {
+  frame: '抽帧中',
+  phash: '计算特征',
+  detect: '检测页面',
+  dedup: '去重页面',
+  save: '保存页面',
 };
 
 function getStepLabel(status: string, currentStep?: string): string {
@@ -41,6 +50,12 @@ function getStepLabel(status: string, currentStep?: string): string {
       if (parts[1] === 'running') {
         return `${STATUS_LABEL[status]} · 0/3`;
       }
+    }
+  }
+  if (status === 'courseware_running' && currentStep) {
+    const parts = currentStep.split('|');
+    if (parts[0] === 'courseware' && COURSEWARE_STEP_LABEL[parts[1]]) {
+      return `${STATUS_LABEL[status]} · ${COURSEWARE_STEP_LABEL[parts[1]]}`;
     }
   }
   return STATUS_LABEL[status] || status;
@@ -60,6 +75,13 @@ function parseStepDetail(currentStep?: string): string | null {
   const type = parts[0];
   if (type === 'audio' && parts.length >= 2) return `已处理 ${formatTime(parts[1])}`;
   if (type === 'asr' && parts.length >= 2) return `分片 ${parts[1]}`;
+
+  if (type === 'courseware') {
+
+    if (parts[1] === 'detect' && parts.length >= 3) return `${parts[2]} 页`;
+    if (parts[1] === 'dedup' && parts.length >= 3) return `${parts[2]} 页`;
+    if (parts[1] === 'save' && parts.length >= 3) return parts[2];
+  }
   return null;
 }
 
@@ -97,8 +119,8 @@ function useTaskLabel() {
     const date = formatTeachTime(dateRaw);
     if (title && date) return `${title} · ${date}`;
     if (title) return title;
-  if (date) return date;
-  return `课程 #${task.course_id}`;
+    if (date) return date;
+    return `课程 #${task.course_id}`;
   }, [courseById, replayByLectureId]);
 }
 

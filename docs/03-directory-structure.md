@@ -20,15 +20,14 @@ BJTU-lecture-analy/
 │   ├── 08-dependencies.md                   # 依赖示例
 │   ├── 09-p0-p1-roadmap.md                  # P0/P1 模块划分
 │   ├── 10-mvp-implementation-plan.md        # MVP 实现计划与完成状态
-│   ├── 11-performance-optimization.md       # 全链路性能优化
-│   ├── 12-summary-and-detailed-design.md    # 概要与详细设计文档
-│   ├── 13-black-box-test-report.md          # 黑盒测试报告
-│   └── 14-m4-courseware-feasibility-report.md # M4 课件模块可行性报告
+│   ├── 11-summary-and-detailed-design.md    # 概要与详细设计文档
+│   └── 12-black-box-test-report.md          # 黑盒测试报告
 │
 ├── backend/                                 # 【后端目录】Python FastAPI
 │   ├── pyproject.toml                       # uv 依赖定义（锁定版本）
 │   ├── uv.lock                              # uv 锁文件（提交以保证一致）
 │   ├── Dockerfile                           # 后端容器镜像
+│   ├── Dockerfile.dev                       # 开发环境容器镜像（热重载）
 │   ├── README.md                            # 后端启动说明
 │   ├── app/
 │   │   ├── __init__.py
@@ -47,7 +46,7 @@ BJTU-lecture-analy/
 │   │   │   ├── __init__.py
 │   │   │   ├── base.py                      # SQLAlchemy Declarative Base
 │   │   │   ├── session.py                   # 会话工厂 + get_db 依赖
-│   │   │   ├── init_db.py                   # 建表 + 初始管理员
+│   │   │   ├── init_db.py                   # 建表 + 轻量迁移 + 初始管理员
 │   │   │   └── models/                      # ORM 模型（见 docs/04-data-model.md）
 │   │   │       ├── __init__.py
 │   │   │       ├── user.py                  # 用户（user_id 主键）
@@ -58,13 +57,15 @@ BJTU-lecture-analy/
 │   │   │       ├── transcript.py            # 转写字幕（句级时间戳）
 │   │   │       ├── keypoint.py              # 重点时间点
 │   │   │       ├── summary.py               # 课程总结（分层）
-│   │   │       └── mindmap.py               # 思维导图记录（两级）
+│   │   │       ├── mindmap.py               # 思维导图记录（两级）
+│   │   │       └── courseware_page.py       # 课件页（pHash 去重 + OCR）
 │   │   │
 │   │   ├── schemas/                         # 【Pydantic 请求/响应模型】
 │   │   │   ├── __init__.py
 │   │   │   ├── user.py / course.py / task.py
 │   │   │   ├── transcript.py / keypoint.py
 │   │   │   ├── summary.py / mindmap.py
+│   │   │   ├── courseware_page.py           # 课件页响应模型
 │   │   │   ├── platform.py                  # 平台对接响应模型
 │   │   │   └── overview.py                  # 概览响应模型
 │   │   │
@@ -82,6 +83,7 @@ BJTU-lecture-analy/
 │   │   │       ├── keypoints.py             # 重点时间点查询（P0）
 │   │   │       ├── summaries.py             # 课程总结查询（P0）
 │   │   │       ├── mindmaps.py              # 思维导图查询（P0）
+│   │   │       ├── courseware.py            # 课件页查询（P0）
 │   │   │       ├── platform.py              # 平台对接：SSO登录/课程同步/视频流/解析/上传
 │   │   │       ├── admin.py                 # 教师/管理员：授权管理/异常处理（P0）
 │   │   │       ├── health.py                # 健康检查/最小运维页（P0）
@@ -101,6 +103,8 @@ BJTU-lecture-analy/
 │   │   │   ├── task_service.py              # 任务创建/状态/重试（P0）
 │   │   │   ├── task_stream.py               # 任务 SSE 流推送
 │   │   │   ├── authorization_service.py     # 授权/撤回/有效期校验（P0）
+│   │   │   ├── subtitle_export_service.py   # 字幕导出（SRT/VTT）
+│   │   │   ├── courseware_export_service.py # 课件页导出（PDF/PPTX）
 │   │   │   └── p1/                          # 【P1 占位】
 │   │   │       ├── __init__.py
 │   │   │       ├── term_service.py / review_service.py
@@ -118,17 +122,21 @@ BJTU-lecture-analy/
 │   │   │       ├── __init__.py
 │   │   │       ├── metadata.py              # ① 拉取回放元数据
 │   │   │       ├── download.py              # ② 视频下载（MP4/FLV/HLS）
-│   │   │       ├── audio.py                 # ③ 音频提取 + 基础降噪（ffmpeg）
+│   │   │       ├── audio.py                 # ③ 音频提取 + afftdn 降噪（FLAC）
 │   │   │       ├── asr.py                   # ④ 调用硅基流动 ASR 转写
 │   │   │       ├── llm.py                   # ⑤ 调用大模型语义解析
-│   │   │       ├── persist.py               # ⑥ 持久化结构化结果
+│   │   │       ├── courseware.py            # ⑥ 课件页提取（抽帧+pHash+OCR）
+│   │   │       ├── persist.py               # ⑦ 持久化结构化结果
 │   │   │       └── platform_assets.py       # 平台资产处理（VTT字幕/知识点）
 │   │   │
 │   │   ├── integrations/                    # 【外部 API 客户端】
 │   │   │   ├── __init__.py
-│   │   │   ├── siliconflow_asr.py           # 硅基流动 ASR（XingChenASR，带时间戳转写）
-│   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（DeepSeek/Qwen）
+│   │   │   ├── siliconflow_asr.py           # 硅基流动 ASR（SenseVoiceSmall）
+│   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（Qwen3-8B）
+│   │   │   ├── vad_asr.py                   # 本地 ffmpeg VAD 分句 + ASR 编排
 │   │   │   ├── platform.py                  # 课程平台对接（SSO登录 + API 1/2/3/6）
+│   │   │   ├── cas_login.py                 # CAS/SSO 登录辅助（Playwright）
+│   │   │   ├── circuit_breaker.py           # 熔断器（平台 API 不可达时保护）
 │   │   │   └── http_pool.py                 # HTTP 连接池（ASR/LLM 共享 keep-alive）
 │   │   │
 │   │   └── workers/                         # 【后台任务】
@@ -150,6 +158,8 @@ BJTU-lecture-analy/
 │   ├── tsconfig.json / vite.config.ts
 │   ├── tailwind.config.js / postcss.config.js
 │   ├── Dockerfile                           # 前端容器镜像（构建后 nginx 托管）
+│   ├── Dockerfile.dev                       # 开发环境容器镜像
+│   ├── nginx.conf                           # nginx 配置
 │   ├── index.html
 │   ├── public/                              # 静态资源
 │   └── src/
@@ -161,6 +171,7 @@ BJTU-lecture-analy/
 │       │   ├── courses.ts / tasks.ts
 │       │   ├── transcripts.ts / keypoints.ts
 │       │   ├── summaries.ts / mindmaps.ts
+│       │   ├── courseware.ts                # 课件页 API
 │       │   └── overview.ts                  # 概览数据
 │       ├── components/                      # 通用组件
 │       │   ├── Player/                      # ArtPlayer 播放器封装 + hls.js（P0）
@@ -168,6 +179,7 @@ BJTU-lecture-analy/
 │       │   ├── Keypoints/                   # 重点时间点列表（P0）
 │       │   ├── Summary/                     # 分层课程总结（P0）
 │       │   ├── Mindmap/                     # markmap 思维导图渲染（P0）
+│       │   ├── Courseware/                  # 课件页展示（P0）
 │       │   ├── TaskStatus/                  # 任务状态/重试（P0）
 │       │   ├── TaskBadge/                   # 顶栏任务进度徽章 + 浮窗
 │       │   ├── CourseSidebar/               # 课程列表侧边栏
@@ -176,6 +188,7 @@ BJTU-lecture-analy/
 │       │   ├── UploadVideoModal/            # 本地视频上传弹窗
 │       │   ├── Loading.tsx                  # 加载动画 + 骨架屏
 │       │   ├── ReLoginModal.tsx             # 重新登录弹窗
+│       │   ├── LoginModal.tsx               # 登录弹窗
 │       │   ├── Toast.tsx                    # 提示组件
 │       │   ├── ErrorBanner.tsx              # 错误横幅
 │       │   ├── Empty.tsx                    # 空状态
@@ -185,11 +198,9 @@ BJTU-lecture-analy/
 │       │       ├── Note/                    # 笔记/书签（P1-06）
 │       │       └── Quiz/                    # 复习题（P1-04）
 │       ├── pages/                           # 页面
-│       │   ├── MisLogin.tsx                 # SSO 登录（主入口）
-│       │   ├── Login.tsx                    # 管理员本地登录（P0）
-│       │   ├── CourseList.tsx               # 课程回放列表（P0）
-│       │   ├── CourseDetail.tsx             # 课程详情：播放+字幕+重点+总结+导图（P0）
-│       │   ├── AdminAuth.tsx                # 教师/管理员授权管理（P0）
+│       │   ├── CourseList.tsx               # 课程回放列表（P0，主入口）
+│       │   ├── CourseDetail.tsx             # 课程详情：播放+字幕+重点+总结+导图+课件（P0）
+│       │   ├── AdminAuth.tsx                # 管理员授权管理（P0）
 │       │   └── p1/                          # 【P1 占位】
 │       │       ├── ExportPage.tsx / SearchPage.tsx
 │       │       └── NotePage.tsx / QuizPage.tsx
@@ -202,11 +213,16 @@ BJTU-lecture-analy/
 │       │   ├── courseListData.ts            # 课程列表数据
 │       │   ├── courseCache.ts               # 课程缓存
 │       │   ├── courseUI.ts                  # 课程 UI 状态
+│       │   ├── loginModal.ts                # 登录弹窗状态
 │       │   ├── relogin.ts                   # 重新登录状态
 │       │   └── toast.ts                     # 提示状态
 │       ├── types/                           # TS 类型定义
 │       ├── utils/                           # 工具函数（时间格式化等）
 │       └── styles/                          # 全局样式 + Tailwind 入口
+│
+├── scripts/                                 # 【运维脚本】
+│   ├── run.ps1                              # Windows 一键启动
+│   └── deploy.sh                            # Linux 服务器部署
 │
 ├── storage/                                 # 【缓存/运行时目录】整体 gitignore
 │   ├── db/                                  # SQLite 数据库文件（*.db 排除）
@@ -215,14 +231,17 @@ BJTU-lecture-analy/
 │   │   └── .gitkeep
 │   ├── audios/                              # 提取的音频缓存（排除）
 │   │   └── .gitkeep
+│   ├── courseware/                          # 课件页图片缓存（排除）
+│   │   └── .gitkeep
 │   ├── logs/                                # 日志目录（排除）
 │   │   └── .gitkeep
-│   └── exports/                             # 导出文件（P1，排除）
+│   └── exports/                             # 导出文件（排除）
 │       └── .gitkeep
 │
 ├── .env.example                             # 环境变量模板（提交）
 ├── .gitignore                               # 忽略规则
-├── docker-compose.yml                       # 一键容器化
+├── docker-compose.yml                       # 生产容器编排
+├── docker-compose.dev.yml                   # 开发环境容器编排（热重载）
 └── README.md                                # 项目总说明
 ```
 
@@ -230,46 +249,48 @@ BJTU-lecture-analy/
 
 ### 顶层
 | 目录/文件 | 作用 |
-| --- | --- | 
+| --- | --- |
 | `docs/` | 全部原始参考资料（需求/PPT）+ 设计文档，供开发查阅，不参与运行 |
 | `backend/` | FastAPI 后端，承载全部业务逻辑、解析流水线、外部 API 调用 |
-| `frontend/` | React 前端，承载播放器、字幕、重点、总结、导图展示与跳转联动 |
-| `storage/` | 运行时数据（数据库/视频/音频/日志/导出），整体被 `.gitignore` 排除，仅保留 `.gitkeep` 占位 |
+| `frontend/` | React 前端，承载播放器、字幕、重点、总结、导图、课件展示与跳转联动 |
+| `scripts/` | 运维脚本：Windows 一键启动、Linux 服务器部署 |
+| `storage/` | 运行时数据（数据库/视频/音频/课件页/日志/导出），整体被 `.gitignore` 排除，仅保留 `.gitkeep` 占位 |
 | `.env.example` | 环境变量模板，复制为 `.env` 使用 |
 | `docker-compose.yml` | 一键复现前后端环境，保证多电脑一致 |
 
 ### backend 内部
 | 模块 | 职责 |
-| --- | --- | 
-| `app/main.py` | FastAPI 入口，挂载路由、CORS、全局异常处理、日志初始化 |
-| `app/config.py` | 用 pydantic-settings 从 `.env` 加载配置，类型校验 |
+| --- | --- |
+| `app/main.py` | FastAPI 入口，挂载路由、CORS、GZip、全局异常处理、日志初始化、静态文件挂载 |
+| `app/config.py` | 用 pydantic-settings 从 `.env` 加载配置，类型校验，无默认值 |
 | `app/core/` | 横切关注点：日志、鉴权、异常、并发控制、缓存清理 |
-| `app/db/` | SQLAlchemy 会话与 ORM 模型，对应 SQLite 表 |
+| `app/db/` | SQLAlchemy 会话与 ORM 模型（10 张表），对应 SQLite |
 | `app/schemas/` | Pydantic 请求/响应模型，与 ORM 解耦 |
 | `app/api/` | REST 路由 + 依赖注入（当前用户、课程级权限校验）|
-| `app/services/` | 业务编排：任务创建、授权校验、状态流转、SSE 推送 |
+| `app/services/` | 业务编排：任务创建、授权校验、状态流转、SSE 推送、字幕/课件导出 |
 | `app/pipeline/` | 解析流水线核心：`orchestrator` 依次调度 `steps/`，`retry` 提供重试，`proc_registry` 管理子进程终止，`errors` 定义错误码 |
-| `app/integrations/` | 外部 API 客户端封装，`http_pool` 提供 ASR/LLM 共享连接池 |
+| `app/integrations/` | 外部 API 客户端封装，`http_pool` 提供 ASR/LLM 共享连接池，`vad_asr` 本地分句，`circuit_breaker` 熔断保护 |
 | `app/workers/` | BackgroundTasks 入口，单任务独立执行，失败隔离 |
 | `tests/` | API/流水线/服务层测试，外部 API 一律 mock |
 | `scripts/` | 运维脚本：建库、清理缓存 |
 
 ### frontend 内部
 | 模块 | 职责 |
-| --- | --- | --- |
+| --- | --- |
 | `api/` | axios 封装，统一 Token 注入与错误处理 |
 | `components/Player/` | ArtPlayer 封装 + hls.js，暴露 `currentTime(t)` 供跳转 |
 | `components/Subtitle/` | 字幕渲染，按播放进度联动，支持开关/字号 |
 | `components/Keypoints/` | 重点时间点列表，点击调用 `player.currentTime` |
 | `components/Summary/` | 分层总结展示（概览/章节/重点详解/复习提示）|
 | `components/Mindmap/` | markmap 渲染两级导图，节点点击跳转 |
+| `components/Courseware/` | 课件页展示，点击跳转视频对应时间 |
 | `components/TaskBadge/` | 顶栏任务进度环 + 浮窗（悬停显示已完成列表）|
 | `components/CourseSidebar/` | 课程列表侧边栏（搜索/排序/展开收起）|
 | `components/FeedbackModal/` | 意见反馈浮窗（Popover 模式，悬停显示）|
 | `components/UploadVideoModal/` | 本地视频上传弹窗 |
-| `pages/` | 路由页面：SSO登录/管理员登录/列表/详情/管理员授权 |
+| `pages/` | 路由页面：课程列表/课程详情/管理员授权 |
 | `hooks/` | `useTask`（任务轮询/SSE）、`useTheme`（主题切换）|
-| `store/` | zustand 全局状态（用户/任务/课程列表/课程缓存/UI/重登录/提示）|
+| `store/` | zustand 全局状态（用户/任务/课程列表/课程缓存/UI/登录弹窗/重登录/提示）|
 
 ## 三、P0 / P1 目录标记
 
