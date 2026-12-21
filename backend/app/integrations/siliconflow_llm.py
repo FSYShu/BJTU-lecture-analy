@@ -727,7 +727,7 @@ def _as_list(value: Any) -> list:
 def _clean_str(value: Any) -> str:
     if value is None:
         return ""
-    if isinstance(value, (dict, list)):
+    if isinstance(value, dict | list):
         return json.dumps(value, ensure_ascii=False)
     return str(value).strip()
 
@@ -735,7 +735,7 @@ def _clean_str(value: Any) -> str:
 def _to_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
+    if isinstance(value, int | float):
         return float(value)
     if isinstance(value, str):
         text = value.strip().rstrip("s秒")

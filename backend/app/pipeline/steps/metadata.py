@@ -169,12 +169,12 @@ def _duration_seconds(payload: dict) -> float | None:
     """按 docs/01:964-975：``classEndTime - classBeginTime``；兼容毫秒与 ``durationSec``。"""
     for key in ("durationSec", "duration", "rpDuration"):
         value = payload.get(key)
-        if isinstance(value, (int, float)) and value > 0:
+        if isinstance(value, int | float) and value > 0:
             return float(value)
 
     begin = payload.get("classBeginTime")
     end = payload.get("classEndTime")
-    if isinstance(begin, (int, float)) and isinstance(end, (int, float)):
+    if isinstance(begin, int | float) and isinstance(end, int | float):
         diff = float(end) - float(begin)
         if diff <= 0:
             return None
