@@ -39,8 +39,15 @@ export default function LoginModal() {
       setPassword('');
       setUsername('');
     } catch (e: any) {
+      const status = e.response?.status;
       const msg = e.response?.data?.message || e.response?.data?.detail;
-      setError(msg || '登录失败，请检查账号密码');
+      if (!e.response || status === 500 || status === 502 || status === 503) {
+        setError('服务暂时不可用，请稍后重试');
+      } else if (status === 401 || status === 403) {
+        setError(msg || '账号或密码错误');
+      } else {
+        setError(msg || '登录失败，请检查账号密码');
+      }
       setPassword('');
     } finally {
       setSubmitting(false);

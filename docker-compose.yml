@@ -22,7 +22,7 @@ services:
       - AUDIO_CACHE_DIR=/app/storage/audios
       - LOG_DIR=/app/storage/logs
       - EXPORT_DIR=/app/storage/exports
-      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - CORS_ORIGINS=https://bjtu-la.fsyshu.top,http://localhost:3000,http://127.0.0.1:3000
     ports:
       - "8000:8000"
     volumes:

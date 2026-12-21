@@ -124,11 +124,13 @@ def run_pipeline(task_id: int) -> None:
             logger.info("[task={}] 转写已落库：{} 句", task_id, len(transcripts))
 
         # ---------- Step 4/6 课件页提取（非阻塞，失败不影响任务成功） ----------
+        db.commit()  # 释放连接，避免课件提取期间持有连接池资源
         logger.info("[task={}] Step 4/6 课件页提取", task_id)
         courseware_start_pct = 2 if (db_transcripts or reused["transcripts"]) else 65
         _run_courseware_step(db, task, ctx, start_pct=courseware_start_pct)
 
         # ---------- Step 5/6 大模型语义解析（每子任务完成即落库） ----------
+        db.commit()  # 释放连接，避免 LLM 调用期间持有连接池资源
         _ensure_deadline(deadline)
         _check_cancelled(db, task_id)
         llm_start_pct = 88
@@ -300,6 +302,7 @@ def _run_courseware_step(db: Session, task: ParseTask, ctx: CourseContext, start
                 cookies = _normalize_cookies(json.loads(user.platform_cookies))
                 replay_id = int(lecture.platform_replay_id)
                 logger.info("[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}", task.id, course.id, replay_id)
+                db.commit()  # 释放连接，避免平台 API 调用期间持有连接池资源
                 stream_map, extracted_uid = asyncio.run(platform.get_stream_map_via_browser(
                     cookies, replay_id, user.ve_user_id, course.platform_c_id
                 ))
@@ -614,6 +617,7 @@ def run_regeneration(task_id: int, target: str) -> None:
             raise StepError("INVALID_INPUT", "缺少 lecture 或 course", step="orchestrator")
 
         if target == "transcript":
+            db.commit()  # 释放连接，避免音频下载/ASR 期间持有连接池资源
             _regenerate_transcript(db, task, lecture, course)
         elif target in ("keypoints", "summary", "mindmap"):
             # 没有字幕时先级联生成字幕（进度区间：音频0-30%，ASR 30-60%，LLM 60-95%）
@@ -622,11 +626,14 @@ def run_regeneration(task_id: int, target: str) -> None:
             ).first() is not None
             if not has_transcripts:
                 logger.info("[task={}] 字幕不存在，先重新生成字幕", task_id)
+                db.commit()  # 释放连接，避免音频下载/ASR 期间持有连接池资源
                 _regenerate_transcript(db, task, lecture, course, audio_end_pct=30, asr_end_pct=60)
                 _regenerate_llm_item(db, task, lecture, course, target, llm_start_pct=60)
             else:
+                db.commit()  # 释放连接，避免 LLM 调用期间持有连接池资源
                 _regenerate_llm_item(db, task, lecture, course, target)
         elif target == "courseware":
+            db.commit()  # 释放连接，避免课件提取期间持有连接池资源
             _regenerate_courseware(db, task, lecture, course)
         else:
             raise StepError("INVALID_INPUT", f"未知的重新生成目标：{target}", step="orchestrator")
@@ -817,6 +824,7 @@ def _regenerate_courseware(
         replay_id = int(lecture.platform_replay_id)
 
         logger.info("[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}", task_id, course.id, replay_id)
+        db.commit()  # 释放连接，避免平台 API 调用期间持有连接池资源
         stream_map, extracted_uid = asyncio.run(platform.get_stream_map_via_browser(
             cookies, replay_id, user.ve_user_id, course.platform_c_id
         ))

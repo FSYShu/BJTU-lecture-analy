@@ -150,6 +150,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
       const params: Record<string, string> = { format: exportFormat };
       if (idsParam) params.ids = idsParam;
 
+      params.origin = window.location.origin;
       const query = new URLSearchParams(params).toString();
       const token = localStorage.getItem('token');
       // 后端端点直接返回 HTML 页面（含 iframe），window.open 打开新标签页
