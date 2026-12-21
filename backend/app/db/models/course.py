@@ -1,4 +1,5 @@
 """课程表。对应 docs/04-data-model.md §2。"""
+
 from datetime import datetime
 
 from sqlalchemy import DateTime, Index, Integer, String, func
@@ -14,7 +15,6 @@ class Course(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     teacher_name: Mapped[str | None] = mapped_column(String(64))
-
 
     source: Mapped[str] = mapped_column(String(16), default="manual")
     platform_course_id: Mapped[str | None] = mapped_column(String(64))

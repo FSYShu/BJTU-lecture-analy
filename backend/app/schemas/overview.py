@@ -3,6 +3,7 @@
 前端进入课程详情时原本要分别请求 transcripts / keypoints / summary / mindmap /
 latest-task，聚合端点把它们压成一次往返；全量转写仍走分页接口按需拉取。
 """
+
 from pydantic import BaseModel
 
 from app.schemas.keypoint import KeypointOut

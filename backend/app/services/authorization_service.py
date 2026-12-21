@@ -1,4 +1,5 @@
 """课程授权服务。P0-09，FR-13。"""
+
 from datetime import datetime
 
 from sqlalchemy.orm import Session
@@ -24,6 +25,7 @@ def revoke(db: Session, auth_id: int) -> None:
     auth = db.get(CourseAuthorization, auth_id)
     if not auth:
         from app.core.exceptions import AppError
+
         raise AppError("AUTH_NOT_FOUND", "授权记录不存在", 404)
     db.delete(auth)
     db.commit()

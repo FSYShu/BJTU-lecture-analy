@@ -136,7 +136,9 @@ async def init_cas_captcha() -> tuple[str, str]:
 async def submit_cas_captcha(
     session_key: str, username: str, password: str, captcha_code: str
 ) -> tuple[list[dict], int]:
-    \"\"\"用 session_key 恢复页面，填入账号密码与验证码完成登录，返回 (完整 Cookie 对象列表, user_id)。
+    \"\"\"用 session_key 恢复页面，填入账号密码与验证码完成登录。
+
+    返回 (完整 Cookie 对象列表, user_id)。
 
     manual 模式第二步：消费 init_cas_captcha 返回的 session_key，
     一次性填入账号、密码、验证码后提交登录。仅完成 CAS 认证，不加载课程。
@@ -195,7 +197,10 @@ async def cas_login(
     try:
         from playwright.async_api import async_playwright
     except ImportError as exc:
-        raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
+        raise RuntimeError(
+            "未安装 Playwright，请执行 uv add playwright"
+            " && uv run playwright install chromium"
+        ) from exc
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(

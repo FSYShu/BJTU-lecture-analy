@@ -13,6 +13,7 @@
 - JSON 解析容错：去 ```json 围栏、截取首尾花括号，解析失败时把错误回灌重试一次；
 - 结果规范化：``category`` 白名单、时间点取数值、思维导图强制两级、空结果如实返回空。
 """
+
 from __future__ import annotations
 
 import json
@@ -91,13 +92,15 @@ def _chat(user_prompt: str) -> str:
     client = http_pool.get_client()
 
     started = time.monotonic()
-    prompt_preview = user_prompt[:80].replace('\n', ' ')
+    prompt_preview = user_prompt[:80].replace("\n", " ")
     logger.info("[llm] 请求开始：输入 {} 字，prompt: {}...", len(user_prompt), prompt_preview)
     with _REQUEST_SLOTS:
         resp = client.post(url, headers=headers, json=payload, timeout=timeout)
         if resp.status_code in (400, 422):
-            logger.warning("[llm] 接口不接受 response_format=json_object（HTTP {}），退回纯文本模式",
-                           resp.status_code)
+            logger.warning(
+                "[llm] 接口不接受 response_format=json_object（HTTP {}），退回纯文本模式",
+                resp.status_code,
+            )
             payload.pop("response_format", None)
             resp = client.post(url, headers=headers, json=payload, timeout=timeout)
         resp.raise_for_status()
@@ -197,8 +200,13 @@ def _split_chunks(transcript_text: str) -> list[str]:
     if buffer:
         chunks.append("\n".join(buffer))
 
-    logger.info("[llm] 转写 {} 字超出上限 {}，切分为 {} 块（块间重叠 ≤{:.0f}s）",
-                len(transcript_text), limit, len(chunks), _CHUNK_OVERLAP_SEC)
+    logger.info(
+        "[llm] 转写 {} 字超出上限 {}，切分为 {} 块（块间重叠 ≤{:.0f}s）",
+        len(transcript_text),
+        limit,
+        len(chunks),
+        _CHUNK_OVERLAP_SEC,
+    )
     return chunks
 
 
@@ -257,7 +265,10 @@ def extract_keypoints(transcript_text: str, course_title: str) -> list[dict]:
 
     collected: list[dict] = []
     for items in map_ordered(
-        _extract, chunks, settings.siliconflow_llm_workers, thread_name_prefix="llm-keypoints",
+        _extract,
+        chunks,
+        settings.siliconflow_llm_workers,
+        thread_name_prefix="llm-keypoints",
     ):
         collected.extend(items)
     return _dedupe_keypoints(collected)
@@ -313,7 +324,7 @@ def _keypoint_prompt(text: str, course_title: str, index: int, total: int) -> st
         '  {"title": "狄利克雷条件判断例题", "category": "example", '
         '"summary": "通过例题演示如何判断函数是否满足狄利克雷条件", '
         '"timestamp_sec": 180.0}\n'
-        ']}\n'
+        "]}\n"
         f"待分析转写：\n{text}"
     )
 
@@ -329,12 +340,14 @@ def _normalize_keypoints(raw: Any) -> list[dict]:
         timestamp = _to_float(item.get("timestamp_sec", item.get("timestamp", item.get("time"))))
         if not title or timestamp is None or timestamp < 0:
             continue
-        out.append({
-            "title": title[:255],
-            "category": _normalize_category(item.get("category")),
-            "summary": _clean_str(item.get("summary") or item.get("desc"))[:500],
-            "timestamp_sec": round(timestamp, 2),
-        })
+        out.append(
+            {
+                "title": title[:255],
+                "category": _normalize_category(item.get("category")),
+                "summary": _clean_str(item.get("summary") or item.get("desc"))[:500],
+                "timestamp_sec": round(timestamp, 2),
+            }
+        )
     return out
 
 
@@ -342,10 +355,19 @@ def _normalize_category(value: Any) -> str:
     """category 白名单校验；非法值归为 concept（docs/04:121）。"""
     text = str(value or "").strip().lower()
     aliases = {
-        "概念": "concept", "定义": "concept", "concept": "concept",
-        "公式": "formula", "定理": "formula", "formula": "formula",
-        "例题": "example", "例子": "example", "example": "example",
-        "考点": "exam_point", "重点": "exam_point", "exam_point": "exam_point", "exam": "exam_point",
+        "概念": "concept",
+        "定义": "concept",
+        "concept": "concept",
+        "公式": "formula",
+        "定理": "formula",
+        "formula": "formula",
+        "例题": "example",
+        "例子": "example",
+        "example": "example",
+        "考点": "exam_point",
+        "重点": "exam_point",
+        "exam_point": "exam_point",
+        "exam": "exam_point",
     }
     mapped = aliases.get(text)
     if mapped:
@@ -361,11 +383,16 @@ def _dedupe_keypoints(items: list[dict]) -> list[dict]:
     for item in ordered:
         key = _normalize_title(item["title"])
         timestamp = item["timestamp_sec"]
-        if any(existing == key and abs(timestamp - kept_ts) <= _SAME_TITLE_WINDOW_SEC
-               for existing, kept_ts in seen):
+        if any(
+            existing == key and abs(timestamp - kept_ts) <= _SAME_TITLE_WINDOW_SEC
+            for existing, kept_ts in seen
+        ):
             continue
-        if any(abs(timestamp - kept["timestamp_sec"]) <= _DEDUPE_WINDOW_SEC
-               and _similar_title(item["title"], kept["title"]) for kept in out):
+        if any(
+            abs(timestamp - kept["timestamp_sec"]) <= _DEDUPE_WINDOW_SEC
+            and _similar_title(item["title"], kept["title"])
+            for kept in out
+        ):
             continue
         seen.append((key, timestamp))
         out.append(item)
@@ -408,7 +435,10 @@ def generate_summary(transcript_text: str, course_title: str) -> dict:
 
     notes: list[str] = []
     for part in map_ordered(
-        _map, chunks, settings.siliconflow_llm_workers, thread_name_prefix="llm-summary",
+        _map,
+        chunks,
+        settings.siliconflow_llm_workers,
+        thread_name_prefix="llm-summary",
     ):
         notes.extend(part)
 
@@ -451,11 +481,14 @@ def _summary_prompt(text: str, course_title: str) -> str:
         "不得引入转写中未出现的具体数值或外部知识；\n"
         "- 内容只能来自转写；所有字段不得为空——"
         "如果转写中确实没有对应内容，overview 写「本节课转写未包含可总结的教学内容」，"
-        "chapter_points 返回 [{\"chapter\": \"无可用内容\", \"points\": [\"本节课转写未包含可总结的教学内容\"]}]，"
-        "key_details 返回 [{\"title\": \"无可用内容\", \"detail\": \"本节课转写未包含可总结的教学内容\"}]，"
-        "review_hints 返回 [\"本节课转写未包含可总结的教学内容\"]。\n"
+        'chapter_points 返回 [{"chapter": "无可用内容",'
+        ' "points": ["本节课转写未包含可总结的教学内容"]}]，'
+        'key_details 返回 [{"title": "无可用内容",'
+        ' "detail": "本节课转写未包含可总结的教学内容"}]，'
+        'review_hints 返回 ["本节课转写未包含可总结的教学内容"]。\n'
         "注意：chapter_points 和 key_details 是两个独立字段，"
-        "不要把 key_details 的内容混入 chapter_points，也不要在 chapter_points 中出现 key_details 的字段名。\n"
+        "不要把 key_details 的内容混入 chapter_points，"
+        "也不要在 chapter_points 中出现 key_details 的字段名。\n"
         f"转写：\n{text}"
     )
 
@@ -503,14 +536,18 @@ def _summary_reduce_prompt(notes: list[str], course_title: str) -> str:
         "不得引入转写中未出现的具体数值或外部知识；\n"
         "- 只能使用上面笔记中的信息，不得引入外部知识；所有字段不得为空——"
         "如果笔记中确实没有对应内容，overview 写「本节课转写未包含可总结的教学内容」，"
-        "chapter_points 返回 [{\"chapter\": \"无可用内容\", \"points\": [\"本节课转写未包含可总结的教学内容\"]}]，"
-        "key_details 返回 [{\"title\": \"无可用内容\", \"detail\": \"本节课转写未包含可总结的教学内容\"}]，"
-        "review_hints 返回 [\"本节课转写未包含可总结的教学内容\"]；\n"
+        'chapter_points 返回 [{"chapter": "无可用内容",'
+        ' "points": ["本节课转写未包含可总结的教学内容"]}]，'
+        'key_details 返回 [{"title": "无可用内容",'
+        ' "detail": "本节课转写未包含可总结的教学内容"}]，'
+        'review_hints 返回 ["本节课转写未包含可总结的教学内容"]；\n'
         "- chapter_points 和 key_details 是两个独立字段，不要混淆或串位。"
     )
 
 
-_SUMMARY_FIELD_NAMES = frozenset({"overview", "chapter_points", "key_details", "review_hints", "summary", "notes"})
+_SUMMARY_FIELD_NAMES = frozenset(
+    {"overview", "chapter_points", "key_details", "review_hints", "summary", "notes"}
+)
 
 
 def _normalize_summary(raw: Any) -> dict:
@@ -574,7 +611,10 @@ def generate_mindmap(transcript_text: str, course_title: str) -> dict:
 
     collected: list[dict] = []
     for items in map_ordered(
-        _map, chunks, settings.siliconflow_llm_workers, thread_name_prefix="llm-mindmap",
+        _map,
+        chunks,
+        settings.siliconflow_llm_workers,
+        thread_name_prefix="llm-mindmap",
     ):
         collected.extend(items)
 
@@ -609,8 +649,7 @@ def _mindmap_prompt(text: str, course_title: str) -> str:
 
 def _mindmap_reduce_prompt(keypoints: list[dict], course_title: str) -> str:
     lines = "\n".join(
-        f"- [{k['timestamp_sec']}] {k['title']}（{k.get('category', '')}）"
-        for k in keypoints
+        f"- [{k['timestamp_sec']}] {k['title']}（{k.get('category', '')}）" for k in keypoints
     )
     return (
         f"以下是课程《{course_title}》的重点时间点（格式「[秒] 名称（类别）」）：\n{lines}\n\n"
@@ -634,7 +673,9 @@ def _normalize_mindmap(raw: Any, course_title: str) -> dict:
     if not isinstance(raw, dict):
         return {"root_topic": course_title, "nodes": []}
 
-    root_topic = _clean_str(raw.get("root_topic") or raw.get("root") or raw.get("topic")) or course_title
+    root_topic = (
+        _clean_str(raw.get("root_topic") or raw.get("root") or raw.get("topic")) or course_title
+    )
     nodes: list[dict] = []
     for node in _as_list(raw.get("nodes") or raw.get("modules")):
         if not isinstance(node, dict):
@@ -643,19 +684,29 @@ def _normalize_mindmap(raw: Any, course_title: str) -> dict:
         if not module:
             continue
         points: list[dict] = []
-        for point in _as_list(node.get("knowledge_points") or node.get("points") or node.get("children")):
+        for point in _as_list(
+            node.get("knowledge_points") or node.get("points") or node.get("children")
+        ):
             if isinstance(point, dict):
-                name = _clean_str(point.get("name") or point.get("title") or point.get("knowledge_point"))
-                timestamp = _to_float(point.get("timestamp_sec", point.get("timestamp", point.get("time"))))
+                name = _clean_str(
+                    point.get("name") or point.get("title") or point.get("knowledge_point")
+                )
+                timestamp = _to_float(
+                    point.get("timestamp_sec", point.get("timestamp", point.get("time")))
+                )
             else:
                 name, timestamp = _clean_str(point), None
             if not name:
                 continue
             # 强制两级：忽略知识点下面可能出现的第三层
-            points.append({
-                "name": name[:255],
-                "timestamp_sec": round(timestamp, 2) if timestamp is not None and timestamp >= 0 else None,
-            })
+            points.append(
+                {
+                    "name": name[:255],
+                    "timestamp_sec": round(timestamp, 2)
+                    if timestamp is not None and timestamp >= 0
+                    else None,
+                }
+            )
         if points:
             nodes.append({"module": module[:255], "knowledge_points": points})
 
@@ -676,7 +727,7 @@ def _as_list(value: Any) -> list:
 def _clean_str(value: Any) -> str:
     if value is None:
         return ""
-    if isinstance(value, (dict, list)):
+    if isinstance(value, dict | list):
         return json.dumps(value, ensure_ascii=False)
     return str(value).strip()
 
@@ -684,7 +735,7 @@ def _clean_str(value: Any) -> str:
 def _to_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
+    if isinstance(value, int | float):
         return float(value)
     if isinstance(value, str):
         text = value.strip().rstrip("s秒")

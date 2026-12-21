@@ -1,6 +1,6 @@
 """Step 2：视频下载。支持 MP4/FLV/HLS。"""
+
 import subprocess
-import time
 from pathlib import Path
 
 from loguru import logger
@@ -15,8 +15,15 @@ _MIN_FREE_BYTES = 5 * 1024**3  # 下载前至少预留 5GB 可用空间
 
 def _probe_duration(source: str) -> float:
     """用 ffprobe 获取媒体总时长（秒）。失败返回 0。"""
-    cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-           "-of", "default=noprint_wrappers=1:nokey=1"]
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+    ]
     if source.startswith(("http://", "https://")):
         cmd.extend(["-protocol_whitelist", "https,http,tcp,tls", "-rw_timeout", "30000000"])
     cmd.append(source)
@@ -74,7 +81,9 @@ def download_video(url: str, task_id: int) -> str:
     return str(out_path)
 
 
-def extract_audio_from_local_file(video_path: str, task_id: int, audio_id: str | None = None, progress_callback=None) -> str:
+def extract_audio_from_local_file(
+    video_path: str, task_id: int, audio_id: str | None = None, progress_callback=None
+) -> str:
     """从本地视频文件提取音频 → 16kHz 单声道 FLAC（无损压缩）。
 
     与 download_audio_from_url 类似，但输入是本地文件路径而非 URL，
@@ -95,16 +104,24 @@ def extract_audio_from_local_file(video_path: str, task_id: int, audio_id: str |
     cmd = [
         "ffmpeg",
         "-hide_banner",
-        "-loglevel", "warning",
+        "-loglevel",
+        "warning",
         "-y",
-        "-i", str(src),
+        "-i",
+        str(src),
         "-vn",
-        "-acodec", "flac",
-        "-ar", "16000",
-        "-ac", "1",
-        "-sample_fmt", "s16",
-        "-compression_level", "8",
-        "-progress", "pipe:2",
+        "-acodec",
+        "flac",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-sample_fmt",
+        "s16",
+        "-compression_level",
+        "8",
+        "-progress",
+        "pipe:2",
         str(out_path),
     ]
 
@@ -136,7 +153,11 @@ def extract_audio_from_local_file(video_path: str, task_id: int, audio_id: str |
                 total_size = int(progress_data.get("total_size", 0)) // 1024
                 logger.info(
                     "[task={}] ffmpeg 进度: time={} speed={}x size={}KB total_sec={:.1f}",
-                    task_id, out_time, speed, total_size, total_sec,
+                    task_id,
+                    out_time,
+                    speed,
+                    total_size,
+                    total_sec,
                 )
                 if progress_callback:
                     try:
@@ -171,7 +192,9 @@ def extract_audio_from_local_file(video_path: str, task_id: int, audio_id: str |
 
 
 @with_retry(max_attempts=2, exceptions=(TimeoutError, OSError), step_name="download_audio")
-def download_audio_from_url(url: str, task_id: int, audio_id: str | None = None, progress_callback=None) -> str:
+def download_audio_from_url(
+    url: str, task_id: int, audio_id: str | None = None, progress_callback=None
+) -> str:
     """直接从 HLS/MP4 URL 提取音频 → 16kHz 单声道 FLAC（无损压缩）。
 
     跳过完整视频下载和降噪处理，大幅减少 I/O 和 CPU 占用。
@@ -190,23 +213,38 @@ def download_audio_from_url(url: str, task_id: int, audio_id: str | None = None,
     cmd = [
         "ffmpeg",
         "-hide_banner",
-        "-loglevel", "warning",
+        "-loglevel",
+        "warning",
         "-y",
-        "-protocol_whitelist", "https,http,tcp,tls",
-        "-rw_timeout", "30000000",
-        "-reconnect", "1",
-        "-reconnect_streamed", "1",
-        "-reconnect_delay_max", "5",
-        "-tls_verify", "0",
-        "-http_persistent", "1",
-        "-i", url,
+        "-protocol_whitelist",
+        "https,http,tcp,tls",
+        "-rw_timeout",
+        "30000000",
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_delay_max",
+        "5",
+        "-tls_verify",
+        "0",
+        "-http_persistent",
+        "1",
+        "-i",
+        url,
         "-vn",
-        "-acodec", "flac",
-        "-ar", "16000",
-        "-ac", "1",
-        "-sample_fmt", "s16",
-        "-compression_level", "8",
-        "-progress", "pipe:2",
+        "-acodec",
+        "flac",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-sample_fmt",
+        "s16",
+        "-compression_level",
+        "8",
+        "-progress",
+        "pipe:2",
         str(out_path),
     ]
 
@@ -240,7 +278,11 @@ def download_audio_from_url(url: str, task_id: int, audio_id: str | None = None,
                 if total_size - last_logged_size_kb >= 1024 or total_size == 0:
                     logger.info(
                         "[task={}] ffmpeg 进度: time={} speed={}x size={}KB total_sec={:.1f}",
-                        task_id, out_time, speed, total_size, total_sec,
+                        task_id,
+                        out_time,
+                        speed,
+                        total_size,
+                        total_sec,
                     )
                     last_logged_size_kb = total_size
                 if progress_callback:

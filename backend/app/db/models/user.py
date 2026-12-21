@@ -1,4 +1,5 @@
 """用户表。user_id 为学号/教工号，作主键。"""
+
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text

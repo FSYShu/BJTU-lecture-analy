@@ -1,4 +1,5 @@
 """Step 3：音频提取 + 基础降噪（ffmpeg）。"""
+
 from pathlib import Path
 
 from app.config import settings
@@ -15,7 +16,9 @@ def extract_and_denoise(video_path: str, task_id: int) -> str:
     (
         ffmpeg.input(video_path)
         .audio.filter("afftdn")
-        .output(str(out_path), acodec="flac", ar="16000", ac=1, sample_fmt="s16", compression_level=8)
+        .output(
+            str(out_path), acodec="flac", ar="16000", ac=1, sample_fmt="s16", compression_level=8
+        )
         .overwrite_output()
         .run(quiet=True)
     )

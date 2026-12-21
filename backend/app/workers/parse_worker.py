@@ -3,6 +3,7 @@
 ``TASK_MAX_CONCURRENT`` 限制并发解析任务数：超出上限的任务在这里排队等待
 （docs/06:24「超出排队」、docs/01:1016 IP 并发限流）。
 """
+
 from __future__ import annotations
 
 import threading
@@ -19,7 +20,9 @@ _running_lock = threading.Lock()
 
 
 def run(task_id: int, regenerate_target: str | None = None) -> None:
-    logger.info("[worker] 解析任务 {} 进入队列（并发上限 {}）", task_id, settings.task_max_concurrent)
+    logger.info(
+        "[worker] 解析任务 {} 进入队列（并发上限 {}）", task_id, settings.task_max_concurrent
+    )
     with _task_slots:
         # 排队期间被取消的任务不应再启动：直接跳过，避免取消后仍输出解析日志
         if _already_cancelled(task_id):

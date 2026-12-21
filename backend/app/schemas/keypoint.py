@@ -1,4 +1,5 @@
 """重点时间点 schema。"""
+
 from datetime import datetime
 
 from pydantic import BaseModel

@@ -1,5 +1,4 @@
 """课程相关 schema。"""
-from datetime import datetime
 
 from pydantic import BaseModel, Field
 

@@ -1,4 +1,5 @@
 """解析任务状态/重试。P0-02/08。"""
+
 import asyncio
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -8,9 +9,10 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.db.models import Course, Lecture, ParseTask, User
 from app.db.session import SessionLocal, get_db
-from app.schemas.task import ActiveTaskOut, TaskOut
 from app.pipeline import proc_registry
+from app.schemas.task import ActiveTaskOut, TaskOut
 from app.services import course_service, task_service, task_stream
+from app.services.task_service import ACTIVE_TASK_STATUSES
 from app.workers.parse_worker import run as parse_worker_run
 
 router = APIRouter()
@@ -37,9 +39,6 @@ def get_latest_task(
     if not task:
         raise HTTPException(404, "该课程暂无解析任务")
     return task
-
-
-from app.services.task_service import ACTIVE_TASK_STATUSES
 
 
 @router.get("/active", response_model=list[ActiveTaskOut])
@@ -96,7 +95,9 @@ def list_active_tasks(
 
 
 @router.get("/{task_id}", response_model=TaskOut)
-def get_task(task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ParseTask:
+def get_task(
+    task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> ParseTask:
     task = db.get(ParseTask, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
@@ -125,7 +126,12 @@ async def stream_task(task_id: int, user: User = Depends(get_current_user)) -> S
 
 
 @router.post("/{task_id}/retry", response_model=TaskOut)
-def retry_task(task_id: int, bg: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ParseTask:
+def retry_task(
+    task_id: int,
+    bg: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ParseTask:
     original = db.get(ParseTask, task_id)
     if not original:
         raise HTTPException(404, "任务不存在")
@@ -136,11 +142,15 @@ def retry_task(task_id: int, bg: BackgroundTasks, user: User = Depends(get_curre
     task_service.ensure_parse_ready(course, lecture)
     task = task_service.retry_task(db, task_id, user.user_id)
     import threading
+
     threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()
     return task
 
+
 @router.post("/{task_id}/cancel", response_model=TaskOut)
-def cancel_task(task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ParseTask:
+def cancel_task(
+    task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> ParseTask:
     """用户取消解析：标记 failed+CANCELLED 并终止正在运行的 ffmpeg。
 
     即使任务已被标记为 failed（例如被启动清理误判），也可能仍有工作线程/ffmpeg

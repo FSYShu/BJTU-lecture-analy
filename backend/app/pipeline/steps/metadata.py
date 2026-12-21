@@ -7,6 +7,7 @@
 - 保存回放 id（``rpId``）到 ``courses.platform_replay_id``，供 API 3 / API 6 复用；
 - 同一次登录会话内预取平台 VTT 字幕与 zsd 知识点，失败不阻塞流水线（降级为 ASR + LLM）。
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -65,10 +66,16 @@ def fetch_metadata(db: Session, course_id: int, lecture_id: int | None = None) -
     try:
         meta = asyncio.run(platform.fetch_course_meta(course.platform_course_id))
     except Exception as exc:  # noqa: BLE001 - 统一翻译为平台错误码
-        raise StepError("PLATFORM_UNREACHABLE", f"课程平台元数据拉取失败：{exc}", step="metadata") from exc
+        raise StepError(
+            "PLATFORM_UNREACHABLE", f"课程平台元数据拉取失败：{exc}", step="metadata"
+        ) from exc
 
     if not meta:
-        raise StepError("PLATFORM_UNREACHABLE", "课程平台未返回元数据（检查 PLATFORM_BASE_URL 与登录凭证）", step="metadata")
+        raise StepError(
+            "PLATFORM_UNREACHABLE",
+            "课程平台未返回元数据（检查 PLATFORM_BASE_URL 与登录凭证）",
+            step="metadata",
+        )
 
     entry = _select_replay(meta, None)
     if entry is None:
@@ -110,8 +117,13 @@ def _replay_id_of(entry: dict) -> str | None:
     return None
 
 
-def _apply_meta(course: Course, lecture: Lecture | None, meta: dict, entry: dict) -> tuple[str | None, int | None]:
-    """把平台元数据写入 courses/lectures：标题/教师/教师流地址/rpId；返回 (replay_id, duration_sec)。"""
+def _apply_meta(
+    course: Course, lecture: Lecture | None, meta: dict, entry: dict
+) -> tuple[str | None, int | None]:
+    """把平台元数据写入 courses/lectures：标题/教师/教师流地址/rpId。
+
+    返回 (replay_id, duration_sec)。
+    """
     target = meta.get("course") or {}
     replay = entry.get("replay") or {}
     stream_map = entry.get("stream_map") or {}
@@ -143,9 +155,13 @@ def _apply_meta(course: Course, lecture: Lecture | None, meta: dict, entry: dict
 
     replay_id = _replay_id_of(entry)
 
-    logger.info("[metadata] 平台课程已更新：title={} rpId={} duration={}s video_url={}",
-                course.title, replay_id, duration_sec,
-                (lecture.video_url if lecture else "")[:60])
+    logger.info(
+        "[metadata] 平台课程已更新：title={} rpId={} duration={}s video_url={}",
+        course.title,
+        replay_id,
+        duration_sec,
+        (lecture.video_url if lecture else "")[:60],
+    )
     return replay_id, duration_sec
 
 
@@ -153,12 +169,12 @@ def _duration_seconds(payload: dict) -> float | None:
     """按 docs/01:964-975：``classEndTime - classBeginTime``；兼容毫秒与 ``durationSec``。"""
     for key in ("durationSec", "duration", "rpDuration"):
         value = payload.get(key)
-        if isinstance(value, (int, float)) and value > 0:
+        if isinstance(value, int | float) and value > 0:
             return float(value)
 
     begin = payload.get("classBeginTime")
     end = payload.get("classEndTime")
-    if isinstance(begin, (int, float)) and isinstance(end, (int, float)):
+    if isinstance(begin, int | float) and isinstance(end, int | float):
         diff = float(end) - float(begin)
         if diff <= 0:
             return None

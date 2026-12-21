@@ -1,13 +1,22 @@
 """任务服务。P0-02/08，失败重试。"""
+
 from datetime import datetime
 
 from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
-from app.db.models import Course, CoursewarePage, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript
+from app.db.models import (
+    Course,
+    CoursewarePage,
+    Keypoint,
+    Lecture,
+    Mindmap,
+    ParseTask,
+    Summary,
+    Transcript,
+)
 from app.db.models.task import TASK_STATUSES
-
 
 ACTIVE_TASK_STATUSES = (
     "queued",
@@ -44,9 +53,13 @@ def ensure_parse_ready(course: Course, lecture: Lecture | None = None) -> None:
         raise AppError("VIDEO_URL_MISSING", "课程缺少视频地址，无法开始解析", 400)
 
 
-def create_task(db: Session, course_id: int, user_id: str, lecture_id: int | None = None) -> ParseTask:
+def create_task(
+    db: Session, course_id: int, user_id: str, lecture_id: int | None = None
+) -> ParseTask:
     cleanup_failed_tasks(db, lecture_id=lecture_id, course_id=course_id)
-    task = ParseTask(course_id=course_id, lecture_id=lecture_id, initiated_by=user_id, status="queued")
+    task = ParseTask(
+        course_id=course_id, lecture_id=lecture_id, initiated_by=user_id, status="queued"
+    )
     db.add(task)
     db.commit()
     db.refresh(task)
@@ -69,8 +82,12 @@ def cleanup_failed_tasks(
         db.delete(row)
     if rows:
         db.commit()
-        logger.info("[task] 清理 {} 条 failed 任务记录（lecture_id={}, course_id={})",
-                    len(rows), lecture_id, course_id)
+        logger.info(
+            "[task] 清理 {} 条 failed 任务记录（lecture_id={}, course_id={})",
+            len(rows),
+            lecture_id,
+            course_id,
+        )
     return len(rows)
 
 
@@ -138,50 +155,77 @@ def get_latest_task_by_lecture(db: Session, lecture_id: int) -> ParseTask | None
     )
 
 
-def find_reusable_task(db: Session, lecture_id: int, user_id: str | None = None) -> ParseTask | None:
+def find_reusable_task(
+    db: Session, lecture_id: int, user_id: str | None = None
+) -> ParseTask | None:
     """查找可复用的已成功解析任务。
 
     同一 lecture 若已有 succeeded 任务且结果完整（转写+重点+总结+导图），
     直接返回该任务，避免重复解析。ASR 结果（transcript）可跨用户复用，
     但 LLM 解析结果（keypoints/summary/mindmap）按 user_id 隔离。
     """
-    query = (
-        db.query(ParseTask)
-        .filter(ParseTask.lecture_id == lecture_id, ParseTask.status == "succeeded")
+    query = db.query(ParseTask).filter(
+        ParseTask.lecture_id == lecture_id, ParseTask.status == "succeeded"
     )
     if user_id is not None:
         query = query.filter(ParseTask.initiated_by == user_id)
     succeeded = query.order_by(ParseTask.id.desc()).first()
     if not succeeded:
         return None
-    has_transcripts = db.query(Transcript).filter(Transcript.lecture_id == lecture_id).first() is not None
-    has_keypoints = db.query(Keypoint).filter(
-        Keypoint.lecture_id == lecture_id, Keypoint.user_id == user_id
-    ).first() is not None
-    has_summary = db.query(Summary).filter(
-        Summary.lecture_id == lecture_id, Summary.user_id == user_id
-    ).first() is not None
-    has_mindmap = db.query(Mindmap).filter(
-        Mindmap.lecture_id == lecture_id, Mindmap.user_id == user_id
-    ).first() is not None
-    has_courseware = db.query(CoursewarePage).filter(
-        CoursewarePage.lecture_id == lecture_id
-    ).first() is not None
+    has_transcripts = (
+        db.query(Transcript).filter(Transcript.lecture_id == lecture_id).first() is not None
+    )
+    has_keypoints = (
+        db.query(Keypoint)
+        .filter(Keypoint.lecture_id == lecture_id, Keypoint.user_id == user_id)
+        .first()
+        is not None
+    )
+    has_summary = (
+        db.query(Summary)
+        .filter(Summary.lecture_id == lecture_id, Summary.user_id == user_id)
+        .first()
+        is not None
+    )
+    has_mindmap = (
+        db.query(Mindmap)
+        .filter(Mindmap.lecture_id == lecture_id, Mindmap.user_id == user_id)
+        .first()
+        is not None
+    )
+    has_courseware = (
+        db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lecture_id).first() is not None
+    )
     if has_transcripts and has_keypoints and has_summary and has_mindmap and has_courseware:
-        logger.info("[task] lecture_id={} user_id={} 已有完整解析结果（含课件），复用任务 {}", lecture_id, user_id, succeeded.id)
+        logger.info(
+            "[task] lecture_id={} user_id={} 已有完整解析结果（含课件），复用任务 {}",
+            lecture_id,
+            user_id,
+            succeeded.id,
+        )
         return succeeded
     return None
 
 
-def update_status(db: Session, task_id: int, status: str, progress: int | None = None, current_step: str | None = None) -> None:
+def update_status(
+    db: Session,
+    task_id: int,
+    status: str,
+    progress: int | None = None,
+    current_step: str | None = None,
+) -> None:
     """更新任务状态机。
 
     状态取值必须落在 ``TASK_STATUSES``（docs/04:76）；非法值只告警、不落库，
     避免状态机出现文档之外的值导致前端无法匹配进度展示。
     """
     if status not in TASK_STATUSES:
-        logger.warning("[task={}] 非法任务状态被忽略：{}（允许值：{}）",
-                       task_id, status, "/".join(TASK_STATUSES))
+        logger.warning(
+            "[task={}] 非法任务状态被忽略：{}（允许值：{}）",
+            task_id,
+            status,
+            "/".join(TASK_STATUSES),
+        )
         return
 
     task = db.get(ParseTask, task_id)

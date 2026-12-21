@@ -1,4 +1,5 @@
 """课件导出服务：将课件页图片打包为 PPTX / PDF 格式。"""
+
 import io
 from pathlib import Path
 
@@ -31,8 +32,10 @@ def export_courseware_to_pptx(image_paths: list[str], output: io.BytesIO) -> Non
         # 图片撑满整个幻灯片
         slide.shapes.add_picture(
             str(img_path),
-            0, 0,
-            prs.slide_width, prs.slide_height,
+            0,
+            0,
+            prs.slide_width,
+            prs.slide_height,
         )
 
     prs.save(output)

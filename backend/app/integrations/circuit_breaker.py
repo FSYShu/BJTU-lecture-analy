@@ -4,6 +4,7 @@
 网站依靠数据库中已缓存的数据维持功能。
 定期半开探测，平台恢复后自动关闭熔断。
 """
+
 from __future__ import annotations
 
 import time
@@ -66,7 +67,8 @@ class CircuitBreaker:
             if not self._was_open:
                 logger.warning(
                     "[circuit-breaker] 连续超时 {} 次，熔断开启 {}s",
-                    self._consecutive_failures, self._cooldown,
+                    self._consecutive_failures,
+                    self._cooldown,
                 )
                 self._was_open = True
 
@@ -76,7 +78,8 @@ class CircuitBreaker:
         self._consecutive_failures = 0
         if not self._was_open:
             logger.warning(
-                "[circuit-breaker] 平台连接失败，熔断开启 {}s", self._cooldown,
+                "[circuit-breaker] 平台连接失败，熔断开启 {}s",
+                self._cooldown,
             )
             self._was_open = True
 
