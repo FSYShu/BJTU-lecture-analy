@@ -881,6 +881,9 @@ async def _get_stream_map_via_ui(
                 await browser.close()
             except Exception:
                 logger.warning("[platform] browser.close() 失败", exc_info=True)
+
+
+async def _extract_user_id_from_page(page) -> int | None:
     """从回放页 AJAX 请求中提取 VE 平台内部用户 ID。
 
     只有平台自己发出的 AJAX 请求中的 userId 才是可靠的 VE 内部 ID。
