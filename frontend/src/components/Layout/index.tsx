@@ -19,10 +19,23 @@ export default function Layout() {
   const { theme, toggle, setTheme } = useTheme();
   const navigate = useNavigate();
 
-  // 启动时健康检查：后端不可达则跳转维护页面
+  // 启动时健康检查：后端不可达则跳转维护页面（连续 3 次失败才判定不可达）
   useEffect(() => {
-    fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) })
-      .catch(() => navigate('/maintenance', { replace: true }));
+    let attempts = 0;
+    const maxAttempts = 3;
+    const check = () => {
+      fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) })
+        .then(() => {})
+        .catch(() => {
+          attempts += 1;
+          if (attempts >= maxAttempts) {
+            navigate('/maintenance', { replace: true });
+          } else {
+            setTimeout(check, 2000);
+          }
+        });
+    };
+    check();
   }, [navigate]);
 
 

@@ -883,11 +883,25 @@ async def _get_stream_map_via_ui(
                 await detail_page.wait_for_selector(".teachingCalendarItem", timeout=15000)
                 logger.info("[platform] UI 模式: 回放列表已渲染")
             except Exception:
+                # cookie 过期时平台可能重定向到 SSO 登录页，也可能返回"会话结束"页面
+                if _is_login_page(detail_page.url):
+                    from app.core.exceptions import AppError
+
+                    raise AppError(
+                        code="COOKIES_EXPIRED",
+                        message="平台登录已过期，请重新登录",
+                        status_code=401,
+                    ) from None
+                page_title = await detail_page.title()
+                if "会话结束" in page_title or "登录" in page_title:
+                    from app.core.exceptions import AppError
+
+                    raise AppError(
+                        code="COOKIES_EXPIRED",
+                        message="平台登录已过期，请重新登录",
+                        status_code=401,
+                    ) from None
                 logger.warning("[platform] UI 模式: 等待 .teachingCalendarItem 超时")
-                html = await detail_page.content()
-                with open("storage/logs/replay_page.html", "w", encoding="utf-8") as f:
-                    f.write(html)
-                logger.info("[platform] 回放页 HTML 已保存到 storage/logs/replay_page.html")
                 await detail_page.close()
                 return None, None
 

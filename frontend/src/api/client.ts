@@ -5,6 +5,22 @@ export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 export const client = axios.create({ baseURL: API_BASE_URL, timeout: 30000 });
 
+// 网络错误时先验证后端是否真的不可达，避免偶发波动误触发维护页面
+let _healthCheckInProgress = false;
+
+async function _verifyBackendDown(): Promise<boolean> {
+  if (_healthCheckInProgress) return false;
+  _healthCheckInProgress = true;
+  try {
+    const res = await fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) });
+    return !res.ok;
+  } catch {
+    return true;
+  } finally {
+    _healthCheckInProgress = false;
+  }
+}
+
 function authHeaders(): Record<string, string> {
   const token = localStorage.getItem('token');
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -26,13 +42,16 @@ client.interceptors.request.use((config) => {
 client.interceptors.response.use(
   (r) => r,
   async (err) => {
-    // 后端不可达（无 HTTP 响应）且不在维护页面时，跳转维护页面
+    // 网络错误时先验证后端是否真的不可达，避免偶发波动误触发维护页面
     if (
-      !err.response &&
+      err.code === 'ERR_NETWORK' &&
       !(err instanceof axios.Cancel) &&
       !window.location.pathname.startsWith('/maintenance')
     ) {
-      window.location.href = '/maintenance';
+      const isDown = await _verifyBackendDown();
+      if (isDown) {
+        window.location.href = '/maintenance';
+      }
       return Promise.reject(err);
     }
 
