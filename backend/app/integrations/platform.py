@@ -293,6 +293,9 @@ async def sso_login(username: str, password: str) -> list[dict]:
                 await browser.close()
             except Exception:
                 logger.warning("[platform] browser.close() 失败", exc_info=True)
+
+
+def _is_login_page(url: str) -> bool:
     """检测 URL 是否为 SSO 登录页（cookie 过期后被重定向到这里）。"""
     return settings.platform_sso_login_url in url
 
