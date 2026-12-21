@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { client } from '@/api/client';
 
 export default function MaintenancePage() {
   const navigate = useNavigate();
@@ -10,8 +9,12 @@ export default function MaintenancePage() {
   const checkHealth = async () => {
     setRetrying(true);
     try {
-      await client.get('/health', { timeout: 5000 });
-      navigate('/', { replace: true });
+      const res = await fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        navigate('/', { replace: true });
+      } else {
+        setCountdown(10);
+      }
     } catch {
       setCountdown(10);
     } finally {
