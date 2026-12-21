@@ -6,7 +6,7 @@ import { useLoginModalStore } from '@/store/loginModal';
 import { useTaskStore } from '@/store/task';
 import { useCourseListStore } from '@/store/courseListData';
 import { listActiveTasks, getTask } from '@/api/tasks';
-import { client } from '@/api/client';
+
 import TaskBadge from '@/components/TaskBadge';
 import ReLoginModal from '@/components/ReLoginModal';
 import LoginModal from '@/components/LoginModal';
@@ -21,9 +21,8 @@ export default function Layout() {
 
   // 启动时健康检查：后端不可达则跳转维护页面
   useEffect(() => {
-    client.get('/health', { timeout: 5000 }).catch(() => {
-      navigate('/maintenance', { replace: true });
-    });
+    fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) })
+      .catch(() => navigate('/maintenance', { replace: true }));
   }, [navigate]);
 
 
