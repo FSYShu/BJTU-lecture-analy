@@ -3,6 +3,7 @@
 ``create_all`` 只建缺失的表，不会给已存在的表补列；因此这里对 MVP 期间新增的列
 做一次幂等的轻量迁移（SQLite ``ALTER TABLE ... ADD COLUMN``）。
 """
+
 from pathlib import Path
 
 from sqlalchemy import inspect, text

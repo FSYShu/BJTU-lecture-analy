@@ -2,6 +2,7 @@
 
 对应 docs/06-risk-handling.md：失败隔离、权限拦截、API 异常降级。
 """
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from loguru import logger

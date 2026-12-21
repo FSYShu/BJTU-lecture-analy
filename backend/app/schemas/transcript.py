@@ -1,4 +1,5 @@
 """转写字幕 schema。"""
+
 from datetime import datetime
 
 from pydantic import BaseModel

@@ -14,13 +14,13 @@
 
 返回结构：``[{"text", "start_sec", "end_sec"}, ...]``。
 """
+
 from __future__ import annotations
 
 import re
 import shutil
 import subprocess
 import tempfile
-
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -39,7 +39,9 @@ _MAX_SENTENCE_CHARS = 80
 _GAP_WARN_SEC = 10.0
 
 
-def _run_subprocess(cmd: list[str], timeout: int, task_id: int | None = None) -> subprocess.CompletedProcess:
+def _run_subprocess(
+    cmd: list[str], timeout: int, task_id: int | None = None
+) -> subprocess.CompletedProcess:
     """运行 ffmpeg/ffprobe 子进程，注册到 proc_registry 以支持取消时立即终止。
 
     与 subprocess.run 不同，进程注册到 proc_registry，
@@ -79,7 +81,9 @@ def _run_subprocess(cmd: list[str], timeout: int, task_id: int | None = None) ->
                         pass
 
 
-def transcribe(audio_path: str, progress_callback=None, cancel_check=None, task_id: int | None = None) -> list[dict]:
+def transcribe(
+    audio_path: str, progress_callback=None, cancel_check=None, task_id: int | None = None
+) -> list[dict]:
     """语音转写：音频 → 句级时间戳 ``[{"text", "start_sec", "end_sec"}, ...]``。
 
     pipeline Step 4 的唯一入口，签名必须保持同步。
@@ -114,10 +118,12 @@ def transcribe(audio_path: str, progress_callback=None, cancel_check=None, task_
 
     # 4. 校验
     sentences = _validate(sentences)
-    logger.info("[asr] 转写完成：{} 句，覆盖 {:.1f}s–{:.1f}s",
-                len(sentences),
-                sentences[0]["start_sec"] if sentences else 0.0,
-                sentences[-1]["end_sec"] if sentences else 0.0)
+    logger.info(
+        "[asr] 转写完成：{} 句，覆盖 {:.1f}s–{:.1f}s",
+        len(sentences),
+        sentences[0]["start_sec"] if sentences else 0.0,
+        sentences[-1]["end_sec"] if sentences else 0.0,
+    )
     return sentences
 
 
@@ -130,9 +136,15 @@ def _detect_silence(audio_path: str, task_id: int | None = None) -> list[tuple[f
     min_silence = settings.vad_min_silence_sec
 
     cmd = [
-        "ffmpeg", "-hide_banner", "-i", audio_path,
-        "-af", f"silencedetect=noise={noise_db}dB:d={min_silence}",
-        "-f", "null", "-",
+        "ffmpeg",
+        "-hide_banner",
+        "-i",
+        audio_path,
+        "-af",
+        f"silencedetect=noise={noise_db}dB:d={min_silence}",
+        "-f",
+        "null",
+        "-",
     ]
     result = _run_subprocess(cmd, timeout=600, task_id=task_id)
 
@@ -177,8 +189,13 @@ def _silence_to_speech(
         if end - start <= max_chunk:
             result.append((start, end))
         else:
-            logger.debug("[asr] 语音段 {:.0f}s–{:.0f}s（{:.0f}s）超过上限，按 {}s 切分",
-                         start, end, end - start, max_chunk)
+            logger.debug(
+                "[asr] 语音段 {:.0f}s–{:.0f}s（{:.0f}s）超过上限，按 {}s 切分",
+                start,
+                end,
+                end - start,
+                max_chunk,
+            )
             cursor = start
             while cursor < end:
                 chunk_end = min(cursor + max_chunk, end)
@@ -201,9 +218,9 @@ def _parallel_transcribe(
 ) -> list[dict]:
     """切分音频 + 并行上传 API 转写 + 合并时间戳。
 
-    每个线程自行切分自己的片段再上传，切分与上传重叠，
-    避免预先串行切分所有片段的等待。并行切分时不注册 proc_registry
-   （避免 task_id 注册冲突），重试阶段串行切分时仍注册。
+     每个线程自行切分自己的片段再上传，切分与上传重叠，
+     避免预先串行切分所有片段的等待。并行切分时不注册 proc_registry
+    （避免 task_id 注册冲突），重试阶段串行切分时仍注册。
     """
     total = len(speech_segments)
     workers = min(settings.siliconflow_asr_workers, total)
@@ -267,14 +284,24 @@ def _parallel_transcribe(
     return sentences
 
 
-def _cut_segment(audio_path: Path, chunk_path: Path, start: float, end: float, task_id: int | None = None) -> None:
+def _cut_segment(
+    audio_path: Path, chunk_path: Path, start: float, end: float, task_id: int | None = None
+) -> None:
     """用 ffmpeg 切分音频片段（-c copy 无损快速）。"""
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", f"{start:.3f}",
-        "-i", str(audio_path),
-        "-t", f"{end - start:.3f}",
-        "-c", "copy",
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        f"{start:.3f}",
+        "-i",
+        str(audio_path),
+        "-t",
+        f"{end - start:.3f}",
+        "-c",
+        "copy",
         str(chunk_path),
     ]
     result = _run_subprocess(cmd, timeout=120, task_id=task_id)
@@ -336,19 +363,19 @@ def _split_sentences(text: str) -> list[str]:
 # --------------------------------------------------------------------------- #
 _EMOJI_RE = re.compile(
     "["
-    "\U0001F600-\U0001F64F"  # 表情符号
-    "\U0001F300-\U0001F5FF"  # 符号和象形文字
-    "\U0001F680-\U0001F6FF"  # 交通和地图符号
-    "\U0001F700-\U0001F77F"  # 炼金术符号
-    "\U0001F780-\U0001F7FF"  # 几何图形扩展
-    "\U0001F800-\U0001F8FF"  # 补充箭头-C
-    "\U0001F900-\U0001F9FF"  # 补充符号和象形文字
-    "\U0001FA00-\U0001FA6F"  # 棋类符号
-    "\U0001FA70-\U0001FAFF"  # 符号和象形文字扩展-A
-    "\U00002600-\U000026FF"  # 杂项符号
-    "\U00002700-\U000027BF"  # 印刷符号
-    "\U0000FE0F"             # 变体选择符-16
-    "\U0000200D"             # 零宽连接符
+    "\U0001f600-\U0001f64f"  # 表情符号
+    "\U0001f300-\U0001f5ff"  # 符号和象形文字
+    "\U0001f680-\U0001f6ff"  # 交通和地图符号
+    "\U0001f700-\U0001f77f"  # 炼金术符号
+    "\U0001f780-\U0001f7ff"  # 几何图形扩展
+    "\U0001f800-\U0001f8ff"  # 补充箭头-C
+    "\U0001f900-\U0001f9ff"  # 补充符号和象形文字
+    "\U0001fa00-\U0001fa6f"  # 棋类符号
+    "\U0001fa70-\U0001faff"  # 符号和象形文字扩展-A
+    "\U00002600-\U000026ff"  # 杂项符号
+    "\U00002700-\U000027bf"  # 印刷符号
+    "\U0000fe0f"  # 变体选择符-16
+    "\U0000200d"  # 零宽连接符
     "]"
 )
 
@@ -391,20 +418,29 @@ def _validate(sentences: list[dict]) -> list[dict]:
         if end <= start:
             end = start + 0.5
         if cleaned and start < cleaned[-1]["end_sec"]:
-            logger.warning("[asr] 时间戳回退（{:.2f}s < {:.2f}s），已顺延", start, cleaned[-1]["end_sec"])
+            logger.warning(
+                "[asr] 时间戳回退（{:.2f}s < {:.2f}s），已顺延", start, cleaned[-1]["end_sec"]
+            )
             start = cleaned[-1]["end_sec"]
             if end <= start:
                 end = start + 0.5
-        cleaned.append({
-            "text": text,
-            "start_sec": round(start, 2),
-            "end_sec": round(end, 2),
-        })
+        cleaned.append(
+            {
+                "text": text,
+                "start_sec": round(start, 2),
+                "end_sec": round(end, 2),
+            }
+        )
 
-    for prev, cur in zip(cleaned, cleaned[1:]):
+    for prev, cur in zip(cleaned, cleaned[1:], strict=False):
         gap = cur["start_sec"] - prev["end_sec"]
         if gap > _GAP_WARN_SEC:
-            logger.warning("[asr] 字幕空洞 {:.1f}s（{:.1f}s → {:.1f}s）", gap, prev["end_sec"], cur["start_sec"])
+            logger.warning(
+                "[asr] 字幕空洞 {:.1f}s（{:.1f}s → {:.1f}s）",
+                gap,
+                prev["end_sec"],
+                cur["start_sec"],
+            )
 
     if not cleaned:
         logger.warning("[asr] 未解析出任何有效语句")
@@ -416,8 +452,16 @@ def _validate(sentences: list[dict]) -> list[dict]:
 # --------------------------------------------------------------------------- #
 def _probe_duration(source: str, task_id: int | None = None) -> float:
     """用 ffprobe 获取媒体总时长（秒）。"""
-    cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-           "-of", "default=noprint_wrappers=1:nokey=1", source]
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        source,
+    ]
     try:
         result = _run_subprocess(cmd, timeout=30, task_id=task_id)
         return float(result.stdout.strip()) if result.returncode == 0 else 0.0

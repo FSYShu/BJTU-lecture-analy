@@ -9,6 +9,7 @@ LLM 解析需要在两个层级并行（对应 P0「LLM 三子任务并行化」
 ``map_ordered`` 的关键约束是**结果必须按输入顺序返回**：分段结果的顺序决定
 章节顺序与要点顺序，并发完成顺序不能污染最终结果。
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence

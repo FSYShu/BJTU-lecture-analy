@@ -1,5 +1,6 @@
 """安全与鉴权。JWT 签发/校验。"""
-from datetime import datetime, timedelta, timezone
+
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from jose import jwt
@@ -8,7 +9,7 @@ from app.config import settings
 
 
 def create_access_token(subject: str | int, extra: dict[str, Any] | None = None) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": str(subject),
         "iat": now,

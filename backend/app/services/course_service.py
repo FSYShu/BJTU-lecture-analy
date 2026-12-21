@@ -1,4 +1,5 @@
 """课程服务。P0-01。"""
+
 from datetime import datetime
 
 from sqlalchemy import select
@@ -19,7 +20,6 @@ def list_accessible_courses(db: Session, user: User) -> list[Course]:
         .join(CourseAuthorization, CourseAuthorization.course_id == Course.id)
         .where(
             CourseAuthorization.user_id == user.user_id,
-
             CourseAuthorization.valid_from <= now,
         )
     )
@@ -38,7 +38,6 @@ def get_accessible_course(db: Session, user: User, course_id: int) -> Course | N
         .where(
             Course.id == course_id,
             CourseAuthorization.user_id == user.user_id,
-
             CourseAuthorization.valid_from <= now,
         )
     )
@@ -51,7 +50,6 @@ def _pick_unique_course(rows: list[Course], course_key: str) -> Course | None:
         return None
     if len(rows) == 1:
         return rows[0]
-
 
     raise AppError(
         code="COURSE_KEY_AMBIGUOUS",
@@ -80,11 +78,7 @@ def find_course_by_key(db: Session, course_key: str) -> Course | None:
         return db.get(Course, int(key))
 
     # 2) 完整平台标识
-    direct = (
-        db.query(Course)
-        .filter(Course.platform_course_id == key)
-        .all()
-    )
+    direct = db.query(Course).filter(Course.platform_course_id == key).all()
     if direct:
         return _pick_unique_course(direct, key)
 
@@ -110,8 +104,8 @@ def find_course_by_key(db: Session, course_key: str) -> Course | None:
     tail_matched = [
         r
         for r in rows
-        if (r.fz_id or "")[-len(suffix):] == suffix
-        or (r.platform_course_id or "")[-len(suffix):] == suffix
+        if (r.fz_id or "")[-len(suffix) :] == suffix
+        or (r.platform_course_id or "")[-len(suffix) :] == suffix
     ]
     return _pick_unique_course(tail_matched, key)
 
@@ -143,9 +137,7 @@ def import_from_platform(db: Session, platform_course_id: str, meta: dict) -> Co
     meta 需包含 title；teacher_name / course_num / fz_id / platform_c_id 可选，
     值为 None 时跳过不覆盖。
     """
-    existing = (
-        db.query(Course).filter(Course.platform_course_id == platform_course_id).first()
-    )
+    existing = db.query(Course).filter(Course.platform_course_id == platform_course_id).first()
     if existing:
         for k, v in meta.items():
             if v is not None:

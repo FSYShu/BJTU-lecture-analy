@@ -1,7 +1,6 @@
 """教师/管理员：授权管理与异常处理。P0-09/14，FR-13。"""
-from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -19,7 +18,9 @@ class GrantIn(BaseModel):
 
 
 @router.get("/authorizations")
-def list_authorizations(admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> list[dict]:
+def list_authorizations(
+    admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)
+) -> list[dict]:
     rows = (
         db.query(CourseAuthorization, Course.title, User.user_id)
         .join(Course, Course.id == CourseAuthorization.course_id)
@@ -41,21 +42,36 @@ def list_authorizations(admin: User = Depends(require_role("teacher", "admin")),
 
 
 @router.post("/authorizations", status_code=201)
-def grant(body: GrantIn, admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> dict:
+def grant(
+    body: GrantIn,
+    admin: User = Depends(require_role("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
     auth = authorization_service.grant(db, body.course_id, body.user_id, admin.user_id)
     return {"id": auth.id, "course_id": auth.course_id, "user_id": auth.user_id}
 
 
 @router.post("/authorizations/{auth_id}/revoke")
-def revoke(auth_id: int, admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> dict:
+def revoke(
+    auth_id: int,
+    admin: User = Depends(require_role("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
     authorization_service.revoke(db, auth_id)
     return {"id": auth_id}
 
 
 @router.get("/tasks/failed", response_model=list[dict])
-def list_failed_tasks(admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)) -> list[ParseTask]:
+def list_failed_tasks(
+    admin: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)
+) -> list[ParseTask]:
     tasks = db.query(ParseTask).filter(ParseTask.status == "failed").all()
     return [
-        {"id": t.id, "course_id": t.course_id, "error_code": t.error_code, "error_message": t.error_message}
+        {
+            "id": t.id,
+            "course_id": t.course_id,
+            "error_code": t.error_code,
+            "error_message": t.error_message,
+        }
         for t in tasks
     ]

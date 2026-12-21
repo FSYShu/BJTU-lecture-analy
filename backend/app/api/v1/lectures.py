@@ -1,4 +1,5 @@
 """按课次回放查询 AI 解析结果。每节回放对应独立的解析。"""
+
 import io
 import re
 import tempfile
@@ -6,13 +7,22 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_lecture_access
-from app.db.models import Course, CoursewarePage, Keypoint, Lecture, Mindmap, ParseTask, Summary, Transcript, User
+from app.config import settings
+from app.db.models import (
+    Course,
+    CoursewarePage,
+    Keypoint,
+    Lecture,
+    Mindmap,
+    Summary,
+    Transcript,
+    User,
+)
 from app.db.session import get_db
 from app.schemas.keypoint import KeypointOut
 from app.schemas.mindmap import MindmapOut
@@ -21,13 +31,12 @@ from app.schemas.summary import SummaryOut
 from app.schemas.task import TaskOut
 from app.schemas.transcript import TranscriptOut
 from app.services import task_service
-from app.services.subtitle_export_service import FORMAT_MAP, MIME_MAP
-from app.config import settings
 from app.services.courseware_export_service import (
     COURSEWARE_MIME_MAP,
     export_courseware_to_pdf,
     export_courseware_to_pptx,
 )
+from app.services.subtitle_export_service import FORMAT_MAP, MIME_MAP
 
 router = APIRouter()
 
@@ -64,7 +73,11 @@ def list_transcripts(
     latest_task_id = _latest_transcript_task_id(db, lecture_id)
     if not latest_task_id:
         return []
-    stmt = select(Transcript).where(Transcript.task_id == latest_task_id).order_by(Transcript.start_sec)
+    stmt = (
+        select(Transcript)
+        .where(Transcript.task_id == latest_task_id)
+        .order_by(Transcript.start_sec)
+    )
     return list(db.execute(stmt).scalars())
 
 
@@ -83,7 +96,11 @@ def export_subtitle(
     if not latest_task_id:
         raise HTTPException(404, "该课次暂无字幕")
 
-    stmt = select(Transcript).where(Transcript.task_id == latest_task_id).order_by(Transcript.start_sec)
+    stmt = (
+        select(Transcript)
+        .where(Transcript.task_id == latest_task_id)
+        .order_by(Transcript.start_sec)
+    )
     transcripts = list(db.execute(stmt).scalars())
 
     if ids:
@@ -97,11 +114,10 @@ def export_subtitle(
     course_title = course.title if course else "课程"
     date_str = _lecture.teach_time_str or ""
     filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
-    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', "_", filename_prefix).replace(" ", "_")
     filename = f"{safe_prefix}.{format}"
-    ascii_fallback = re.sub(r'[^\x20-\x7e]', '', safe_prefix) or f"subtitle_{lecture_id}"
+    ascii_fallback = re.sub(r"[^\x20-\x7e]", "", safe_prefix) or f"subtitle_{lecture_id}"
     cd = f"attachment; filename=\"{ascii_fallback}.{format}\"; filename*=UTF-8''{quote(filename)}"
-
 
     return Response(
         content=content,
@@ -142,9 +158,9 @@ def export_courseware(
     course_title = course.title if course else "课程"
     date_str = _lecture.teach_time_str or ""
     filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
-    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', "_", filename_prefix).replace(" ", "_")
     filename = f"{safe_prefix}_课件.{format}"
-    ascii_fallback = re.sub(r'[^\x20-\x7e]', '', safe_prefix) or f"courseware_{lecture_id}"
+    ascii_fallback = re.sub(r"[^\x20-\x7e]", "", safe_prefix) or f"courseware_{lecture_id}"
 
     if format == "pdf":
         # PDF: 不设 Content-Disposition（IDM 等下载管理器会拦截带该头的响应），
@@ -154,20 +170,21 @@ def export_courseware(
         body_bytes = tmp_path.read_bytes()
         tmp_path.unlink(missing_ok=True)
 
-
         return Response(
             content=body_bytes,
             media_type="application/pdf",
             headers={"X-Filename": quote(filename)},
         )
     else:
-        cd = f'attachment; filename="{ascii_fallback}_slides.{format}"; filename*=UTF-8\'\'{quote(filename)}'
+        cd = (
+            f'attachment; filename="{ascii_fallback}_slides.{format}"'
+            f"; filename*=UTF-8''{quote(filename)}"
+        )
         # PPTX: 用 BytesIO + Response
         output = io.BytesIO()
         export_courseware_to_pptx(image_paths, output)
         output.seek(0)
         body_bytes = output.getvalue()
-
 
         return Response(
             content=body_bytes,
@@ -215,8 +232,7 @@ def preview_courseware(
     course_title = course.title if course else "课程"
     date_str = _lecture.teach_time_str or ""
     filename_prefix = f"{course_title}_{date_str}" if date_str else course_title
-    safe_prefix = re.sub(r'[\\/:*?"<>|]', '_', filename_prefix).replace(' ', '_')
-    preview_title = f"{safe_prefix}_课件.{format}"
+    safe_prefix = re.sub(r'[\\/:*?"<>|]', "_", filename_prefix).replace(" ", "_")
 
     preview_dir = Path(settings.storage_root) / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
@@ -235,6 +251,7 @@ def preview_courseware(
         base_url = (origin or str(request.base_url)).rstrip("/")
         absolute_url = f"{base_url}/storage/previews/{filename}"
         from fastapi.responses import RedirectResponse
+
         return RedirectResponse(url=absolute_url, status_code=302)
     else:
         # PPTX: 生成文件，302 重定向到 Office Online Viewer
@@ -246,12 +263,13 @@ def preview_courseware(
         file_path.write_bytes(output.getvalue())
 
         absolute_url = _resolve_pptx_url(file_path, filename, origin, request)
-        embed_url = f"https://view.officeapps.live.com/op/view.aspx?src={quote(absolute_url, safe='/:?=&')}"
+        embed_url = (
+            f"https://view.officeapps.live.com/op/view.aspx?src={quote(absolute_url, safe='/:?=&')}"
+        )
 
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=embed_url, status_code=302)
 
-    return Response(content=html, media_type="text/html")
+        return RedirectResponse(url=embed_url, status_code=302)
 
 
 @router.get("/{lecture_id}/preview_embed/{file_id}")
@@ -283,9 +301,11 @@ def list_keypoints(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Keypoint]:
-    stmt = select(Keypoint).where(
-        Keypoint.lecture_id == lecture_id, Keypoint.user_id == user.user_id
-    ).order_by(Keypoint.timestamp_sec)
+    stmt = (
+        select(Keypoint)
+        .where(Keypoint.lecture_id == lecture_id, Keypoint.user_id == user.user_id)
+        .order_by(Keypoint.timestamp_sec)
+    )
     return list(db.execute(stmt).scalars())
 
 
@@ -296,9 +316,11 @@ def get_summary(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Summary:
-    stmt = select(Summary).where(
-        Summary.lecture_id == lecture_id, Summary.user_id == user.user_id
-    ).order_by(Summary.generated_at.desc())
+    stmt = (
+        select(Summary)
+        .where(Summary.lecture_id == lecture_id, Summary.user_id == user.user_id)
+        .order_by(Summary.generated_at.desc())
+    )
     summary = db.execute(stmt).scalars().first()
     if not summary:
         raise HTTPException(404, "课程总结尚未生成")
@@ -312,9 +334,11 @@ def get_mindmap(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Mindmap:
-    stmt = select(Mindmap).where(
-        Mindmap.lecture_id == lecture_id, Mindmap.user_id == user.user_id
-    ).order_by(Mindmap.generated_at.desc())
+    stmt = (
+        select(Mindmap)
+        .where(Mindmap.lecture_id == lecture_id, Mindmap.user_id == user.user_id)
+        .order_by(Mindmap.generated_at.desc())
+    )
     mindmap = db.execute(stmt).scalars().first()
     if not mindmap:
         raise HTTPException(404, "思维导图尚未生成")
@@ -342,30 +366,55 @@ def get_overview(
         ).scalars()
     )
 
-    summary = db.execute(
-        select(Summary)
-        .where(Summary.lecture_id == lecture_id, Summary.user_id == user.user_id)
-        .order_by(Summary.generated_at.desc())
-    ).scalars().first()
-    mindmap = db.execute(
-        select(Mindmap)
-        .where(Mindmap.lecture_id == lecture_id, Mindmap.user_id == user.user_id)
-        .order_by(Mindmap.generated_at.desc())
-    ).scalars().first()
+    summary = (
+        db.execute(
+            select(Summary)
+            .where(Summary.lecture_id == lecture_id, Summary.user_id == user.user_id)
+            .order_by(Summary.generated_at.desc())
+        )
+        .scalars()
+        .first()
+    )
+    mindmap = (
+        db.execute(
+            select(Mindmap)
+            .where(Mindmap.lecture_id == lecture_id, Mindmap.user_id == user.user_id)
+            .order_by(Mindmap.generated_at.desc())
+        )
+        .scalars()
+        .first()
+    )
 
     latest_task_id = _latest_transcript_task_id(db, lecture_id)
     if latest_task_id:
-        total = db.scalar(
-            select(func.count()).select_from(Transcript).where(Transcript.task_id == latest_task_id)
-        ) or 0
-        first = db.execute(
-            select(Transcript).where(Transcript.task_id == latest_task_id)
-            .order_by(Transcript.start_sec).limit(1)
-        ).scalars().first()
-        last = db.execute(
-            select(Transcript).where(Transcript.task_id == latest_task_id)
-            .order_by(Transcript.start_sec.desc()).limit(1)
-        ).scalars().first()
+        total = (
+            db.scalar(
+                select(func.count())
+                .select_from(Transcript)
+                .where(Transcript.task_id == latest_task_id)
+            )
+            or 0
+        )
+        first = (
+            db.execute(
+                select(Transcript)
+                .where(Transcript.task_id == latest_task_id)
+                .order_by(Transcript.start_sec)
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        last = (
+            db.execute(
+                select(Transcript)
+                .where(Transcript.task_id == latest_task_id)
+                .order_by(Transcript.start_sec.desc())
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
     else:
         total = 0
         first = None
@@ -379,6 +428,7 @@ def get_overview(
         transcript_meta=TranscriptMeta(total=total, first=first, last=last),
         task=task_service.get_latest_task_by_lecture(db, lecture_id),
     )
+
 
 @router.post("/{lecture_id}/regenerate", response_model=TaskOut, status_code=201)
 def regenerate(
@@ -397,19 +447,27 @@ def regenerate(
     - target="courseware"：从 vga_stream_url 重新抽帧提取课件页
     """
     if target not in ("transcript", "keypoints", "summary", "mindmap", "courseware"):
-        raise HTTPException(422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap/courseware")
+        raise HTTPException(
+            422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap/courseware"
+        )
 
     # 防止并发：同一 lecture 下已有活跃任务时不允许重新生成
     active = task_service.find_active_task(db, lecture_id=lecture_id, user_id=user.user_id)
     if active:
-        raise HTTPException(409, f"该课次已有进行中的任务（状态 {active.status}），请等待完成后再重新生成")
+        raise HTTPException(
+            409, f"该课次已有进行中的任务（状态 {active.status}），请等待完成后再重新生成"
+        )
 
     task = task_service.create_task(db, _lecture.course_id, user.user_id, lecture_id=lecture_id)
 
     import threading
+
     from app.workers.parse_worker import run as parse_worker_run
+
     threading.Thread(
-        target=parse_worker_run, args=(task.id,), kwargs={"regenerate_target": target},
+        target=parse_worker_run,
+        args=(task.id,),
+        kwargs={"regenerate_target": target},
         daemon=True,
     ).start()
     return task

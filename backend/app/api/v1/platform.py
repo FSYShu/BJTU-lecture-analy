@@ -5,6 +5,7 @@ SSO 登录是系统主入口（无需预先持有本系统 Token）：/sso-login
 登录成功后按北交大学号 upsert 本系统用户并签发 JWT，前端据此进入系统。
 课程同步由 /sync-courses 单独完成，登录时只做 SSO 认证 + 签发 JWT，快速返回。
 """
+
 import json
 import time
 from datetime import datetime
@@ -17,8 +18,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.security import create_access_token
 from app.db.models import (
-    Course, CourseAuthorization, CoursewarePage, Keypoint,
-    Lecture, Mindmap, Summary, Transcript, User,
+    Course,
+    CourseAuthorization,
+    CoursewarePage,
+    Keypoint,
+    Lecture,
+    Mindmap,
+    Summary,
+    Transcript,
+    User,
 )
 from app.db.session import get_db
 from app.integrations import platform
@@ -52,31 +60,62 @@ def _build_replay_out_from_db(
     out: list[ReplayOut] = []
     for lec in lectures:
         latest_task = task_service.get_latest_task_by_lecture(db, lec.id) if lec.id else None
-        has_result = bool(db.query(Transcript).filter(Transcript.lecture_id == lec.id).first()) if lec.id else False
-        has_full_result = has_result and all([
-            bool(db.query(Keypoint).filter(Keypoint.lecture_id == lec.id, Keypoint.user_id == user.user_id).first()),
-            bool(db.query(Summary).filter(Summary.lecture_id == lec.id, Summary.user_id == user.user_id).first()),
-            bool(db.query(Mindmap).filter(Mindmap.lecture_id == lec.id, Mindmap.user_id == user.user_id).first()),
-            bool(db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lec.id).first()),
-        ]) if lec.id else False
+        has_result = (
+            bool(db.query(Transcript).filter(Transcript.lecture_id == lec.id).first())
+            if lec.id
+            else False
+        )
+        has_full_result = (
+            has_result
+            and all(
+                [
+                    bool(
+                        db.query(Keypoint)
+                        .filter(Keypoint.lecture_id == lec.id, Keypoint.user_id == user.user_id)
+                        .first()
+                    ),
+                    bool(
+                        db.query(Summary)
+                        .filter(Summary.lecture_id == lec.id, Summary.user_id == user.user_id)
+                        .first()
+                    ),
+                    bool(
+                        db.query(Mindmap)
+                        .filter(Mindmap.lecture_id == lec.id, Mindmap.user_id == user.user_id)
+                        .first()
+                    ),
+                    bool(
+                        db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lec.id).first()
+                    ),
+                ]
+            )
+            if lec.id
+            else False
+        )
         # platform 课程用 platform_replay_id 作为 id，本地课程用 lecture.id
-        rid = int(lec.platform_replay_id) if lec.platform_replay_id and lec.platform_replay_id.isdigit() else lec.id
-        out.append(ReplayOut(
-            id=rid,
-            lecture_id=lec.id,
-            video_id=None,
-            class_room=lec.class_room,
-            course_name=course.title,
-            teacher_name=course.teacher_name,
-            teach_time_str=lec.teach_time_str,
-            class_begin_time=None,
-            class_end_time=None,
-            course_between=lec.course_between,
-            uuid=None,
-            latest_task_status=latest_task.status if latest_task else None,
-            has_result=has_result,
-            has_full_result=has_full_result,
-        ))
+        rid = (
+            int(lec.platform_replay_id)
+            if lec.platform_replay_id and lec.platform_replay_id.isdigit()
+            else lec.id
+        )
+        out.append(
+            ReplayOut(
+                id=rid,
+                lecture_id=lec.id,
+                video_id=None,
+                class_room=lec.class_room,
+                course_name=course.title,
+                teacher_name=course.teacher_name,
+                teach_time_str=lec.teach_time_str,
+                class_begin_time=None,
+                class_end_time=None,
+                course_between=lec.course_between,
+                uuid=None,
+                latest_task_status=latest_task.status if latest_task else None,
+                has_result=has_result,
+                has_full_result=has_full_result,
+            )
+        )
     return out
 
 
@@ -111,10 +150,7 @@ def _normalize_cookies(raw: list | dict) -> list[dict]:
     """将旧格式 cookie dict 规范化为完整 cookie 对象 list。"""
     if isinstance(raw, list):
         return raw
-    return [
-        {"name": k, "value": v, "domain": ".bjtu.edu.cn", "path": "/"}
-        for k, v in raw.items()
-    ]
+    return [{"name": k, "value": v, "domain": ".bjtu.edu.cn", "path": "/"} for k, v in raw.items()]
 
 
 # ---------- CAS 验证码两步流程入口（已弃用，保留代码；前端主入口已切换为 SSO /sso-login）----------
@@ -166,9 +202,7 @@ def _normalize_cookies(raw: list | dict) -> list[dict]:
 
 
 @router.post("/sso-login", response_model=SsoLoginOut)
-async def sso_login(
-    body: SsoLoginIn, db: Session = Depends(get_db)
-) -> SsoLoginOut:
+async def sso_login(body: SsoLoginIn, db: Session = Depends(get_db)) -> SsoLoginOut:
     """SSO 统一身份认证登录（无验证码），返回 user_id + 本系统访问令牌。
 
     访问 mis.bjtu.edu.cn 重定向到 SSO 登录页，通过页面 doLogin() 完成
@@ -214,8 +248,9 @@ async def sync_courses(
     if not user.platform_cookies:
         from app.core.exceptions import AppError
 
-        raise AppError(code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400)
-
+        raise AppError(
+            code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400
+        )
 
     cookies = _normalize_cookies(json.loads(user.platform_cookies))
     courses, updated_cookies, ve_user_id = await platform.sync_courses_from_ve(cookies)
@@ -241,20 +276,28 @@ async def sync_courses(
                 "teacher_name": c.get("teacher_name"),
             },
         )
-        existing_auth = db.query(CourseAuthorization).filter(
-            CourseAuthorization.course_id == course.id,
-            CourseAuthorization.user_id == user.user_id,
-        ).first()
+        existing_auth = (
+            db.query(CourseAuthorization)
+            .filter(
+                CourseAuthorization.course_id == course.id,
+                CourseAuthorization.user_id == user.user_id,
+            )
+            .first()
+        )
         if not existing_auth:
-            db.add(CourseAuthorization(
-                course_id=course.id,
-                user_id=user.user_id,
-                granted_by=user.user_id,
-                valid_from=now,
-            ))
+            db.add(
+                CourseAuthorization(
+                    course_id=course.id,
+                    user_id=user.user_id,
+                    granted_by=user.user_id,
+                    valid_from=now,
+                )
+            )
         for r in c.get("replays", []):
             _upsert_lecture(
-                db, course.id, r["id"],
+                db,
+                course.id,
+                r["id"],
                 video_url=r.get("video_url"),
                 duration_sec=r.get("duration_sec"),
                 teach_time_str=r.get("teachTimeStr"),
@@ -308,7 +351,9 @@ async def get_course_replays(
         return _build_replay_out_from_db(db, course, user, lectures)
 
     if not user.platform_cookies:
-        raise AppError(code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400)
+        raise AppError(
+            code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400
+        )
 
     cookies = _normalize_cookies(json.loads(user.platform_cookies))
     replays = await platform.fetch_replays(cookies, course.platform_c_id)
@@ -316,36 +361,70 @@ async def get_course_replays(
     for r in replays:
         rid = r.get("id", 0)
         lecture = _upsert_lecture(
-            db, course.id, rid,
+            db,
+            course.id,
+            rid,
             teach_time_str=r.get("teachTimeStr"),
             class_room=r.get("classRoom"),
             course_between=r.get("courseBetween"),
         )
-        latest_task = task_service.get_latest_task_by_lecture(db, lecture.id) if lecture.id else None
-        has_result = bool(db.query(Transcript).filter(Transcript.lecture_id == lecture.id).first()) if lecture.id else False
-        has_full_result = has_result and all([
-            bool(db.query(Keypoint).filter(Keypoint.lecture_id == lecture.id, Keypoint.user_id == user.user_id).first()),
-            bool(db.query(Summary).filter(Summary.lecture_id == lecture.id, Summary.user_id == user.user_id).first()),
-            bool(db.query(Mindmap).filter(Mindmap.lecture_id == lecture.id, Mindmap.user_id == user.user_id).first()),
-            bool(db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lecture.id).first()),
-        ]) if lecture.id else False
-        out.append(ReplayOut(
-            id=rid,
-            lecture_id=lecture.id,
-            video_id=r.get("videoId"),
-            class_room=r.get("classRoom"),
-            course_name=r.get("courseName"),
-            teacher_name=r.get("teacherName"),
-            teach_time_str=r.get("teachTimeStr"),
-            class_begin_time=r.get("classBeginTime"),
-            class_end_time=r.get("classEndTime"),
-            course_between=r.get("courseBetween"),
-            uuid=r.get("uuid"),
-            latest_task_status=latest_task.status if latest_task else None,
-            has_result=has_result,
-            has_full_result=has_full_result,
-        ))
+        latest_task = (
+            task_service.get_latest_task_by_lecture(db, lecture.id) if lecture.id else None
+        )
+        has_result = (
+            bool(db.query(Transcript).filter(Transcript.lecture_id == lecture.id).first())
+            if lecture.id
+            else False
+        )
+        has_full_result = (
+            has_result
+            and all(
+                [
+                    bool(
+                        db.query(Keypoint)
+                        .filter(Keypoint.lecture_id == lecture.id, Keypoint.user_id == user.user_id)
+                        .first()
+                    ),
+                    bool(
+                        db.query(Summary)
+                        .filter(Summary.lecture_id == lecture.id, Summary.user_id == user.user_id)
+                        .first()
+                    ),
+                    bool(
+                        db.query(Mindmap)
+                        .filter(Mindmap.lecture_id == lecture.id, Mindmap.user_id == user.user_id)
+                        .first()
+                    ),
+                    bool(
+                        db.query(CoursewarePage)
+                        .filter(CoursewarePage.lecture_id == lecture.id)
+                        .first()
+                    ),
+                ]
+            )
+            if lecture.id
+            else False
+        )
+        out.append(
+            ReplayOut(
+                id=rid,
+                lecture_id=lecture.id,
+                video_id=r.get("videoId"),
+                class_room=r.get("classRoom"),
+                course_name=r.get("courseName"),
+                teacher_name=r.get("teacherName"),
+                teach_time_str=r.get("teachTimeStr"),
+                class_begin_time=r.get("classBeginTime"),
+                class_end_time=r.get("classEndTime"),
+                course_between=r.get("courseBetween"),
+                uuid=r.get("uuid"),
+                latest_task_status=latest_task.status if latest_task else None,
+                has_result=has_result,
+                has_full_result=has_full_result,
+            )
+        )
     return out
+
 
 @router.post("/courses/{course_key}/replays/{replay_id}/stream", response_model=ReplayStreamOut)
 async def get_replay_stream(
@@ -360,15 +439,19 @@ async def get_replay_stream(
     前端点击回放列表某一项时调用。若该回放的 video_url 已落库且未强制刷新，
     直接复用，跳过 Playwright 浏览器调用。
     """
-    from app.core.exceptions import AppError
     from app.config import settings
+    from app.core.exceptions import AppError
 
     course = course_service.find_course_by_key(db, course_key)
     if not course:
         raise AppError(code="NOT_FOUND", message="课程不存在", status_code=404)
 
     if course.source != "platform":
-        lecture = db.query(Lecture).filter(Lecture.course_id == course.id, Lecture.id == replay_id).first()
+        lecture = (
+            db.query(Lecture)
+            .filter(Lecture.course_id == course.id, Lecture.id == replay_id)
+            .first()
+        )
         if not lecture:
             raise AppError(code="NOT_FOUND", message="课次不存在", status_code=404)
         # 本地文件路径转换为 HTTP URL，让浏览器能通过 /storage 静态挂载访问
@@ -387,6 +470,7 @@ async def get_replay_stream(
 
     # 熔断中：有缓存就用缓存，没有才报错
     from app.integrations.circuit_breaker import breaker
+
     if breaker.is_open:
         if lecture.video_url:
             return ReplayStreamOut(video_url=lecture.video_url)
@@ -397,11 +481,19 @@ async def get_replay_stream(
         )
 
     if not user.platform_cookies:
-        raise AppError(code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400)
+        raise AppError(
+            code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400
+        )
 
     cookies = _normalize_cookies(json.loads(user.platform_cookies))
 
-    logger.info("[api] get_replay_stream: course_id={}, replay_id={}, ve_user_id={}, platform_c_id={}", course.id, replay_id, user.ve_user_id, course.platform_c_id)
+    logger.info(
+        "[api] get_replay_stream: course_id={}, replay_id={}, ve_user_id={}, platform_c_id={}",
+        course.id,
+        replay_id,
+        user.ve_user_id,
+        course.platform_c_id,
+    )
     stream_map, extracted_uid = await platform.get_stream_map_via_browser(
         cookies, replay_id, user.ve_user_id, course.platform_c_id
     )
@@ -423,7 +515,9 @@ async def get_replay_stream(
     return ReplayStreamOut(video_url=video_url)
 
 
-@router.post("/courses/{course_key}/replays/{replay_id}/parse", response_model=TaskOut, status_code=201)
+@router.post(
+    "/courses/{course_key}/replays/{replay_id}/parse", response_model=TaskOut, status_code=201
+)
 async def parse_replay(
     course_key: str,
     replay_id: int,
@@ -448,7 +542,11 @@ async def parse_replay(
         raise AppError(code="FORBIDDEN", message="无权访问该课程", status_code=403)
 
     if course.source != "platform":
-        lecture = db.query(Lecture).filter(Lecture.course_id == course.id, Lecture.id == replay_id).first()
+        lecture = (
+            db.query(Lecture)
+            .filter(Lecture.course_id == course.id, Lecture.id == replay_id)
+            .first()
+        )
         if not lecture:
             raise AppError(code="NOT_FOUND", message="课次不存在", status_code=404)
         task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id)
@@ -456,7 +554,9 @@ async def parse_replay(
         return task
 
     if not user.platform_cookies:
-        raise AppError(code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400)
+        raise AppError(
+            code="NO_PLATFORM_COOKIES", message="未找到平台登录凭证，请重新登录", status_code=400
+        )
 
     lecture = _upsert_lecture(db, course.id, replay_id)
     if lecture.video_url:
@@ -464,6 +564,7 @@ async def parse_replay(
     else:
         # 熔断中：没有缓存才报错
         from app.integrations.circuit_breaker import breaker
+
         if breaker.is_open:
             raise AppError(
                 code="PLATFORM_UNREACHABLE",
@@ -476,7 +577,13 @@ async def parse_replay(
         if not user.ve_user_id:
             logger.info("[api] ve_user_id 缺失，尝试 UI 模式获取 streamMap")
 
-        logger.info("[api] parse_replay: course_id={}, replay_id={}, ve_user_id={}, platform_c_id={}", course.id, replay_id, user.ve_user_id, course.platform_c_id)
+        logger.info(
+            "[api] parse_replay: course_id={}, replay_id={}, ve_user_id={}, platform_c_id={}",
+            course.id,
+            replay_id,
+            user.ve_user_id,
+            course.platform_c_id,
+        )
         stream_map, extracted_uid = await platform.get_stream_map_via_browser(
             cookies, replay_id, user.ve_user_id, course.platform_c_id
         )
@@ -490,7 +597,6 @@ async def parse_replay(
         if vga_url:
             lecture.vga_stream_url = vga_url
 
-
         if extracted_uid and user.ve_user_id != extracted_uid:
             user.ve_user_id = extracted_uid
             logger.info("[api] parse_replay: 更新 ve_user_id={}", extracted_uid)
@@ -501,13 +607,21 @@ async def parse_replay(
     if not force:
         active = task_service.find_active_task(db, lecture_id=lecture.id, user_id=user.user_id)
         if active:
-            logger.info("[api] parse_replay: lecture_id={} 已有活跃任务 {}（状态 {}），复用不重复触发",
-                        lecture.id, active.id, active.status)
+            logger.info(
+                "[api] parse_replay: lecture_id={} 已有活跃任务 {}（状态 {}），复用不重复触发",
+                lecture.id,
+                active.id,
+                active.status,
+            )
             return active
 
         existing = task_service.find_reusable_task(db, lecture.id, user_id=user.user_id)
         if existing:
-            logger.info("[api] parse_replay: lecture_id={} 已有完整解析结果，复用任务 {}", lecture.id, existing.id)
+            logger.info(
+                "[api] parse_replay: lecture_id={} 已有完整解析结果，复用任务 {}",
+                lecture.id,
+                existing.id,
+            )
             return existing
 
     task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id)
@@ -530,13 +644,15 @@ async def upload_video(
     接收 multipart/form-data 上传的视频文件，保存到 video_cache_dir，
     创建 Course（source="upload"）和 Lecture，然后启动解析流水线。
     """
-    from app.core.exceptions import AppError
     from app.config import settings
+    from app.core.exceptions import AppError
 
     allowed_extensions = {".mp4", ".flv", ".avi", ".mov", ".mkv", ".webm"}
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in allowed_extensions:
-        raise AppError(code="INVALID_FILE_TYPE", message=f"不支持的视频格式：{suffix}", status_code=400)
+        raise AppError(
+            code="INVALID_FILE_TYPE", message=f"不支持的视频格式：{suffix}", status_code=400
+        )
 
     video_dir = Path(settings.video_cache_dir)
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -546,7 +662,9 @@ async def upload_video(
         while chunk := await file.read(1024 * 1024):
             f.write(chunk)
 
-    logger.info("[api] upload_video: 文件已保存 {} ({} bytes)", saved_path, saved_path.stat().st_size)
+    logger.info(
+        "[api] upload_video: 文件已保存 {} ({} bytes)", saved_path, saved_path.stat().st_size
+    )
 
     # 每个用户拥有独立的 "本地上传视频" 课程，通过 CourseAuthorization 隔离
     course = (
@@ -569,12 +687,14 @@ async def upload_video(
         db.add(course)
         db.commit()
         db.refresh(course)
-        db.add(CourseAuthorization(
-            course_id=course.id,
-            user_id=user.user_id,
-            granted_by=user.user_id,
-            valid_from=now,
-        ))
+        db.add(
+            CourseAuthorization(
+                course_id=course.id,
+                user_id=user.user_id,
+                granted_by=user.user_id,
+                valid_from=now,
+            )
+        )
         db.commit()
 
     lecture = Lecture(

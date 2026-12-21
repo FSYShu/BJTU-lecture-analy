@@ -7,6 +7,7 @@
   （docs/06:10：已生成的部分结果不回滚丢失）；
 - 重点时间点用本地转写句 seq 溯源，不信任模型输出（docs/04:126、docs/06:49）。
 """
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -93,10 +94,15 @@ def run_llm(
     results: dict[str, Any] = {}
     errors: dict[str, Exception] = {}
     started = time.monotonic()
-    logger.info("[llm] 开始语义解析：转写 {} 字，并发 {}，子任务：{}",
-                len(text), workers, " / ".join(label for label, _, _ in jobs))
+    logger.info(
+        "[llm] 开始语义解析：转写 {} 字，并发 {}，子任务：{}",
+        len(text),
+        workers,
+        " / ".join(label for label, _, _ in jobs),
+    )
     with concurrent.futures.ThreadPoolExecutor(
-        max_workers=workers, thread_name_prefix="llm-step",
+        max_workers=workers,
+        thread_name_prefix="llm-step",
     ) as executor:
         futures = {executor.submit(func, text, course.title): key for _, key, func in jobs}
         try:
@@ -124,11 +130,16 @@ def run_llm(
 
     logger.info(
         "[llm] 三子任务并行完成：成功 {} 项 / 失败 {} 项，并发 {}，耗时 {:.1f}s",
-        len(jobs) - len(failures), len(failures), workers, time.monotonic() - started,
+        len(jobs) - len(failures),
+        len(failures),
+        workers,
+        time.monotonic() - started,
     )
 
     if len(failures) == len(jobs):
-        raise StepError("LLM_ERROR", "重点/总结/导图全部生成失败：" + "；".join(failures)[:400], step="llm")
+        raise StepError(
+            "LLM_ERROR", "重点/总结/导图全部生成失败：" + "；".join(failures)[:400], step="llm"
+        )
 
     keypoints = results.get("keypoints") or []
     summary = results.get("summary") or {}
@@ -162,7 +173,7 @@ def link_source_transcripts(
         timestamp = float(keypoint.get("timestamp_sec", 0.0) or 0.0)
         seqs = [
             index
-            for index, (start, end) in enumerate(zip(starts, ends))
+            for index, (start, end) in enumerate(zip(starts, ends, strict=False))
             if (start <= timestamp <= end) or abs(start - timestamp) <= tolerance
         ]
         if not seqs:
@@ -170,6 +181,7 @@ def link_source_transcripts(
             seqs = [nearest]
         keypoint["source_transcript_seqs"] = seqs[:5]
     return keypoints
+
 
 # 单项子任务映射，供 run_single_llm 复用已有的重试逻辑
 _SINGLE_LLM_JOBS: dict[str, tuple[str, Callable[[str, str], Any]]] = {

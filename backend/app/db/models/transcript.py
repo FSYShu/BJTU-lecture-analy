@@ -1,7 +1,8 @@
 """转写字幕表。对应 docs/04-data-model.md §5，FR-03，句级时间戳。"""
+
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base

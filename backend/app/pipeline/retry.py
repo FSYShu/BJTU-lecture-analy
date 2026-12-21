@@ -8,11 +8,12 @@
 - ``httpx.TimeoutException`` / ``httpx.TransportError``（超时、连接重置）
 - ``httpx.HTTPStatusError`` 且状态码为 429 或 5xx（4xx 中的参数/鉴权错误不重试）
 """
+
 from __future__ import annotations
 
 import random
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import TypeVar
 
@@ -49,8 +50,8 @@ def _retry_after_seconds(exc: BaseException) -> float | None:
     try:
         target = parsedate_to_datetime(raw)
         if target.tzinfo is None:
-            target = target.replace(tzinfo=timezone.utc)
-        delta = (target - datetime.now(timezone.utc)).total_seconds()
+            target = target.replace(tzinfo=UTC)
+        delta = (target - datetime.now(UTC)).total_seconds()
         return max(0.0, min(_MAX_WAIT_SEC, delta))
     except (TypeError, ValueError):
         return None
@@ -78,10 +79,14 @@ def _wait(retry_state) -> float:
         # 429 但无 Retry-After 头：用更长的退避 + 抖动，避免多任务同步重试再次打满限流
         if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
             base = wait_exponential(
-                multiplier=2, min=_RATE_LIMIT_MIN_WAIT, max=_RATE_LIMIT_MAX_WAIT,
+                multiplier=2,
+                min=_RATE_LIMIT_MIN_WAIT,
+                max=_RATE_LIMIT_MAX_WAIT,
             )(retry_state)
             jitter = random.uniform(0, base * _RATE_LIMIT_JITTER)
-            logger.warning("[retry] 命中 429（无 Retry-After），退避 {:.1f}s + 抖动 {:.1f}s", base, jitter)
+            logger.warning(
+                "[retry] 命中 429（无 Retry-After），退避 {:.1f}s + 抖动 {:.1f}s", base, jitter
+            )
             return base + jitter
         # 451 Unavailable For Legal Reasons：临时性限制，短延迟重试即可
         if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 451:

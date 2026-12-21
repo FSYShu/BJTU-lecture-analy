@@ -1,4 +1,5 @@
 """Step 4：VAD 分句 + 云端 API 转写。"""
+
 from __future__ import annotations
 
 from app.integrations import vad_asr

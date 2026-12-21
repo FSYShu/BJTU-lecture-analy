@@ -14,7 +14,9 @@ _STORAGE_DIR = _BACKEND_DIR / "storage"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(_ENV_FILE), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=str(_ENV_FILE), env_file_encoding="utf-8", extra="ignore"
+    )
 
     app_env: str
     app_name: str
@@ -38,19 +40,19 @@ class Settings(BaseSettings):
     cleanup_audio_after_task: bool
 
     # ---------- 本地 ffmpeg VAD 分句 ----------
-    vad_noise_db: int                # 静音判定阈值（dB，越低越严格）
-    vad_min_silence_sec: float       # 最短静音时长（秒）才判定为断句点
-    vad_max_chunk_sec: int           # 单片段最大时长（秒），超过则硬切
-    vad_min_chunk_sec: float         # 单片段最小时长（秒），低于则合并到相邻段
+    vad_noise_db: int  # 静音判定阈值（dB，越低越严格）
+    vad_min_silence_sec: float  # 最短静音时长（秒）才判定为断句点
+    vad_max_chunk_sec: int  # 单片段最大时长（秒），超过则硬切
+    vad_min_chunk_sec: float  # 单片段最小时长（秒），低于则合并到相邻段
 
     # ---------- 硅基流动 AI（ASR + LLM 共用同一 API Key / Base URL）----------
     siliconflow_api_key: str
     siliconflow_base_url: str
 
     # ASR（A1）：语音转写，输出句级时间戳
-    siliconflow_asr_model: str       # 硅基流动 ASR 模型名
-    siliconflow_asr_timeout: int     # 单片段 API 超时（秒）
-    siliconflow_asr_workers: int     # 并行上传片段数
+    siliconflow_asr_model: str  # 硅基流动 ASR 模型名
+    siliconflow_asr_timeout: int  # 单片段 API 超时（秒）
+    siliconflow_asr_workers: int  # 并行上传片段数
 
     # LLM（A2）：重点 / 分层总结 / 两级思维导图
     siliconflow_model: str
@@ -105,8 +107,14 @@ class Settings(BaseSettings):
         """将 .env 中可能存在的相对路径强制转为基于 backend/ 的绝对路径。"""
         if self.database_url.startswith("sqlite:///./"):
             self.database_url = f"sqlite:///{_STORAGE_DIR / 'db' / 'app.db'}"
-        for attr in ("storage_root", "video_cache_dir", "audio_cache_dir",
-                     "log_dir", "export_dir", "courseware_image_dir"):
+        for attr in (
+            "storage_root",
+            "video_cache_dir",
+            "audio_cache_dir",
+            "log_dir",
+            "export_dir",
+            "courseware_image_dir",
+        ):
             v = getattr(self, attr)
             if v.startswith("./"):
                 setattr(self, attr, str(_BACKEND_DIR / v[2:]))

@@ -1,4 +1,5 @@
 """日志配置。每次启动新建带时间戳的日志文件，自动清理超过 7 天的旧日志。"""
+
 import sys
 import time
 from pathlib import Path

@@ -1,4 +1,5 @@
 """用户相关 schema。"""
+
 from pydantic import BaseModel
 
 

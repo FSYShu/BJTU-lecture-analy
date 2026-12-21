@@ -13,6 +13,7 @@
 因此本模块只把关「单例创建 / 关闭」这一层；若部署环境对共享实例有疑虑，把
 ``SILICONFLOW_LLM_TASK_WORKERS`` / ``SILICONFLOW_LLM_WORKERS`` 设为 1 即退化为串行。
 """
+
 from __future__ import annotations
 
 import atexit
@@ -41,7 +42,8 @@ def get_client() -> httpx.Client:
         if _client is None:
             _client = _build()
             logger.info(
-                "[http] 创建共享 httpx 客户端：max_connections={} max_keepalive={} keepalive_expiry={}s",
+                "[http] 创建共享 httpx 客户端：max_connections={}"
+                " max_keepalive={} keepalive_expiry={}s",
                 settings.siliconflow_http_max_connections,
                 settings.siliconflow_http_max_keepalive,
                 settings.siliconflow_http_keepalive_expiry,
