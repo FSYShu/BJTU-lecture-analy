@@ -30,6 +30,8 @@ jobs:
         run: uv sync --frozen --extra dev
         env:
           UV_INDEX_URL: https://pypi.org/simple
+      - name: Ruff lint
+        run: uv run ruff check app/
       - name: Pytest
         run: uv run pytest -q --no-header
 
