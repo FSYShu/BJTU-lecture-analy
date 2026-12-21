@@ -1,4 +1,5 @@
 """解析任务表。对应 docs/04-data-model.md §4，FR-07/14。"""
+
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, func
@@ -7,9 +8,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 TASK_STATUSES = (
-    "queued", "downloading", "extracting_audio",
-    "asr_running", "llm_running", "courseware_running", "persisting",
-    "succeeded", "failed",
+    "queued",
+    "downloading",
+    "extracting_audio",
+    "asr_running",
+    "llm_running",
+    "courseware_running",
+    "persisting",
+    "succeeded",
+    "failed",
 )
 
 

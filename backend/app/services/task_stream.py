@@ -7,6 +7,7 @@
 - 查询用的是独立 ``SessionLocal``，不复用请求作用域会话：SSE 连接可能活很久，
   请求级会话缓存会让前端永远看到第一次的状态。
 """
+
 from __future__ import annotations
 
 import asyncio

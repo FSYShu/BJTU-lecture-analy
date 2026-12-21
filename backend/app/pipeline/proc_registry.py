@@ -1,4 +1,5 @@
 """运行中 ffmpeg 子进程注册表：取消任务时能找到并终止对应进程。"""
+
 from __future__ import annotations
 
 import subprocess

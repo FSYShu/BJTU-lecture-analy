@@ -1,4 +1,5 @@
 """思维导图 schema。"""
+
 from datetime import datetime
 
 from pydantic import BaseModel

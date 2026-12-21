@@ -1,4 +1,5 @@
 """课件页查看端点。课件页重新生成走 /lectures/{id}/regenerate?target=courseware。"""
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session

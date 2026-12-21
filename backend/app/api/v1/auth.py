@@ -1,4 +1,5 @@
 """登录/Token 接口。"""
+
 from fastapi import APIRouter, Depends
 
 from app.api.deps import get_current_user

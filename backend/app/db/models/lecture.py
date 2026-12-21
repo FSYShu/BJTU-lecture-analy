@@ -1,4 +1,5 @@
 """课次回放表。每节回放对应独立的 AI 解析结果。"""
+
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func

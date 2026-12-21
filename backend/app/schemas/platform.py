@@ -1,4 +1,5 @@
 """课程平台对接 schema。"""
+
 from pydantic import BaseModel
 
 from app.schemas.user import UserOut
@@ -19,6 +20,7 @@ class SyncCoursesOut(BaseModel):
     synced: int
     total: int
 
+
 class ReplayOut(BaseModel):
     id: int
     lecture_id: int | None = None
@@ -34,6 +36,7 @@ class ReplayOut(BaseModel):
     latest_task_status: str | None = None
     has_result: bool = False
     has_full_result: bool = False
+
 
 class ReplayStreamOut(BaseModel):
     video_url: str

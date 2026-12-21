@@ -2,6 +2,7 @@
 
 对应 docs/06-risk-handling.md 权限鉴权拦截；NFR-07。
 """
+
 from datetime import datetime
 
 from fastapi import Depends, Header, Query
@@ -43,10 +44,13 @@ def require_role(*roles: str):
         if user.role not in roles:
             raise ForbiddenError("角色权限不足")
         return user
+
     return _checker
 
 
-def require_course_access(course_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+def require_course_access(
+    course_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> User:
     if user.role in ("teacher", "admin"):
         return user
 
@@ -60,6 +64,7 @@ def require_course_access(course_id: int, user: User = Depends(get_current_user)
     if auth is None:
         raise ForbiddenError("无权访问该课程")
     return user
+
 
 def require_lecture_access(
     lecture_id: int,

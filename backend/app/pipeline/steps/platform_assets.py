@@ -8,6 +8,7 @@
   ``source_model='platform-zsd'``，``category`` 按内容归类）；
 - ``align_keypoints``：平台知识点与 LLM 重点按 ``TIMESTAMP_TOLERANCE_SEC`` 去重后并存（平台优先）。
 """
+
 from __future__ import annotations
 
 import re
@@ -16,7 +17,6 @@ from typing import Any
 from loguru import logger
 
 from app.config import settings
-from app.db.models.keypoint import KEYPOINT_CATEGORIES
 
 PLATFORM_VTT_SOURCE = "platform-vtt"
 PLATFORM_ZSD_SOURCE = "platform-zsd"
@@ -48,7 +48,9 @@ def parse_vtt(vtt_text: str) -> list[dict]:
         line = raw_line.strip()
         if not line:
             continue
-        if line.upper().startswith("WEBVTT") or line.upper().startswith(("NOTE", "STYLE", "REGION")):
+        if line.upper().startswith("WEBVTT") or line.upper().startswith(
+            ("NOTE", "STYLE", "REGION")
+        ):
             current = None
             continue
 
@@ -75,13 +77,14 @@ def parse_vtt(vtt_text: str) -> list[dict]:
             continue
         start = max(0.0, cue["start"])
         end = cue["end"] if cue["end"] > start else start + 0.5
-        sentences.append({
-            "text": text,
-            "start_sec": round(start, 2),
-            "end_sec": round(end, 2),
-
-            "source_model": PLATFORM_VTT_SOURCE,
-        })
+        sentences.append(
+            {
+                "text": text,
+                "start_sec": round(start, 2),
+                "end_sec": round(end, 2),
+                "source_model": PLATFORM_VTT_SOURCE,
+            }
+        )
 
     sentences.sort(key=lambda item: item["start_sec"])
     return _make_monotonic(sentences)
@@ -159,16 +162,19 @@ def map_zsd(zsd_items: list[dict], duration_sec: float | None = None) -> list[di
         if not title or timestamp is None or timestamp < 0:
             continue
         if duration and timestamp > duration:
-            logger.warning("[platform] 知识点越界，已丢弃：{} @ {}s（时长 {}s）", title, timestamp, duration)
+            logger.warning(
+                "[platform] 知识点越界，已丢弃：{} @ {}s（时长 {}s）", title, timestamp, duration
+            )
             continue
-        out.append({
-            "title": title[:255],
-            "category": _infer_category(title),
-            "summary": None,
-            "timestamp_sec": round(float(timestamp), 2),
-
-            "source_model": PLATFORM_ZSD_SOURCE,
-        })
+        out.append(
+            {
+                "title": title[:255],
+                "category": _infer_category(title),
+                "summary": None,
+                "timestamp_sec": round(float(timestamp), 2),
+                "source_model": PLATFORM_ZSD_SOURCE,
+            }
+        )
 
     out.sort(key=lambda item: item["timestamp_sec"])
     logger.info("[platform] 平台知识点 {} 条（有效 {} 条）", len(zsd_items or []), len(out))
@@ -205,8 +211,11 @@ def align_keypoints(
                 continue
             kept.append(item)
         if aligned:
-            logger.info("[platform] {} 条 LLM 重点与平台知识点时间点对齐（±{}s），以平台为准",
-                        aligned, tolerance)
+            logger.info(
+                "[platform] {} 条 LLM 重点与平台知识点时间点对齐（±{}s），以平台为准",
+                aligned,
+                tolerance,
+            )
         merged = list(platform_items) + kept
 
     merged.sort(key=lambda item: float(item.get("timestamp_sec", 0.0) or 0.0))

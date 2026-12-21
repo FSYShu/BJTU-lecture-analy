@@ -1,7 +1,8 @@
 """课程授权表。对应 docs/04-data-model.md §3，FR-13。"""
+
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base

@@ -7,13 +7,12 @@
 
 对应需求：FR-17 回放列表读取 / FR-18 批量视频拉取 / FR-19 格式兼容。
 """
+
 from __future__ import annotations
 
 import asyncio
-
-import time
-
 import functools
+import time
 
 import httpx
 from loguru import logger
@@ -37,6 +36,7 @@ def _handle_platform_errors(fn):
     cookie 过期（302 重定向 / 401 / 403 / JSON 解析失败）不触发熔断，
     而是抛 COOKIES_EXPIRED 提示用户重新登录。
     """
+
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         if not breaker.allow_request():
@@ -81,8 +81,8 @@ def _handle_platform_errors(fn):
                 code="COOKIES_EXPIRED",
                 message="平台登录已过期，请重新登录",
             ) from exc
-    return wrapper
 
+    return wrapper
 
 
 def _client(cookies: dict | None = None) -> httpx.AsyncClient:
@@ -129,7 +129,6 @@ def _compute_duration_sec(class_begin_time: str | None, class_end_time: str | No
         return None
 
 
-
 async def sso_login(username: str, password: str) -> list[dict]:
     """SSO 统一身份认证登录（无验证码），返回完整 Cookie 对象列表。
 
@@ -138,12 +137,13 @@ async def sso_login(username: str, password: str) -> list[dict]:
     不调用 doLogin()（避免 config.sm2 依赖），直接填写表单提交。
     登录成功后重定向回 mis.bjtu.edu.cn，导出 cookies。
     """
-    from loguru import logger
 
     try:
         from playwright.async_api import async_playwright
     except ImportError as exc:
-        raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
+        raise RuntimeError(
+            "未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium"
+        ) from exc
 
     if not username or not password:
         raise RuntimeError("SSO 账号/密码未提供")
@@ -161,9 +161,12 @@ async def sso_login(username: str, password: str) -> list[dict]:
             page = await browser.new_page()
             logger.info("[platform] SSO 登录：访问 {}", settings.platform_sso_login_url)
             try:
-                await page.goto(settings.platform_sso_login_url, wait_until="domcontentloaded", timeout=30000)
+                await page.goto(
+                    settings.platform_sso_login_url, wait_until="domcontentloaded", timeout=30000
+                )
             except Exception as exc:
                 from app.core.exceptions import AppError
+
                 logger.warning("[platform] SSO 登录：页面加载失败：{}", type(exc).__name__)
                 raise AppError(
                     code="PLATFORM_UNREACHABLE",
@@ -175,10 +178,13 @@ async def sso_login(username: str, password: str) -> list[dict]:
             # 等待登录表单存在于 DOM（表单容器 visibility:hidden，不能等 visible）
             try:
                 await page.wait_for_selector(
-                    "#loginForm input[name='username']", state="attached", timeout=10000,
+                    "#loginForm input[name='username']",
+                    state="attached",
+                    timeout=10000,
                 )
             except Exception as exc:
                 from app.core.exceptions import AppError
+
                 logger.warning("[platform] SSO 登录：登录表单未出现：{}", type(exc).__name__)
                 raise AppError(
                     code="PLATFORM_UNREACHABLE",
@@ -274,12 +280,14 @@ async def sso_login(username: str, password: str) -> list[dict]:
                         return '';
                     }"""
                 )
-                logger.warning("[platform] SSO 登录失败: error_text={}, url={}", error_text, page.url)
+                logger.warning(
+                    "[platform] SSO 登录失败: error_text={}, url={}", error_text, page.url
+                )
                 raise AppError(
                     code="SSO_LOGIN_FAILED",
                     message=str(error_text) if error_text else "登录失败，请检查账号密码",
                     status_code=400,
-                )
+                ) from None
 
             cookies = await page.context.cookies()
             return cookies
@@ -309,13 +317,14 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
     随后用 httpx 调 API 1/2 获取每门课程的回放列表（含 teacherName、duration_sec、video_url）。
     返回 (课程列表, 更新后的完整 cookies, VE 内部用户 ID)。
     """
-    from loguru import logger
     from app.core.exceptions import AppError
 
     try:
         from playwright.async_api import async_playwright
     except ImportError as exc:
-        raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
+        raise RuntimeError(
+            "未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium"
+        ) from exc
 
     courses: list[dict] = []
     updated_cookies: list[dict] = cookies
@@ -333,25 +342,57 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
             await context.add_cookies(cookies)
             page = await context.new_page()
 
-            await page.goto(
-                "https://mis.bjtu.edu.cn/module/module/28/",
-                wait_until="load",
-                timeout=15000,
-            )
-            logger.info("[platform] 同步课程：通过 mis 课程平台入口跳转，当前 URL: {}", page.url)
+            _MAX_NAV_RETRIES = 2
+            for _attempt in range(_MAX_NAV_RETRIES + 1):
+                try:
+                    await page.goto(
+                        "https://mis.bjtu.edu.cn/module/module/28/",
+                        wait_until="domcontentloaded",
+                        timeout=30000,
+                    )
+                except Exception:
+                    if _attempt < _MAX_NAV_RETRIES:
+                        logger.warning(
+                            "[platform] 导航 MIS 入口超时（第 {} 次），重试", _attempt + 1
+                        )
+                        continue
+                    raise AppError(
+                        code="PLATFORM_TIMEOUT",
+                        message="平台响应超时，请稍后重试",
+                        status_code=504,
+                    ) from None
 
-            # cookie 过期检测：页面被重定向到 SSO 登录页
-            if _is_login_page(page.url):
-                raise AppError(
-                    code="COOKIES_EXPIRED",
-                    message="平台登录已过期，请重新登录",
-                    status_code=401,
+                logger.info(
+                    "[platform] 同步课程：通过 mis 课程平台入口跳转，当前 URL: {}", page.url
                 )
 
-            try:
-                await page.wait_for_selector(".courseItem", timeout=10000)
-            except Exception:
-                logger.warning("[platform] 等待 .courseItem 超时，课程列表可能未渲染")
+                # cookie 过期检测：页面被重定向到 SSO 登录页
+                if _is_login_page(page.url):
+                    raise AppError(
+                        code="COOKIES_EXPIRED",
+                        message="平台登录已过期，请重新登录",
+                        status_code=401,
+                    )
+
+                # VE session 过期检测：页面被重定向到 Timeout.jsp
+                if "Timeout.jsp" in page.url:
+                    if _attempt < _MAX_NAV_RETRIES:
+                        logger.warning(
+                            "[platform] VE session 过期（第 {} 次），重新获取 session", _attempt + 1
+                        )
+                        continue
+                    logger.warning("[platform] VE session 过期，重试已耗尽，课程列表可能为空")
+                    break
+
+                # 等待课程列表渲染
+                try:
+                    await page.wait_for_selector(".courseItem", timeout=10000)
+                except Exception:
+                    logger.warning("[platform] 等待 .courseItem 超时，课程列表可能未渲染")
+                    if _attempt < _MAX_NAV_RETRIES:
+                        logger.info("[platform] 尝试重新导航获取课程列表")
+                        continue
+                break
 
             courses = await page.evaluate(
                 """() => Array.from(document.querySelectorAll('.courseItem')).map(el => {
@@ -393,7 +434,7 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                 logger.warning("[platform] browser.close() 失败", exc_info=True)
 
     cookie_dict = _cookies_to_dict(updated_cookies)
-    sem = asyncio.Semaphore(10)
+    sem = asyncio.Semaphore(5)
 
     stream_fail_count = 0
     stream_total = 0
@@ -410,7 +451,9 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                 video_url = stream_map.get("teaStreamHlsUrl") or stream_map.get("stuStreamHlsUrl")
             except Exception as e:
                 stream_fail_count += 1
-                logger.warning("[platform] 获取视频流失败: courseSchedId={}, error={}", r.get("id"), e)
+                logger.warning(
+                    "[platform] 获取视频流失败: courseSchedId={}, error={}", r.get("id"), e
+                )
         return {**r, "duration_sec": duration_sec, "video_url": video_url}
 
     for course in courses:
@@ -438,8 +481,11 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
 
     if stream_total > 0 and stream_fail_count == stream_total:
         logger.warning(
-            "[platform] ve_user_id={} 导致所有视频流获取失败（{}/{}），可能是学号而非 VE 内部 ID，弃用",
-            ve_user_id, stream_fail_count, stream_total,
+            "[platform] ve_user_id={} 导致所有视频流获取失败（{}/{}），"
+            "可能是学号而非 VE 内部 ID，弃用",
+            ve_user_id,
+            stream_fail_count,
+            stream_total,
         )
         ve_user_id = None
 
@@ -460,7 +506,9 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                 if extracted_uid:
                     ve_user_id = extracted_uid
                     logger.info("[platform] 通过浏览器方式提取到 ve_user_id={}", ve_user_id)
-                    first_replay["video_url"] = stream_map.get("teaStreamHlsUrl") or stream_map.get("stuStreamHlsUrl")
+                    first_replay["video_url"] = stream_map.get("teaStreamHlsUrl") or stream_map.get(
+                        "stuStreamHlsUrl"
+                    )
 
                     async def _refetch(r: dict):
                         try:
@@ -468,7 +516,11 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                                 sm = await get_stream_map(cookie_dict, r["id"], ve_user_id)
                             r["video_url"] = sm.get("teaStreamHlsUrl") or sm.get("stuStreamHlsUrl")
                         except Exception as e:
-                            logger.warning("[platform] 重新获取视频流失败: courseSchedId={}, error={}", r.get("id"), e)
+                            logger.warning(
+                                "[platform] 重新获取视频流失败: courseSchedId={}, error={}",
+                                r.get("id"),
+                                e,
+                            )
 
                     refetch_tasks = []
                     for course in courses:
@@ -497,7 +549,6 @@ async def get_stream_map_via_browser(
     策略 1（优先）：通过 UI 点击导航到回放项，拦截平台自己发出的 API 2 请求响应。
     策略 2（fallback）：若已知 ve_user_id，直接调 API 2。
     """
-    from loguru import logger
     from app.core.exceptions import AppError
 
     # 策略 0：已知 ve_user_id 时直接走 HTTP API 2，无需浏览器。
@@ -554,7 +605,7 @@ async def get_stream_map_via_browser(
                         code="COOKIES_EXPIRED",
                         message="平台登录已过期，请重新登录",
                         status_code=401,
-                    )
+                    ) from None
                 raise
             try:
                 await page.wait_for_selector(".courseItem", timeout=10000)
@@ -569,15 +620,18 @@ async def get_stream_map_via_browser(
                     extracted_uid = ve_user_id
 
             if not ve_user_id:
-
-
                 raise AppError(
                     code="NO_VE_USER_ID",
                     message="未能提取平台用户 ID，请重新登录",
                     status_code=400,
                 )
 
-            api_url = f"{settings.platform_base_url}{_TEACH_CALENDAR}?method=toDisplyCourseSchedDetail&courseSchedId={course_sched_id}&userLevel=1&userId={ve_user_id}"
+            api_url = (
+                f"{settings.platform_base_url}{_TEACH_CALENDAR}"
+                f"?method=toDisplyCourseSchedDetail"
+                f"&courseSchedId={course_sched_id}"
+                f"&userLevel=1&userId={ve_user_id}"
+            )
             logger.info("[platform] API 2 via browser goto: {}", api_url)
 
             resp = await page.goto(api_url, wait_until="domcontentloaded", timeout=15000)
@@ -585,11 +639,15 @@ async def get_stream_map_via_browser(
             import json as _json
 
             data = _json.loads(body)
-            logger.info("[platform] API 2 响应 keys: {}", list(data.keys()) if isinstance(data, dict) else "not dict")
+            logger.info(
+                "[platform] API 2 响应 keys: {}",
+                list(data.keys()) if isinstance(data, dict) else "not dict",
+            )
 
             if "res" not in data:
                 logger.error("[platform] API 2 响应异常: {}", data)
                 from app.core.exceptions import ExternalAPIError
+
                 raise ExternalAPIError(
                     code="PLATFORM_STREAM_ERROR",
                     message=f"平台返回异常: {data.get('message', '未知错误')}",
@@ -623,7 +681,6 @@ async def _get_stream_map_via_ui(
     直接 goto 视频回放 URL → 等待回放列表加载 → 点击回放项 →
     拦截 API 2 响应 → 返回 streamMap。
     """
-    from loguru import logger
     import asyncio
     import json as _json
 
@@ -651,11 +708,12 @@ async def _get_stream_map_via_ui(
             # cookie 过期检测
             if _is_login_page(page.url):
                 from app.core.exceptions import AppError
+
                 raise AppError(
                     code="COOKIES_EXPIRED",
                     message="平台登录已过期，请重新登录",
                     status_code=401,
-                )
+                ) from None
             try:
                 await page.wait_for_selector(".courseItem", timeout=10000)
             except Exception:
@@ -720,7 +778,8 @@ async def _get_stream_map_via_ui(
 
             replay_url = (
                 f"http://123.121.147.7:88/ve/back/coursePlatform/coursePlatform.shtml"
-                f"?method=toCoursePlatform&courseToPage={nav_params.get('replayCourseToPage', '10480')}"
+                f"?method=toCoursePlatform"
+                f"&courseToPage={nav_params.get('replayCourseToPage', '10480')}"
                 f"&courseId={nav_params['courseId']}&dataSource=1"
                 f"&cId={nav_params['cId']}"
             )
@@ -741,7 +800,12 @@ async def _get_stream_map_via_ui(
                     try:
                         body = await response.text()
                         api2_response_data = _json.loads(body)
-                        logger.info("[platform] UI 模式: 拦截到 API 2 响应, keys={}", list(api2_response_data.keys()) if isinstance(api2_response_data, dict) else "N/A")
+                        logger.info(
+                            "[platform] UI 模式: 拦截到 API 2 响应, keys={}",
+                            list(api2_response_data.keys())
+                            if isinstance(api2_response_data, dict)
+                            else "N/A",
+                        )
                     except Exception:
                         pass
 
@@ -789,15 +853,25 @@ async def _get_stream_map_via_ui(
                 logger.info("[platform] UI 模式: 从回放页 JS 提取到 userId={}", extracted_user_id)
 
             if extracted_user_id:
-                api_url = f"{settings.platform_base_url}{_TEACH_CALENDAR}?method=toDisplyCourseSchedDetail&courseSchedId={course_sched_id}&userLevel=1&userId={extracted_user_id}"
+                api_url = (
+                    f"{settings.platform_base_url}{_TEACH_CALENDAR}"
+                    f"?method=toDisplyCourseSchedDetail"
+                    f"&courseSchedId={course_sched_id}"
+                    f"&userLevel=1&userId={extracted_user_id}"
+                )
                 logger.info("[platform] UI 模式: 直接调 API 2: {}", api_url[:120])
                 resp = await detail_page.goto(api_url, wait_until="domcontentloaded", timeout=15000)
                 body = await resp.text()
                 data = _json.loads(body)
-                logger.info("[platform] UI 模式: API 2 响应 keys: {}", list(data.keys()) if isinstance(data, dict) else "N/A")
+                logger.info(
+                    "[platform] UI 模式: API 2 响应 keys: {}",
+                    list(data.keys()) if isinstance(data, dict) else "N/A",
+                )
                 if "res" in data:
                     stream_map = data["res"]["streamMap"]
-                    logger.info("[platform] UI 模式: 成功获取 streamMap, keys={}", list(stream_map.keys()))
+                    logger.info(
+                        "[platform] UI 模式: 成功获取 streamMap, keys={}", list(stream_map.keys())
+                    )
                     await detail_page.close()
                     return stream_map, extracted_user_id
                 else:
@@ -825,7 +899,12 @@ async def _get_stream_map_via_ui(
                     try:
                         body = await response.text()
                         api2_response_data = _json.loads(body)
-                        logger.info("[platform] UI 模式: 拦截到 API 2 响应, keys={}", list(api2_response_data.keys()) if isinstance(api2_response_data, dict) else "N/A")
+                        logger.info(
+                            "[platform] UI 模式: 拦截到 API 2 响应, keys={}",
+                            list(api2_response_data.keys())
+                            if isinstance(api2_response_data, dict)
+                            else "N/A",
+                        )
                     except Exception:
                         pass
 
@@ -890,8 +969,6 @@ async def _extract_user_id_from_page(page) -> int | None:
     URL 参数、window 全局变量、cookies、localStorage、script 标签等位置
     可能包含学号而非 VE 内部 ID，不可靠，已移除。
     """
-    from loguru import logger
-
     detail_page = None
     try:
         course_items = await page.query_selector_all(".courseItem")
@@ -923,7 +1000,6 @@ async def _extract_user_id_from_page(page) -> int | None:
 
 async def _extract_user_id_from_replay_page(detail_page) -> int | None:
     """在课程详情页点击"视频回放"，拦截 AJAX 请求中的 userId。"""
-    from loguru import logger
     import asyncio
 
     captured_user_id = None
@@ -964,8 +1040,10 @@ async def _extract_user_id_from_replay_page(detail_page) -> int | None:
 async def fetch_replays(cookies: list[dict], c_id: int) -> list[dict]:
     """获取某门课程的录像课次列表（API 1）。
 
-    c_id 为平台 cId（courseItem onclick 第一个参数），由 sync_courses_from_ve 存入 Course.platform_c_id。
-    返回 [{id, uuid, videoId, classBeginTime, classEndTime, teacherName, teachTime)Str, courseBetween, ...}]。
+    c_id 为平台 cId（courseItem onclick 第一个参数），
+    由 sync_courses_from_ve 存入 Course.platform_c_id。
+    返回 [{id, uuid, videoId, classBeginTime, classEndTime,
+    teacherName, teachTime)Str, courseBetween, ...}]。
     """
     return await list_replay_courses(_cookies_to_dict(cookies), c_id)
 
@@ -979,11 +1057,12 @@ async def list_user_courses(cookies: dict) -> list[dict]:
     cId 即 API 1 的 courseId 参数，无需手动配置 PLATFORM_DEFAULT_COURSE_ID。
     """
     async with _client(cookies) as c:
-        resp = await c.get("/back/coursePlatform/coursePlatform.shtml", params={"method": "toCoursePlatform"})
+        resp = await c.get(
+            "/back/coursePlatform/coursePlatform.shtml", params={"method": "toCoursePlatform"}
+        )
         resp.raise_for_status()
         html = resp.text
     import re
-    from loguru import logger
     from pathlib import Path
 
     pattern = re.compile(r"goPage\('(\d+)','([^']+)','([^']+)','([^']+)'")
@@ -992,20 +1071,24 @@ async def list_user_courses(cookies: dict) -> list[dict]:
     courses = []
     for m in pattern.finditer(html):
         cId = int(m.group(1))
-        courses.append({
-            "cId": cId,
-            "courseId": m.group(2),
-            "courseName": names.get(cId, m.group(2)),
-            "xkhId": m.group(3),
-            "xqCode": m.group(4),
-        })
+        courses.append(
+            {
+                "cId": cId,
+                "courseId": m.group(2),
+                "courseName": names.get(cId, m.group(2)),
+                "xkhId": m.group(3),
+                "xqCode": m.group(4),
+            }
+        )
     if not courses:
         log_dir = Path(settings.log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
         (log_dir / "course_platform.html").write_text(html, encoding="utf-8")
         logger.warning(
             "[platform] 课程列表正则未匹配，HTML 已保存到 storage/logs/course_platform.html"
-            "（长度 {}，含 goPage: {}）", len(html), "goPage" in html,
+            "（长度 {}，含 goPage: {}）",
+            len(html),
+            "goPage" in html,
         )
     return courses
 
@@ -1019,7 +1102,9 @@ async def list_replay_courses(cookies: dict, course_id: int) -> list[dict]:
     id=courseSchedId 用于 get_stream_map；uuid=timeTableId 用于知识点 API。
     """
     async with _client(cookies) as c:
-        resp = await c.get(_TEACH_CALENDAR, params={"method": "toDisplyTeachCourses", "courseId": course_id})
+        resp = await c.get(
+            _TEACH_CALENDAR, params={"method": "toDisplyTeachCourses", "courseId": course_id}
+        )
         resp.raise_for_status()
         return resp.json().get("courseSchedList", [])
 
@@ -1032,18 +1117,23 @@ async def get_stream_map(cookies: dict, course_sched_id: int, user_id: int) -> d
     返回 streamMap，含 teaStreamHlsUrl / stuStreamHlsUrl / vgaStreamHlsUrl。
     本项目 MVP 优先使用 teaStreamHlsUrl（教师音轨最清晰）。
     """
-    from loguru import logger
 
     async with _client(cookies) as c:
         resp = await c.get(
             _TEACH_CALENDAR,
-            params={"method": "toDisplyCourseSchedDetail", "courseSchedId": course_sched_id, "userLevel": 1, "userId": user_id},
+            params={
+                "method": "toDisplyCourseSchedDetail",
+                "courseSchedId": course_sched_id,
+                "userLevel": 1,
+                "userId": user_id,
+            },
         )
         resp.raise_for_status()
         data = resp.json()
         if "res" not in data:
             logger.error("[platform] get_stream_map 响应异常: {}", data)
             from app.core.exceptions import ExternalAPIError
+
             raise ExternalAPIError(
                 code="PLATFORM_STREAM_ERROR",
                 message=f"平台返回异常: {data.get('message', '未知错误')}",
@@ -1082,7 +1172,7 @@ async def fetch_course_meta(platform_course_id: str | None) -> dict:
     stream_maps = await asyncio.gather(*tasks, return_exceptions=True)
     result = [
         {"replay": r, "stream_map": sm}
-        for r, sm in zip(replays, stream_maps)
+        for r, sm in zip(replays, stream_maps, strict=False)
         if not isinstance(sm, Exception)
     ]
 
@@ -1117,6 +1207,8 @@ async def get_subtitle_vtt(cookies: dict, rp_id: str) -> str:
     返回 WebVTT 文本。
     """
     async with _client(cookies) as c:
-        resp = await c.get(_QXKT, params={"method": "getSubtitleFile", "rpId": rp_id, "type": "vtt"})
+        resp = await c.get(
+            _QXKT, params={"method": "getSubtitleFile", "rpId": rp_id, "type": "vtt"}
+        )
         resp.raise_for_status()
         return resp.text

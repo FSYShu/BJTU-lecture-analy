@@ -1,10 +1,10 @@
 """课程回放入口。P0-01。"""
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.db.models import Course, CourseAuthorization, Lecture, ParseTask, User
+from app.db.models import Course, Lecture, ParseTask, User
 from app.db.session import get_db
 from app.schemas.course import CourseImportIn, CourseOut
 from app.schemas.task import TaskOut
@@ -15,12 +15,16 @@ router = APIRouter()
 
 
 @router.get("", response_model=list[CourseOut])
-def list_courses(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Course]:
+def list_courses(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[Course]:
     return course_service.list_accessible_courses(db, user)
 
 
 @router.get("/{course_key}", response_model=CourseOut)
-def get_course(course_key: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Course:
+def get_course(
+    course_key: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Course:
     course = course_service.find_course_by_key(db, course_key)
     if not course:
         raise HTTPException(404, "课程不存在")
@@ -31,12 +35,19 @@ def get_course(course_key: str, user: User = Depends(get_current_user), db: Sess
 
 
 @router.post("/import", response_model=CourseOut, status_code=201)
-def import_course(body: CourseImportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Course:
+def import_course(
+    body: CourseImportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Course:
     return course_service.import_course(db, body, user)
 
 
 @router.post("/{course_key}/parse", response_model=TaskOut, status_code=201)
-def start_parse(course_key: str, bg: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ParseTask:
+def start_parse(
+    course_key: str,
+    bg: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ParseTask:
     course = course_service.find_course_by_key(db, course_key)
     if not course:
         raise HTTPException(404, "课程不存在")
@@ -50,7 +61,10 @@ def start_parse(course_key: str, bg: BackgroundTasks, user: User = Depends(get_c
     if active:
         return active
 
-    task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id if lecture else None)
+    task = task_service.create_task(
+        db, course.id, user.user_id, lecture_id=lecture.id if lecture else None
+    )
     import threading
+
     threading.Thread(target=parse_worker_run, args=(task.id,), daemon=True).start()
     return task

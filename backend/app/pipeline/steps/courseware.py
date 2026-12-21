@@ -7,6 +7,7 @@
 - 课件流缺失记 COURSEWARE_STREAM_MISSING，提取失败记 COURSEWARE_EXTRACT_FAIL；
 - 两者均不影响任务整体成功状态（降级策略）。
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -46,8 +47,13 @@ def extract_courseware_pages(
     min_consecutive = settings.courseware_min_consecutive_frames
 
     logger.info(
-        "[courseware] 开始提取：replay_id={} duration={:.0f}s interval={}s threshold={} min_consecutive={}",
-        replay_id, duration_sec, interval, threshold, min_consecutive,
+        "[courseware] 开始提取：replay_id={} duration={:.0f}s"
+        " interval={}s threshold={} min_consecutive={}",
+        replay_id,
+        duration_sec,
+        interval,
+        threshold,
+        min_consecutive,
     )
 
     out_dir = Path(settings.courseware_image_dir) / str(replay_id)
@@ -66,7 +72,12 @@ def extract_courseware_pages(
 
         phash_list = _compute_phashes(frames, progress_callback)
         pages = _detect_pages(
-            phash_list, frames, interval, threshold, min_consecutive, duration_sec,
+            phash_list,
+            frames,
+            interval,
+            threshold,
+            min_consecutive,
+            duration_sec,
         )
         logger.info("[courseware] 换页检测完成：{} 页（检测前）", len(pages))
         if progress_callback:
@@ -83,7 +94,10 @@ def extract_courseware_pages(
 
 
 def _extract_frames(
-    stream_url: str, interval: float, out_dir: Path, task_id: int | None = None,
+    stream_url: str,
+    interval: float,
+    out_dir: Path,
+    task_id: int | None = None,
 ) -> list[Path]:
     """用 ffmpeg 按固定间隔从课件流抽帧。
 
@@ -93,24 +107,42 @@ def _extract_frames(
     is_local = not stream_url.startswith(("http://", "https://"))
     if is_local:
         cmd = [
-            "ffmpeg", "-v", "quiet", "-y",
-            "-i", stream_url,
-            "-vf", f"fps=1/{interval}",
+            "ffmpeg",
+            "-v",
+            "quiet",
+            "-y",
+            "-i",
+            stream_url,
+            "-vf",
+            f"fps=1/{interval}",
             str(out_dir / "frame_%05d.png"),
         ]
     else:
         cmd = [
-            "ffmpeg", "-v", "quiet", "-y",
-            "-protocol_whitelist", "https,http,tcp,tls",
-            "-rw_timeout", "10000000",
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "5",
-            "-http_persistent", "1",
-            "-multiple_requests", "1",
-            "-tls_verify", "0",
-            "-i", stream_url,
-            "-vf", f"fps=1/{interval}",
+            "ffmpeg",
+            "-v",
+            "quiet",
+            "-y",
+            "-protocol_whitelist",
+            "https,http,tcp,tls",
+            "-rw_timeout",
+            "10000000",
+            "-reconnect",
+            "1",
+            "-reconnect_streamed",
+            "1",
+            "-reconnect_delay_max",
+            "5",
+            "-http_persistent",
+            "1",
+            "-multiple_requests",
+            "1",
+            "-tls_verify",
+            "0",
+            "-i",
+            stream_url,
+            "-vf",
+            f"fps=1/{interval}",
             str(out_dir / "frame_%05d.png"),
         ]
     logger.debug("[courseware] ffmpeg 命令：{}", " ".join(cmd))
@@ -130,13 +162,15 @@ def _extract_frames(
         if proc.returncode != 0:
             if task_id is not None and proc_registry.was_killed(task_id):
                 raise StepError("CANCELLED", "用户取消", step="courseware")
-            logger.warning("[courseware] ffmpeg 返回码 {}，stderr: {}", proc.returncode, stderr[:500])
+            logger.warning(
+                "[courseware] ffmpeg 返回码 {}，stderr: {}", proc.returncode, stderr[:500]
+            )
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
         logger.warning("[courseware] ffmpeg 抽帧超时（600s）")
     except FileNotFoundError:
-        raise OSError("ffmpeg 未安装")
+        raise OSError("ffmpeg 未安装") from None
     finally:
         if proc is not None:
             if task_id is not None:
@@ -213,18 +247,24 @@ def _detect_pages(
             low_sim_count += 1
             if low_sim_count >= min_consecutive:
                 current_page_end = potential_new_page_start * interval
-                pages.append({
-                    "start_frame": current_page_start,
-                    "end_frame": potential_new_page_start,
-                    "start_sec": current_page_start * interval,
-                    "end_sec": current_page_end,
-                    "phash": current_page_phash,
-                    "frame_path": str(frames[current_page_start]),
-                })
+                pages.append(
+                    {
+                        "start_frame": current_page_start,
+                        "end_frame": potential_new_page_start,
+                        "start_sec": current_page_start * interval,
+                        "end_sec": current_page_end,
+                        "phash": current_page_phash,
+                        "frame_path": str(frames[current_page_start]),
+                    }
+                )
                 logger.debug(
                     "[courseware] 换页：帧 {} → {}（similarity={:.3f} < {}），页 {} 结束于 {:.1f}s",
-                    i, potential_new_page_start, similarity, threshold,
-                    len(pages), current_page_end,
+                    i,
+                    potential_new_page_start,
+                    similarity,
+                    threshold,
+                    len(pages),
+                    current_page_end,
                 )
                 current_page_start = potential_new_page_start
                 current_page_phash = phash_list[i]
@@ -232,14 +272,16 @@ def _detect_pages(
         else:
             low_sim_count = 0
 
-    pages.append({
-        "start_frame": current_page_start,
-        "end_frame": len(phash_list),
-        "start_sec": current_page_start * interval,
-        "end_sec": duration_sec,
-        "phash": current_page_phash,
-        "frame_path": str(frames[current_page_start]),
-    })
+    pages.append(
+        {
+            "start_frame": current_page_start,
+            "end_frame": len(phash_list),
+            "start_sec": current_page_start * interval,
+            "end_sec": duration_sec,
+            "phash": current_page_phash,
+            "frame_path": str(frames[current_page_start]),
+        }
+    )
 
     return pages
 
@@ -301,15 +343,17 @@ def _save_page_images(
         img.save(dest, format="PNG")
 
         rel_path = f"courseware/{replay_id}/page_{page_no}.png"
-        saved.append({
-            "page_no": page_no,
-            "image_path": rel_path,
-            "start_sec": round(page["start_sec"], 2),
-            "end_sec": round(page["end_sec"], 2) if page["end_sec"] else None,
-            "phash": page["phash"],
-            "width": width,
-            "height": height,
-        })
+        saved.append(
+            {
+                "page_no": page_no,
+                "image_path": rel_path,
+                "start_sec": round(page["start_sec"], 2),
+                "end_sec": round(page["end_sec"], 2) if page["end_sec"] else None,
+                "phash": page["phash"],
+                "width": width,
+                "height": height,
+            }
+        )
         logger.debug("[courseware] 已保存页 {}：{}x{} → {}", page_no, width, height, dest.name)
 
         if progress_callback:

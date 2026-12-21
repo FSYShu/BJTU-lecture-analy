@@ -1,4 +1,5 @@
 """课件页表。对应 docs/12-summary-and-detailed-design.md §1.3.5，FR-20/P0-10。"""
+
 from datetime import datetime
 
 from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, func

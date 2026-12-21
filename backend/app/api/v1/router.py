@@ -1,11 +1,12 @@
 """路由聚合。"""
+
 from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
     auth,
-    courseware,
     courses,
+    courseware,
     health,
     keypoints,
     lectures,

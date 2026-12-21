@@ -5,6 +5,7 @@
 
 本模块只负责 API 调用，不做分句/时间戳/校验——那些由 ``vad_asr.py`` 处理。
 """
+
 from __future__ import annotations
 
 from pathlib import Path

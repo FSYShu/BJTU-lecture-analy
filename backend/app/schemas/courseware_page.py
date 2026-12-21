@@ -1,4 +1,5 @@
 """课件页 schema。"""
+
 from pydantic import BaseModel
 
 
