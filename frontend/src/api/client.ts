@@ -26,6 +26,16 @@ client.interceptors.request.use((config) => {
 client.interceptors.response.use(
   (r) => r,
   async (err) => {
+    // 后端不可达（无 HTTP 响应）且不在维护页面时，跳转维护页面
+    if (
+      !err.response &&
+      !(err instanceof axios.Cancel) &&
+      !window.location.pathname.startsWith('/maintenance')
+    ) {
+      window.location.href = '/maintenance';
+      return Promise.reject(err);
+    }
+
     const code = err.response?.data?.code;
 
     if (code === 'COOKIES_EXPIRED' && !err.config.__reloginRetried) {

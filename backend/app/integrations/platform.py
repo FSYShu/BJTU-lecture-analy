@@ -146,7 +146,7 @@ async def sso_login(username: str, password: str) -> list[dict]:
         raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
 
     if not username or not password:
-        raise RuntimeError("SSO 用户名/密码未提供")
+        raise RuntimeError("SSO 账号/密码未提供")
 
     _SM2_MAX_RETRIES = 3
     _SM2_WAIT_TIMEOUT = 10000  # 每次等待 sm2 库加载的超时（毫秒）
@@ -156,6 +156,7 @@ async def sso_login(username: str, password: str) -> list[dict]:
             headless=True,
             args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
         )
+        page = None
         try:
             page = await browser.new_page()
             logger.info("[platform] SSO 登录：访问 {}", settings.platform_sso_login_url)
@@ -283,10 +284,15 @@ async def sso_login(username: str, password: str) -> list[dict]:
             cookies = await page.context.cookies()
             return cookies
         finally:
-            await browser.close()
-
-
-def _is_login_page(url: str) -> bool:
+            if page is not None:
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+            try:
+                await browser.close()
+            except Exception:
+                logger.warning("[platform] browser.close() 失败", exc_info=True)
     """检测 URL 是否为 SSO 登录页（cookie 过期后被重定向到这里）。"""
     return settings.platform_sso_login_url in url
 
@@ -317,6 +323,8 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
             headless=True,
             args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
         )
+        context = None
+        page = None
         try:
             context = await browser.new_context()
             await context.add_cookies(cookies)
@@ -366,7 +374,20 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
             if ve_user_id:
                 logger.info("[platform] 同步课程时提取到 ve_user_id={}", ve_user_id)
         finally:
-            await browser.close()
+            if page is not None:
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+            if context is not None:
+                try:
+                    await context.close()
+                except Exception:
+                    pass
+            try:
+                await browser.close()
+            except Exception:
+                logger.warning("[platform] browser.close() 失败", exc_info=True)
 
     cookie_dict = _cookies_to_dict(updated_cookies)
     sem = asyncio.Semaphore(10)
@@ -510,6 +531,8 @@ async def get_stream_map_via_browser(
             headless=True,
             args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
         )
+        context = None
+        page = None
         try:
             context = await browser.new_context()
             await context.add_cookies(cookies)
@@ -570,7 +593,20 @@ async def get_stream_map_via_browser(
                 )
             return data["res"]["streamMap"], extracted_uid
         finally:
-            await browser.close()
+            if page is not None:
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+            if context is not None:
+                try:
+                    await context.close()
+                except Exception:
+                    pass
+            try:
+                await browser.close()
+            except Exception:
+                logger.warning("[platform] browser.close() 失败", exc_info=True)
 
 
 async def _get_stream_map_via_ui(
@@ -598,6 +634,7 @@ async def _get_stream_map_via_ui(
             headless=True,
             args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
         )
+        detail_page = None
         try:
             context = await browser.new_context()
             await context.add_cookies(cookies)
@@ -824,10 +861,23 @@ async def _get_stream_map_via_ui(
             logger.info("[platform] UI 模式: 成功获取 streamMap, keys={}", list(stream_map.keys()))
             return stream_map, extracted_user_id
         finally:
-            await browser.close()
-
-
-async def _extract_user_id_from_page(page) -> int | None:
+            if detail_page is not None:
+                try:
+                    await detail_page.close()
+                except Exception:
+                    pass
+            try:
+                await page.close()
+            except Exception:
+                pass
+            try:
+                await context.close()
+            except Exception:
+                pass
+            try:
+                await browser.close()
+            except Exception:
+                logger.warning("[platform] browser.close() 失败", exc_info=True)
     """从回放页 AJAX 请求中提取 VE 平台内部用户 ID。
 
     只有平台自己发出的 AJAX 请求中的 userId 才是可靠的 VE 内部 ID。
@@ -836,6 +886,7 @@ async def _extract_user_id_from_page(page) -> int | None:
     """
     from loguru import logger
 
+    detail_page = None
     try:
         course_items = await page.query_selector_all(".courseItem")
         if not course_items:
@@ -852,11 +903,16 @@ async def _extract_user_id_from_page(page) -> int | None:
         if ve_user_id:
             logger.info("[platform] 从回放页 AJAX 拦截到 ve_user_id={}", ve_user_id)
 
-        await detail_page.close()
         return ve_user_id
     except Exception as e:
         logger.warning("[platform] 提取 ve_user_id 失败: {}", e)
         return None
+    finally:
+        if detail_page is not None:
+            try:
+                await detail_page.close()
+            except Exception:
+                pass
 
 
 async def _extract_user_id_from_replay_page(detail_page) -> int | None:

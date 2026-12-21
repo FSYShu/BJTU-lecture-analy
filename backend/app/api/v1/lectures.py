@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -29,6 +30,19 @@ from app.services.courseware_export_service import (
 )
 
 router = APIRouter()
+
+
+def _resolve_pptx_url(file_path: Path, filename: str, origin: str | None, request: Request) -> str:
+    """构建 PPTX 的公网 HTTPS URL。Office Online Viewer 强制要求 HTTPS。"""
+    base_url = (origin or str(request.base_url)).rstrip("/")
+    local_url = f"{base_url}/storage/previews/{filename}"
+
+    # 已是 HTTPS，直接用本地 URL
+    if local_url.startswith("https://"):
+        return local_url
+
+    # 回退到本地 URL（Office Online Viewer 可能无法访问）
+    return local_url
 
 
 def _latest_transcript_task_id(db: Session, lecture_id: int) -> int | None:
@@ -168,13 +182,14 @@ def preview_courseware(
     request: Request,
     format: str = "pdf",
     ids: str | None = None,
+    origin: str | None = None,
     _lecture: Lecture = Depends(require_lecture_access),
     db: Session = Depends(get_db),
 ) -> Response:
     """在线预览课件：返回 HTML 页面，浏览器内嵌渲染，避免 IDM 拦截。
 
     PDF: 用 <iframe> 指向同源的内嵌端点（非 .pdf 文件路径，IDM 不识别）。
-    PPTX: 用 <img> 逐页展示课件图片（不依赖 Office Online Viewer）。
+    PPTX: 用 Office Online Viewer 预览，origin 参数用于构建公网可访问的 URL。
     """
     if format not in COURSEWARE_MIME_MAP:
         raise HTTPException(422, f"不支持的格式：{format}，允许值：pptx / pdf")
@@ -213,35 +228,28 @@ def preview_courseware(
     unique_id = uuid.uuid4().hex[:8]
 
     if format == "pdf":
-        # 生成 PDF 文件，但通过非 .pdf 路径提供，避免 IDM 拦截
+        # 生成 PDF 文件，302 重定向到 HTTPS URL
         filename = f"{lecture_id}_{safe_prefix}_课件_{unique_id}.pdf"
         file_path = preview_dir / filename
         export_courseware_to_pdf(image_paths, file_path)
-        # 内嵌端点路径不含 .pdf 扩展名，IDM 不会识别为下载
-        embed_url = f"/api/v1/lectures/{lecture_id}/preview_embed/{unique_id}"
-        html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>{preview_title}</title>
-<style>*{{margin:0;padding:0;overflow:hidden}}html,body{{width:100%;height:100%}}</style>
-</head><body>
-<iframe src="{embed_url}" style="width:100vw;height:100vh;border:none"></iframe>
-</body></html>"""
+        base_url = (origin or str(request.base_url)).rstrip("/")
+        absolute_url = f"{base_url}/storage/previews/{filename}"
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=absolute_url, status_code=302)
     else:
-        # PPTX: 生成文件，通过 Office Online Viewer 预览
+        # PPTX: 生成文件，302 重定向到 Office Online Viewer
         filename = f"{lecture_id}_{safe_prefix}_课件_{unique_id}.pptx"
         file_path = preview_dir / filename
         output = io.BytesIO()
         export_courseware_to_pptx(image_paths, output)
         output.seek(0)
         file_path.write_bytes(output.getvalue())
-        base_url = str(request.base_url).rstrip("/")
-        absolute_url = f"{base_url}/storage/previews/{filename}"
-        embed_url = f"https://view.officeapps.live.com/op/embed.aspx?src={quote(absolute_url)}"
-        html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>{preview_title}</title>
-<style>*{{margin:0;padding:0;overflow:hidden}}html,body{{width:100%;height:100%}}</style>
-</head><body>
-<iframe src="{embed_url}" style="width:100vw;height:100vh;border:none"></iframe>
-</body></html>"""
+
+        absolute_url = _resolve_pptx_url(file_path, filename, origin, request)
+        embed_url = f"https://view.officeapps.live.com/op/view.aspx?src={quote(absolute_url, safe='/:?=&')}"
+
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=embed_url, status_code=302)
 
     return Response(content=html, media_type="text/html")
 

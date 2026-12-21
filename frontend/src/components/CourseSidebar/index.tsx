@@ -233,7 +233,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
               </div>
             </div>
             <div ref={scrollRef} className={`flex-1 overflow-y-auto pl-2 pb-3 sidebar-scroll ${hasScrollbar ? '' : 'pr-2'}`}>
-              {!loaded || loading ? (
+              {!loaded ? (
                 <div className="h-full flex flex-col items-center justify-center gap-3">
                   <div className="w-8 h-8 border-[3px] border-primary-200 border-t-primary-600 rounded-full animate-spin" />
                   <span className="text-base text-gray-500 dark:text-gray-400">加载课程列表...</span>
