@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
-import { Outlet, Link } from 'react-router-dom';
+import { Outlet, Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/auth';
 import { useReLoginStore } from '@/store/relogin';
 import { useLoginModalStore } from '@/store/loginModal';
 import { useTaskStore } from '@/store/task';
 import { useCourseListStore } from '@/store/courseListData';
 import { listActiveTasks, getTask } from '@/api/tasks';
+import { client } from '@/api/client';
 import TaskBadge from '@/components/TaskBadge';
 import ReLoginModal from '@/components/ReLoginModal';
 import LoginModal from '@/components/LoginModal';
@@ -16,6 +17,14 @@ export default function Layout() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const { theme, toggle, setTheme } = useTheme();
+  const navigate = useNavigate();
+
+  // 启动时健康检查：后端不可达则跳转维护页面
+  useEffect(() => {
+    client.get('/health', { timeout: 5000 }).catch(() => {
+      navigate('/maintenance', { replace: true });
+    });
+  }, [navigate]);
 
 
   // 未登录时自动弹出登录弹窗
@@ -89,7 +98,7 @@ export default function Layout() {
         <Outlet />
       </main>
       <footer className="h-10 border-t border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 flex items-center justify-center relative text-xs text-gray-400 dark:text-gray-500 z-[300]">
-        <span>AI 生成内容仅供参考 · v1.3.0</span>
+        <span>AI 生成内容仅供参考 · v1.3.1</span>
         <div className="group absolute right-3">
           <button
             onClick={toggle}

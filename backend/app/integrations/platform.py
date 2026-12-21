@@ -146,7 +146,7 @@ async def sso_login(username: str, password: str) -> list[dict]:
         raise RuntimeError("未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium") from exc
 
     if not username or not password:
-        raise RuntimeError("SSO 用户名/密码未提供")
+        raise RuntimeError("SSO 账号/密码未提供")
 
     _SM2_MAX_RETRIES = 3
     _SM2_WAIT_TIMEOUT = 10000  # 每次等待 sm2 库加载的超时（毫秒）

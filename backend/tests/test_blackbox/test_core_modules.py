@@ -811,7 +811,7 @@ class TestPlatform:
     def test_sso_login_platform_failure(self, client, monkeypatch):
         """TC-P-03 SSO 认证失败（密码错误）返回 502 与错误码。"""
         async def fake_sso(username, password):
-            raise ExternalAPIError("SSO_LOGIN_FAILED", "统一身份认证失败：用户名或密码错误")
+            raise ExternalAPIError("SSO_LOGIN_FAILED", "统一身份认证失败：账号或密码错误")
 
         monkeypatch.setattr(platform_integration, "sso_login", fake_sso)
         resp = client.post(f"{BASE}/platform/sso-login", json={"username": "23280001", "password": "bad"})
