@@ -63,7 +63,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Deploy
-        run: bash /home/FSYShu/BJTU-lecture-analy/scripts/deploy.sh
+        run: sudo bash /home/FSYShu/BJTU-lecture-analy/scripts/deploy.sh
       - name: Failure notify
         if: failure()
         run: |

@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     siliconflow_asr_model: str  # 硅基流动 ASR 模型名
     siliconflow_asr_timeout: int  # 单片段 API 超时（秒）
     siliconflow_asr_workers: int  # 并行上传片段数
+    siliconflow_asr_min_interval: float  # 请求最小间隔（秒），平滑请求速率防止 429
+    siliconflow_asr_max_retry: int  # 429 限流时指数退避重试次数
 
     # LLM（A2）：重点 / 分层总结 / 两级思维导图
     siliconflow_model: str

@@ -223,7 +223,10 @@ def _parallel_transcribe(
     （避免 task_id 注册冲突），重试阶段串行切分时仍注册。
     """
     total = len(speech_segments)
-    workers = min(settings.siliconflow_asr_workers, total)
+    if total == 0:
+        logger.warning("[asr] VAD 未检测到语音片段，跳过转写")
+        return {}
+    workers = max(1, min(settings.siliconflow_asr_workers, total))
     logger.info("[asr] {} 个片段，{} 并发转写", total, workers)
 
     results: dict[int, str] = {}
