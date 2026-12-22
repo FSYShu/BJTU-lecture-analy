@@ -16,6 +16,7 @@ engine = create_engine(
     pool_size=20,
     max_overflow=10,
     pool_timeout=60,
+    pool_recycle=3600,
 )
 
 if settings.database_url.startswith("sqlite"):

@@ -48,7 +48,7 @@ from app.pipeline.steps import (
     platform_assets,
 )
 from app.pipeline.steps.metadata import CourseContext
-from app.services import task_service
+from app.services import task_progress_store, task_service
 
 # LLM 部分失败时的错误码（成功项已落库，任务仍为 failed 供重试）
 LLM_PARTIAL_FAIL = "LLM_PARTIAL_FAIL"
@@ -56,11 +56,22 @@ LLM_PARTIAL_FAIL = "LLM_PARTIAL_FAIL"
 
 def run_pipeline(task_id: int) -> None:
     db: Session = SessionLocal()
-    task = db.get(ParseTask, task_id)
+    try:
+        task = db.get(ParseTask, task_id)
+    except Exception:
+        db.close()
+        raise
     if not task:
         logger.error("[task={}] 任务不存在", task_id)
         db.close()
         return
+
+    # 初始化内存进度快照，供 SSE 和取消检查使用
+    from app.schemas.task import TaskOut
+
+    task_progress_store.init_snapshot(
+        task_id, TaskOut.model_validate(task).model_dump(mode="json")
+    )
 
     deadline = time.monotonic() + max(60, settings.task_total_timeout)
     try:
@@ -71,7 +82,7 @@ def run_pipeline(task_id: int) -> None:
 
         # ---------- Step 1/6 元数据（含平台字幕/知识点预取） ----------
         _ensure_deadline(deadline)
-        _check_cancelled(db, task_id)
+        _check_cancelled(task_id)
         task_service.update_status(db, task_id, "downloading", 2, "metadata")
         logger.info("[task={}] Step 1/6 元数据", task_id)
         ctx = metadata.fetch_metadata(db, task.course_id, task.lecture_id)
@@ -102,23 +113,28 @@ def run_pipeline(task_id: int) -> None:
 
         else:
             # ---------- Step 2/6 音频提取 + Step 3/6 转写 ----------
-            _check_cancelled(db, task_id)
+            _check_cancelled(task_id)
             task_service.update_status(db, task_id, "extracting_audio", 2, "audio")
             audio_path = _reuse_cached(task.audio_cache_path) or _find_audio_by_replay_id(audio_id)
             if not audio_path:
                 logger.info("[task={}] Step 2/6 提取音频（ffmpeg 16kHz WAV）", task_id)
 
+                _audio_last_sync = [0.0]
+
                 def _on_audio_progress(
                     out_time: str, speed: str, size_kb: int, total_sec: float = 0
                 ):
-                    _check_cancelled(db, task_id)
+                    if task_progress_store.is_cancelled(task_id):
+                        raise StepError("CANCELLED", "用户取消", step="orchestrator")
                     detail = f"audio|{out_time}|{speed}x|{size_kb}KB"
                     out_sec = _parse_out_time(out_time)
                     if total_sec > 0:
                         sub_pct = min(33, int(out_sec / total_sec * 33))
                     else:
                         sub_pct = min(33, int(out_sec / 3600 * 33))
-                    task_service.update_status(db, task_id, "extracting_audio", 2 + sub_pct, detail)
+                    _throttled_status_update(
+                        db, task_id, "extracting_audio", 2 + sub_pct, detail, _audio_last_sync
+                    )
 
                 audio_path = (
                     download.download_audio_from_url(
@@ -143,7 +159,7 @@ def run_pipeline(task_id: int) -> None:
 
             # ---------- Step 3/6 转写：优先平台 VTT，否则 ASR ----------
             _ensure_deadline(deadline)
-            _check_cancelled(db, task_id)
+            _check_cancelled(task_id)
             task_service.update_status(db, task_id, "asr_running", 35, "asr")
             if reused["transcripts"]:
                 logger.info("[task={}] Step 3/6 转写（复用已落库结果）", task_id)
@@ -174,14 +190,14 @@ def run_pipeline(task_id: int) -> None:
         # ---------- Step 5/6 大模型语义解析（每子任务完成即落库） ----------
         db.commit()  # 释放连接，避免 LLM 调用期间持有连接池资源
         _ensure_deadline(deadline)
-        _check_cancelled(db, task_id)
+        _check_cancelled(task_id)
         llm_start_pct = 88
         task_service.update_status(db, task_id, "llm_running", llm_start_pct, "llm|running")
         failures: list[str] = []
         if reused["complete"]:
             logger.info("[task={}] Step 5/6 LLM（复用已落库结果）", task_id)
             _ensure_deadline(deadline)
-            _check_cancelled(db, task_id)
+            _check_cancelled(task_id)
             task_service.update_status(db, task_id, "llm_running", 98, "llm|running")
             kp = llm.link_source_transcripts(reused["keypoints"], transcripts)
             kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
@@ -213,14 +229,14 @@ def run_pipeline(task_id: int) -> None:
                 llm_total = len(missing_targets)
                 for target in missing_targets:
                     _ensure_deadline(deadline)
-                    _check_cancelled(db, task_id)
+                    _check_cancelled(task_id)
                     try:
                         result = llm.run_single_llm(
                             target,
                             transcripts,
                             course,
                             task.id,
-                            cancel_check=lambda: _check_cancelled(db, task_id),
+                            cancel_check=lambda: _check_cancelled(task_id),
                         )
                         if target == "keypoints":
                             kp = llm.link_source_transcripts(result, transcripts)
@@ -271,6 +287,8 @@ def run_pipeline(task_id: int) -> None:
 
                 def _on_llm_result(key: str, result: Any) -> None:
                     nonlocal llm_done
+                    if task_progress_store.is_cancelled(task_id):
+                        raise StepError("CANCELLED", "用户取消", step="orchestrator")
                     if key == "keypoints":
                         kp = llm.link_source_transcripts(result, transcripts)
                         kp = platform_assets.align_keypoints(kp, ctx.zsd_items)
@@ -314,7 +332,7 @@ def run_pipeline(task_id: int) -> None:
                     transcripts,
                     course,
                     task.id,
-                    cancel_check=lambda: _check_cancelled(db, task_id),
+                    cancel_check=lambda: _check_cancelled(task_id),
                     on_result=_on_llm_result,
                 )
         logger.info("[task={}] Step 5/6 LLM 完成", task_id)
@@ -326,7 +344,7 @@ def run_pipeline(task_id: int) -> None:
             logger.warning("[task={}] 部分解析失败，已完成的结果已落库：{}", task_id, failures)
             return
 
-        _check_cancelled(db, task_id)
+        _check_cancelled(task_id)
         logger.info("[task={}] Step 6/6 保存与完成", task_id)
         task_service.update_status(db, task_id, "persisting", 98, "persist")
         task_service.update_status(db, task_id, "succeeded", 100, "done")
@@ -355,6 +373,7 @@ def run_pipeline(task_id: int) -> None:
             logger.exception("[task={}] 流水线失败", task_id)
             task_service.mark_failed(db, task_id, error_code_for(exc), error_message_for(exc))
     finally:
+        task_progress_store.cleanup(task_id)
         db.close()
 
 
@@ -477,8 +496,11 @@ def _run_courseware_step(
     try:
         task_service.update_status(db, task.id, "courseware_running", start_pct, "courseware|frame")
 
+        _courseware_last_sync = [0.0]
+
         def _on_courseware_progress(phase: str, current: int = 0, total: int = 0, pages: int = 0):
-            _check_cancelled(db, task.id)
+            if task_progress_store.is_cancelled(task.id):
+                raise StepError("CANCELLED", "用户取消", step="orchestrator")
             if phase == "frame":
                 pct = start_pct + 2
                 detail = "courseware|frame"
@@ -496,7 +518,9 @@ def _run_courseware_step(
                 detail = f"courseware|save|{current}/{total}"
             else:
                 return
-            task_service.update_status(db, task.id, "courseware_running", pct, detail)
+            _throttled_status_update(
+                db, task.id, "courseware_running", pct, detail, _courseware_last_sync
+            )
 
         pages = courseware.extract_courseware_pages(
             vga_url,
@@ -538,19 +562,34 @@ def _ensure_deadline(deadline: float) -> None:
         )
 
 
-def _check_cancelled(db: Session, task_id: int) -> None:
-    """任务被取消/判定失败后，流水线在阶段切换与进度回调处主动检查并退出。"""
-    task = db.get(ParseTask, task_id)
-    if not task:
-        return
-    # 其他请求（取消接口）在独立 Session 中提交，这里强制刷新以读到最新状态
-    db.refresh(task)
-    if task.status == "failed":
-        raise StepError(
-            task.error_code or "CANCELLED",
-            task.error_message or "任务已被取消",
-            step="orchestrator",
-        )
+def _check_cancelled(task_id: int) -> None:
+    """任务被取消后，流水线在阶段切换处主动检查并退出。
+
+    通过内存标志检查，不查数据库，避免在耗时操作期间持有连接。
+    """
+    if task_progress_store.is_cancelled(task_id):
+        raise StepError("CANCELLED", "任务已被取消", step="orchestrator")
+
+
+# 进度回调写 db 的最小间隔（秒）：间隔内只写内存，超时才写 db
+_DB_SYNC_INTERVAL = 5.0
+
+
+def _throttled_status_update(
+    db: Session,
+    task_id: int,
+    status: str,
+    progress: int,
+    current_step: str,
+    last_sync: list[float],
+) -> None:
+    """节流写 db：距上次写 db 超过 _DB_SYNC_INTERVAL 秒才写，否则只写内存。"""
+    now = time.monotonic()
+    if now - last_sync[0] >= _DB_SYNC_INTERVAL:
+        task_service.update_status(db, task_id, status, progress, current_step)
+        last_sync[0] = now
+    else:
+        task_progress_store.update_progress(task_id, status, progress, current_step)
 
 
 def _validate_audio(path: Path) -> bool:
@@ -634,16 +673,18 @@ def _resolve_transcripts(
             settings.vtt_min_coverage,
         )
 
+    _asr_last_sync = [0.0]
+
     def on_progress(current, total, msg):
-        _check_cancelled(db, tid)
+        if task_progress_store.is_cancelled(tid):
+            raise StepError("CANCELLED", "用户取消", step="orchestrator")
         pct = asr_start_pct + int(asr_range * current / max(1, total))
-        if db and tid:
-            detail = f"asr|{current}/{total}|{msg or ''}"
-            task_service.update_status(db, tid, "asr_running", pct, detail)
+        detail = f"asr|{current}/{total}|{msg or ''}"
+        _throttled_status_update(db, tid, "asr_running", pct, detail, _asr_last_sync)
         logger.info("[task={}] ASR 进度 {}/{} ({}%)", tid, current, total, pct)
 
     return asr.run_asr(
-        audio_path, task_id, on_progress, cancel_check=lambda: _check_cancelled(db, tid)
+        audio_path, task_id, on_progress, cancel_check=lambda: _check_cancelled(tid)
     )
 
 
@@ -780,11 +821,22 @@ def run_regeneration(task_id: int, target: str) -> None:
       若字幕不存在则先级联触发字幕重新生成
     """
     db: Session = SessionLocal()
-    task = db.get(ParseTask, task_id)
+    try:
+        task = db.get(ParseTask, task_id)
+    except Exception:
+        db.close()
+        raise
     if not task:
         logger.error("[task={}] 任务不存在", task_id)
         db.close()
         return
+
+    # 初始化内存进度快照，供 SSE 和取消检查使用
+    from app.schemas.task import TaskOut
+
+    task_progress_store.init_snapshot(
+        task_id, TaskOut.model_validate(task).model_dump(mode="json")
+    )
 
     try:
         task.started_at = datetime.now().replace(microsecond=0)
@@ -817,7 +869,7 @@ def run_regeneration(task_id: int, target: str) -> None:
         else:
             raise StepError("INVALID_INPUT", f"未知的重新生成目标：{target}", step="orchestrator")
 
-        _check_cancelled(db, task_id)
+        _check_cancelled(task_id)
         task_service.update_status(db, task_id, "succeeded", 100, "done")
         task.finished_at = datetime.now().replace(microsecond=0)
         db.commit()
@@ -838,6 +890,7 @@ def run_regeneration(task_id: int, target: str) -> None:
             logger.exception("[task={}] 重新生成失败", task_id)
             task_service.mark_failed(db, task_id, error_code_for(exc), error_message_for(exc))
     finally:
+        task_progress_store.cleanup(task_id)
         db.close()
 
 
@@ -871,15 +924,20 @@ def _regenerate_transcript(
         task_service.update_status(db, task_id, "extracting_audio", 0, "audio")
         logger.info("[task={}] 重新生成字幕：下载音频", task_id)
 
+        _regen_audio_last_sync = [0.0]
+
         def _on_audio_progress(out_time: str, speed: str, size_kb: int, total_sec: float = 0):
-            _check_cancelled(db, task_id)
+            if task_progress_store.is_cancelled(task_id):
+                raise StepError("CANCELLED", "用户取消", step="orchestrator")
             detail = f"audio|{out_time}|{speed}x|{size_kb}KB"
             out_sec = _parse_out_time(out_time)
             if total_sec > 0:
                 sub_pct = min(audio_end_pct, int(out_sec / total_sec * audio_end_pct))
             else:
                 sub_pct = min(audio_end_pct, int(out_sec / 3600 * audio_end_pct))
-            task_service.update_status(db, task_id, "extracting_audio", sub_pct, detail)
+            _throttled_status_update(
+                db, task_id, "extracting_audio", sub_pct, detail, _regen_audio_last_sync
+            )
 
         audio_path = (
             download.download_audio_from_url(
@@ -974,7 +1032,7 @@ def _regenerate_llm_item(
         transcripts,
         course,
         task_id,
-        cancel_check=lambda: _check_cancelled(db, task_id),
+        cancel_check=lambda: _check_cancelled(task_id),
     )
 
     # 3. 保存结果
@@ -1078,7 +1136,7 @@ def _regenerate_courseware(
     duration = float(lecture.duration_sec or 0)
 
     def _on_courseware_progress(phase: str, current: int = 0, total: int = 0, pages: int = 0):
-        _check_cancelled(db, task_id)
+        _check_cancelled(task_id)
         if phase == "frame":
             pct = 5
             detail = "courseware|frame"

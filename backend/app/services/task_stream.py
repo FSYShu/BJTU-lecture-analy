@@ -25,7 +25,16 @@ MAX_STREAM_SECONDS = 1800.0
 
 
 def task_snapshot(session_factory: Callable[[], Any], task_id: int) -> dict[str, Any] | None:
-    """用一次性会话读任务快照；返回 None 表示任务不存在。"""
+    """用一次性会话读任务快照；返回 None 表示任务不存在。
+
+    优先从内存读取（进度回调写入的实时状态），fallback 到数据库。
+    """
+    from app.services import task_progress_store
+
+    snapshot = task_progress_store.get_snapshot(task_id)
+    if snapshot is not None:
+        return snapshot
+
     from app.db.models import ParseTask
     from app.schemas.task import TaskOut
 
@@ -47,7 +56,7 @@ async def task_events(
     task_id: int,
     session_factory: Callable[[], Any] | None = None,
     sleep: Callable[[float], Any] = asyncio.sleep,
-    interval: float = 1.0,
+    interval: float = 2.0,
     heartbeat_seconds: float = 15.0,
     max_seconds: float = MAX_STREAM_SECONDS,
 ) -> AsyncIterator[str]:
