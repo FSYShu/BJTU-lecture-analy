@@ -60,6 +60,11 @@ async def lifespan(app: FastAPI):
     from app.integrations import http_pool
 
     http_pool.close()
+
+    # 释放数据库连接池中的所有连接
+    from app.db.session import engine
+
+    engine.dispose()
     logger.info("[app] 关闭 {}", settings.app_name)
 
 

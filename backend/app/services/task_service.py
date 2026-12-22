@@ -17,6 +17,7 @@ from app.db.models import (
     Transcript,
 )
 from app.db.models.task import TASK_STATUSES
+from app.services import task_progress_store
 
 ACTIVE_TASK_STATUSES = (
     "queued",
@@ -36,7 +37,7 @@ def ensure_parse_ready(course: Course, lecture: Lecture | None = None) -> None:
     那时任务已创建、视频可能已下载，浪费磁盘与时间。
     """
     from app.config import settings
-    from app.core.exceptions import AppError
+
 
     missing: list[str] = []
     if not settings.siliconflow_api_key:
@@ -247,6 +248,9 @@ def update_status(
         task.error_code = None
         task.error_message = None
     db.commit()
+    task_progress_store.update_progress(
+        task_id, status, progress or 0, current_step or ""
+    )
 
 
 def mark_failed(db: Session, task_id: int, error_code: str, error_message: str) -> None:
@@ -259,3 +263,6 @@ def mark_failed(db: Session, task_id: int, error_code: str, error_message: str) 
     task.error_message = error_message
     task.finished_at = datetime.now().replace(microsecond=0)
     db.commit()
+    task_progress_store.update_progress(
+        task_id, "failed", 0, "", error_code=error_code, error_message=error_message
+    )

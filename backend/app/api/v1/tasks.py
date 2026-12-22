@@ -11,7 +11,7 @@ from app.db.models import Course, Lecture, ParseTask, User
 from app.db.session import SessionLocal, get_db
 from app.pipeline import proc_registry
 from app.schemas.task import ActiveTaskOut, TaskOut
-from app.services import course_service, task_service, task_stream
+from app.services import course_service, task_progress_store, task_service, task_stream
 from app.services.task_service import ACTIVE_TASK_STATUSES
 from app.workers.parse_worker import run as parse_worker_run
 
@@ -167,5 +167,6 @@ def cancel_task(
         return task
     if task.status != "failed":
         task_service.mark_failed(db, task_id, "CANCELLED", "用户取消")
+    task_progress_store.set_cancelled(task_id)
     proc_registry.terminate(task_id)
     return db.get(ParseTask, task_id)
