@@ -27,7 +27,9 @@ export default function Layout() {
     const maxAttempts = 3;
     const check = () => {
       fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) })
-        .then(() => {})
+        .then((res) => {
+          if (!res.ok) throw new Error('health check failed');
+        })
         .catch(() => {
           attempts += 1;
           if (attempts >= maxAttempts) {

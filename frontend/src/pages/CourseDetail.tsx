@@ -247,11 +247,17 @@ export default function CourseDetail() {
         if (t.lecture_id && t.lecture_id === activeLectureId) {
           const isLlm = t.current_step?.startsWith('llm');
           const wasLlm = prevStep?.startsWith('llm');
+          // current_step 含 done 表示结果已落库，可以安全刷新 overview；
+          // 否则只是子任务完成但结果尚未落库（全部重新生成路径），跳过避免空数据覆盖
           if (isLlm && !wasLlm) {
             refreshBasic(t.lecture_id);
-            refreshOverview(t.lecture_id);
+            if (t.current_step?.includes('done')) {
+              refreshOverview(t.lecture_id);
+            }
           } else if (isLlm) {
-            refreshOverview(t.lecture_id);
+            if (t.current_step?.includes('done')) {
+              refreshOverview(t.lecture_id);
+            }
           } else if (wasLlm) {
             // 从 LLM 步骤切换到非 LLM 步骤（如 done），刷新全部
             refreshBasic(t.lecture_id);

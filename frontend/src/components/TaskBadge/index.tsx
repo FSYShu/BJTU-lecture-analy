@@ -179,7 +179,7 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
   const inner = (
     <div className="flex items-stretch gap-2">
       <div className="w-20 min-w-0 shrink-0 flex flex-col justify-start gap-0.5">
-        <span className="text-xs font-medium text-gray-700 dark:text-gray-200 break-words" title={title}>
+        <span className="text-sm font-medium text-gray-700 dark:text-gray-200 break-words" title={title}>
           {title}
         </span>
         {date && (
@@ -273,7 +273,7 @@ function FailedTaskItem({ item, url, onRemove, onRetry, retryingId }: {
   const inner = (
     <div className="flex items-stretch gap-2">
       <div className="w-20 min-w-0 shrink-0 flex flex-col justify-start gap-0.5">
-        <span className="text-xs font-medium text-gray-700 dark:text-gray-200 break-words" title={title}>
+        <span className="text-sm font-medium text-gray-700 dark:text-gray-200 break-words" title={title}>
           {title}
         </span>
         {date && (
@@ -345,16 +345,16 @@ function CompletedTaskItem({ item, url }: {
   const { title, date } = getInfo(item);
   const inner = (
     <>
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="flex items-baseline gap-1 min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-baseline gap-2 min-w-0">
           <span
-            className="font-medium text-gray-700 dark:text-gray-200 truncate"
+            className="text-sm font-medium text-gray-700 dark:text-gray-200 truncate"
             title={title}
           >
             {title}
           </span>
           {date && (
-            <span className="text-gray-400 dark:text-gray-500 shrink-0">
+            <span className="text-xs text-gray-400 dark:text-gray-500 shrink-0">
               {date}
             </span>
           )}
@@ -375,8 +375,8 @@ function CompletedTaskItem({ item, url }: {
   return <div className="px-2 py-1.5">{inner}</div>;
 }
 
-const SECTION_TITLE_CLASS = "font-semibold text-gray-800 dark:text-gray-100";
-const EMPTY_TEXT_CLASS = "text-center text-gray-400 dark:text-gray-500 text-xs py-3";
+const SECTION_TITLE_CLASS = "font-semibold text-gray-800 dark:text-gray-100 text-sm";
+const EMPTY_TEXT_CLASS = "text-center text-gray-400 dark:text-gray-500 text-sm py-3";
 
 export default function TaskBadge() {
   const taskLabel = useTaskLabel();
@@ -575,7 +575,7 @@ export default function TaskBadge() {
               完整解析正常需要 30 分钟左右，任务并发执行时API请求流量有限，任务耗时可能更长，建议使用自定义API密钥。
             </div>
             <div className="space-y-2">
-              <div className="text-xs">
+              <div className="text-sm">
                 <span className={SECTION_TITLE_CLASS}>队列中</span>
               </div>
               {allActives.length > 0 ? (
@@ -604,7 +604,7 @@ export default function TaskBadge() {
             </div>
 
             <div className="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between text-sm">
                 <span className={SECTION_TITLE_CLASS}>已完成</span>
                 {succeededTasks.length > 0 && (
                   <button
@@ -629,7 +629,7 @@ export default function TaskBadge() {
             </div>
 
             <div className="border-t border-gray-200 dark:border-gray-700 pt-3">
-              <label className="flex items-center justify-between text-xs cursor-pointer">
+              <label className="flex items-center justify-between text-sm cursor-pointer">
                 <span className="text-gray-600 dark:text-gray-300">播放回放时自动开始解析</span>
                 <button
                   onClick={() => setAutoParse(!autoParse)}

@@ -524,7 +524,7 @@ def _run_llm_async(
             llm_done_count += 1
             pct = llm_start_pct + int((98 - llm_start_pct) * llm_done_count / llm_total)
             task_progress_store.update_progress(
-                task_id, "llm_running", pct, f"llm|{key}|done|{llm_done_count}/{llm_total}"
+                task_id, "llm_running", pct, f"llm|{key}|{llm_done_count}/{llm_total}"
             )
             logger.info(
                 "[task={}] LLM 子任务 {} 完成 ({}/{})",
@@ -781,9 +781,9 @@ def _run_courseware_async(
         except Exception as exc:  # noqa: BLE001
             _step_dequeue("courseware")
             logger.warning("[task={}] 课件异步提取异常：{}", task_id, exc)
-        task_progress_store.update_sub_progress(
-            task_id, "courseware", "failed", 0, "courseware|error"
-        )
+            task_progress_store.update_sub_progress(
+                task_id, "courseware", "failed", 0, "courseware|error"
+            )
     finally:
         db.close()
 
