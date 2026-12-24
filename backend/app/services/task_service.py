@@ -30,7 +30,11 @@ ACTIVE_TASK_STATUSES = (
 )
 
 
-def ensure_parse_ready(course: Course, lecture: Lecture | None = None, user_api_key: str | None = None) -> None:
+def ensure_parse_ready(
+    course: Course,
+    lecture: Lecture | None = None,
+    user_api_key: str | None = None,
+) -> None:
     """建任务前的配置前置校验（docs/10 A4-2）。
 
     缺凭证时立刻返回可读错误，而不是等流水线跑到 ASR/LLM 步骤才失败——

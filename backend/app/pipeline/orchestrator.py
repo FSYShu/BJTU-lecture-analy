@@ -17,9 +17,9 @@ import json
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
@@ -187,7 +187,8 @@ def run_pipeline(task_id: int) -> None:
                 audio_queue_pos = _step_enqueue("audio")
                 if audio_queue_pos > 0:
                     _throttled_status_update(
-                        task_id, "extracting_audio", 2, f"audio|queued|{audio_queue_pos}", _audio_last_sync
+                        task_id, "extracting_audio", 2,
+                        f"audio|queued|{audio_queue_pos}", _audio_last_sync,
                     )
                 with _audio_slots:
                     _step_dequeue("audio")
@@ -657,13 +658,15 @@ def _run_courseware_async(
                     return
             elif not lecture.platform_replay_id:
                 logger.warning(
-                    "[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台回放信息，跳过课件页提取",
+                    "[task={}] COURSEWARE_STREAM_MISSING："
+                    "课件流地址缺失且无平台回放信息，跳过课件页提取",
                     task_id,
                 )
                 return
             elif not platform_c_id:
                 logger.warning(
-                    "[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且课程无平台 cId，跳过课件页提取",
+                    "[task={}] COURSEWARE_STREAM_MISSING："
+                    "课件流地址缺失且课程无平台 cId，跳过课件页提取",
                     task_id,
                 )
                 return
@@ -671,7 +674,8 @@ def _run_courseware_async(
                 user = db.get(User, initiated_by) if initiated_by else None
                 if not user or not user.platform_cookies:
                     logger.warning(
-                        "[task={}] COURSEWARE_STREAM_MISSING：课件流地址缺失且无平台登录凭证，跳过课件页提取",
+                        "[task={}] COURSEWARE_STREAM_MISSING："
+                        "课件流地址缺失且无平台登录凭证，跳过课件页提取",
                         task_id,
                     )
                     return
@@ -691,10 +695,15 @@ def _run_courseware_async(
                             cookies, replay_id, user.ve_user_id, platform_c_id
                         )
                     )
-                    vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
+                    vga_url = (
+                        stream_map.get("vgaStreamHlsUrl")
+                        or stream_map.get("vgaStreamUrl")
+                        or ""
+                    )
                     if not vga_url:
                         logger.warning(
-                            "[task={}] COURSEWARE_STREAM_MISSING：重新获取后仍无 vga 流，跳过课件页提取",
+                            "[task={}] COURSEWARE_STREAM_MISSING："
+                            "重新获取后仍无 vga 流，跳过课件页提取",
                             task_id,
                         )
                         return
@@ -706,7 +715,8 @@ def _run_courseware_async(
                     logger.info("[task={}] vga_stream_url 重新获取成功", task_id)
                 except Exception as exc:
                     logger.warning(
-                        "[task={}] COURSEWARE_STREAM_MISSING：重新获取 vga 流失败，跳过课件页提取：{}",
+                        "[task={}] COURSEWARE_STREAM_MISSING："
+                        "重新获取 vga 流失败，跳过课件页提取：{}",
                         task_id,
                         exc,
                     )
@@ -726,7 +736,9 @@ def _run_courseware_async(
                         task_id, "courseware", "courseware_running", 0, "courseware|frame"
                     )
 
-                    def _on_courseware_progress(phase: str, current: int = 0, total: int = 0, pages: int = 0):
+                    def _on_courseware_progress(
+                        phase: str, current: int = 0, total: int = 0, pages: int = 0,
+                    ):
                         if task_progress_store.is_cancelled(task_id):
                             raise StepError("CANCELLED", "用户取消", step="orchestrator")
                         if phase == "frame":
@@ -750,7 +762,8 @@ def _run_courseware_async(
                             task_id, "courseware", "courseware_running", pct, detail
                         )
 
-                    _courseware_cancel = lambda: _check_cancelled(task_id)
+                    def _courseware_cancel() -> None:
+                        _check_cancelled(task_id)
 
                     pages = courseware.extract_courseware_pages(
                         vga_url,
@@ -1122,7 +1135,10 @@ def _resolve_transcripts(
     resolved_key = api_key or settings.siliconflow_api_key
     asr_queue_pos = _step_enqueue("asr")
     if asr_queue_pos > 0:
-        _throttled_status_update(tid, "asr_running", asr_start_pct, f"asr|queued|{asr_queue_pos}", _asr_last_sync)
+        _throttled_status_update(
+            tid, "asr_running", asr_start_pct,
+            f"asr|queued|{asr_queue_pos}", _asr_last_sync,
+        )
     try:
         with _get_asr_semaphore(resolved_key):
             _step_dequeue("asr")
@@ -1308,13 +1324,21 @@ def run_regeneration(task_id: int, target: str) -> None:
             # 没有字幕时先级联生成字幕（进度区间：音频0-30%，ASR 30-60%，LLM 60-95%）
             db_check = SessionLocal()
             has_transcripts = (
-                db_check.query(Transcript).filter(Transcript.lecture_id == lecture.id).first() is not None
+                db_check.query(Transcript)
+                .filter(Transcript.lecture_id == lecture.id)
+                .first() is not None
             )
             db_check.close()
             if not has_transcripts:
                 logger.info("[task={}] 字幕不存在，先重新生成字幕", task_id)
-                _regenerate_transcript(task, lecture, course, audio_end_pct=30, asr_end_pct=60, api_key=user_api_key)
-                _regenerate_llm_item(task, lecture, course, target, llm_start_pct=60, api_key=user_api_key)
+                _regenerate_transcript(
+                    task, lecture, course,
+                    audio_end_pct=30, asr_end_pct=60, api_key=user_api_key,
+                )
+                _regenerate_llm_item(
+                    task, lecture, course, target,
+                    llm_start_pct=60, api_key=user_api_key,
+                )
             else:
                 _regenerate_llm_item(task, lecture, course, target, api_key=user_api_key)
         elif target == "courseware":
@@ -1647,7 +1671,8 @@ def _regenerate_courseware(
         _update_status_fresh(task_id, "courseware_running", pct, detail)
 
     _update_status_fresh(task_id, "courseware_running", 0, "courseware|frame")
-    _courseware_cancel = lambda: _check_cancelled(task_id)
+    def _courseware_cancel() -> None:
+        _check_cancelled(task_id)
     pages = courseware.extract_courseware_pages(
         vga_url,
         lecture.platform_replay_id,

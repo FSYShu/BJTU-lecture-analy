@@ -48,7 +48,8 @@ def get_client(pool: str = "llm") -> httpx.Client:
             client = _build(config, pool)
             _clients[pool] = client
             logger.info(
-                "[http] 创建 {} 专用 httpx 客户端：max_connections={} max_keepalive={} keepalive_expiry={}s",
+                "[http] 创建 {} 专用 httpx 客户端："
+                "max_connections={} max_keepalive={} keepalive_expiry={}s",
                 pool,
                 config["max_connections"],
                 config["max_keepalive"],

@@ -120,10 +120,13 @@ def _abortable_post(
     thread = threading.Thread(target=_do_post, daemon=True, name="llm-post")
     thread.start()
 
-    while not done.is_set():
-        if cancel_check:
-            cancel_check()
-        done.wait(timeout=0.2)
+    try:
+        while not done.is_set():
+            if cancel_check:
+                cancel_check()
+            done.wait(timeout=0.2)
+    except StepError:
+        raise
 
     if error_box:
         raise error_box[0]
@@ -329,7 +332,12 @@ def _line_timestamp(line: str) -> float | None:
 # --------------------------------------------------------------------------- #
 # 重点时间点（FR-04）
 # --------------------------------------------------------------------------- #
-def extract_keypoints(transcript_text: str, course_title: str, api_key: str | None = None, cancel_check: Callable[[], None] | None = None) -> list[dict]:
+def extract_keypoints(
+    transcript_text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> list[dict]:
     """转写 → 重点时间点 ``[{title, category, summary, timestamp_sec}]``。
 
     长转写分段后**并行**抽取（分段之间无依赖），再按块序号顺序合并去重，
@@ -339,7 +347,12 @@ def extract_keypoints(transcript_text: str, course_title: str, api_key: str | No
     total = len(chunks)
 
     def _extract(index: int, chunk: str) -> list[dict]:
-        payload = _chat_json(_keypoint_prompt(chunk, course_title, index + 1, total), api_key=api_key, sub_task="keypoints", cancel_check=cancel_check)
+        payload = _chat_json(
+            _keypoint_prompt(chunk, course_title, index + 1, total),
+            api_key=api_key,
+            sub_task="keypoints",
+            cancel_check=cancel_check,
+        )
         items = _normalize_keypoints(payload.get("keypoints"))
         if total > 1:
             logger.info("[llm] 重点分段 {}/{} 完成：{} 条", index + 1, total, len(items))
@@ -496,7 +509,12 @@ def _similar_title(left: str, right: str) -> bool:
 # --------------------------------------------------------------------------- #
 # 分层总结（FR-05）
 # --------------------------------------------------------------------------- #
-def generate_summary(transcript_text: str, course_title: str, api_key: str | None = None, cancel_check: Callable[[], None] | None = None) -> dict:
+def generate_summary(
+    transcript_text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
     """转写 → 分层总结 ``{overview, chapter_points, key_details, review_hints}``。
 
     长转写：分段**并行**提炼要点（map）→ 单次调用汇总成完整总结（reduce）。
@@ -504,13 +522,23 @@ def generate_summary(transcript_text: str, course_title: str, api_key: str | Non
     """
     chunks = _split_chunks(transcript_text)
     if len(chunks) == 1:
-        payload = _chat_json(_summary_prompt(chunks[0], course_title), api_key=api_key, sub_task="summary", cancel_check=cancel_check)
+        payload = _chat_json(
+            _summary_prompt(chunks[0], course_title),
+            api_key=api_key,
+            sub_task="summary",
+            cancel_check=cancel_check,
+        )
         return _normalize_summary(payload)
 
     total = len(chunks)
 
     def _map(index: int, chunk: str) -> list[str]:
-        payload = _chat_json(_chunk_notes_prompt(chunk, course_title, index + 1, total), api_key=api_key, sub_task="summary", cancel_check=cancel_check)
+        payload = _chat_json(
+            _chunk_notes_prompt(chunk, course_title, index + 1, total),
+            api_key=api_key,
+            sub_task="summary",
+            cancel_check=cancel_check,
+        )
         notes = [_clean_str(n) for n in payload.get("notes", []) if _clean_str(n)]
         logger.info("[llm] 总结分段 {}/{} 完成：{} 条要点", index + 1, total, len(notes))
         return notes
@@ -529,7 +557,12 @@ def generate_summary(transcript_text: str, course_title: str, api_key: str | Non
         logger.warning("[llm] 所有分段均未提炼出要点，返回空总结")
         return _normalize_summary(None)
 
-    reduced = _chat_json(_summary_reduce_prompt(notes, course_title), api_key=api_key, sub_task="summary", cancel_check=cancel_check)
+    reduced = _chat_json(
+        _summary_reduce_prompt(notes, course_title),
+        api_key=api_key,
+        sub_task="summary",
+        cancel_check=cancel_check,
+    )
     return _normalize_summary(reduced)
 
 
@@ -671,7 +704,12 @@ def _normalize_summary(raw: Any) -> dict:
 # --------------------------------------------------------------------------- #
 # 两级思维导图（FR-06）
 # --------------------------------------------------------------------------- #
-def generate_mindmap(transcript_text: str, course_title: str, api_key: str | None = None, cancel_check: Callable[[], None] | None = None) -> dict:
+def generate_mindmap(
+    transcript_text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
     """转写 → 两级思维导图 ``{root_topic, nodes}``。
 
     长转写：分段**并行**抽取带时间戳的重点（map）→ 去重取前 60 条 →
@@ -680,13 +718,23 @@ def generate_mindmap(transcript_text: str, course_title: str, api_key: str | Non
     """
     chunks = _split_chunks(transcript_text)
     if len(chunks) == 1:
-        payload = _chat_json(_mindmap_prompt(chunks[0], course_title), api_key=api_key, sub_task="mindmap", cancel_check=cancel_check)
+        payload = _chat_json(
+            _mindmap_prompt(chunks[0], course_title),
+            api_key=api_key,
+            sub_task="mindmap",
+            cancel_check=cancel_check,
+        )
         return _normalize_mindmap(payload, course_title)
 
     total = len(chunks)
 
     def _map(index: int, chunk: str) -> list[dict]:
-        payload = _chat_json(_keypoint_prompt(chunk, course_title, index + 1, total), api_key=api_key, sub_task="mindmap", cancel_check=cancel_check)
+        payload = _chat_json(
+            _keypoint_prompt(chunk, course_title, index + 1, total),
+            api_key=api_key,
+            sub_task="mindmap",
+            cancel_check=cancel_check,
+        )
         items = _normalize_keypoints(payload.get("keypoints"))
         logger.info("[llm] 导图分段 {}/{} 完成：{} 条关键点", index + 1, total, len(items))
         return items
@@ -703,7 +751,12 @@ def generate_mindmap(transcript_text: str, course_title: str, api_key: str | Non
     merged = _dedupe_keypoints(collected)[:60]
     if not merged:
         return {"root_topic": course_title, "nodes": []}
-    reduced = _chat_json(_mindmap_reduce_prompt(merged, course_title), api_key=api_key, sub_task="mindmap", cancel_check=cancel_check)
+    reduced = _chat_json(
+        _mindmap_reduce_prompt(merged, course_title),
+        api_key=api_key,
+        sub_task="mindmap",
+        cancel_check=cancel_check,
+    )
     return _normalize_mindmap(reduced, course_title)
 
 

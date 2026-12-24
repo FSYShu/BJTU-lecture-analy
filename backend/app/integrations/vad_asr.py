@@ -239,7 +239,9 @@ def _parallel_transcribe(
     def _cut_and_transcribe(idx: int, start: float, end: float) -> tuple[int, str]:
         chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
         _cut_segment(audio_path, chunk_path, start, end)
-        text = siliconflow_asr.transcribe_chunk(chunk_path, api_key=api_key, cancel_check=cancel_check)
+        text = siliconflow_asr.transcribe_chunk(
+            chunk_path, api_key=api_key, cancel_check=cancel_check
+        )
         return idx, text
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -272,7 +274,9 @@ def _parallel_transcribe(
         try:
             chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
             _cut_segment(audio_path, chunk_path, start, end, task_id=task_id)
-            text = siliconflow_asr.transcribe_chunk(chunk_path, api_key=api_key, cancel_check=cancel_check)
+            text = siliconflow_asr.transcribe_chunk(
+                chunk_path, api_key=api_key, cancel_check=cancel_check
+            )
             results[idx] = text
         except Exception as exc:  # noqa: BLE001
             logger.error("[asr] 片段 {} 重试仍失败，跳过：{}", idx + 1, exc)

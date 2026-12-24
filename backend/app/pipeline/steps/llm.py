@@ -44,8 +44,15 @@ def format_transcript(transcripts: list[dict]) -> str:
     exceptions=(TimeoutError, RuntimeError),
     step_name="llm-keypoints",
 )
-def _extract_keypoints(text: str, course_title: str, api_key: str | None = None, cancel_check: Callable[[], None] | None = None) -> list[dict]:
-    return siliconflow_llm.extract_keypoints(text, course_title, api_key=api_key, cancel_check=cancel_check)
+def _extract_keypoints(
+    text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> list[dict]:
+    return siliconflow_llm.extract_keypoints(
+        text, course_title, api_key=api_key, cancel_check=cancel_check
+    )
 
 
 @with_retry(
@@ -53,8 +60,15 @@ def _extract_keypoints(text: str, course_title: str, api_key: str | None = None,
     exceptions=(TimeoutError, RuntimeError),
     step_name="llm-summary",
 )
-def _generate_summary(text: str, course_title: str, api_key: str | None = None, cancel_check: Callable[[], None] | None = None) -> dict:
-    return siliconflow_llm.generate_summary(text, course_title, api_key=api_key, cancel_check=cancel_check)
+def _generate_summary(
+    text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
+    return siliconflow_llm.generate_summary(
+        text, course_title, api_key=api_key, cancel_check=cancel_check
+    )
 
 
 @with_retry(
@@ -62,8 +76,15 @@ def _generate_summary(text: str, course_title: str, api_key: str | None = None, 
     exceptions=(TimeoutError, RuntimeError),
     step_name="llm-mindmap",
 )
-def _generate_mindmap(text: str, course_title: str, api_key: str | None = None, cancel_check: Callable[[], None] | None = None) -> dict:
-    return siliconflow_llm.generate_mindmap(text, course_title, api_key=api_key, cancel_check=cancel_check)
+def _generate_mindmap(
+    text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
+    return siliconflow_llm.generate_mindmap(
+        text, course_title, api_key=api_key, cancel_check=cancel_check
+    )
 
 
 def run_llm(
