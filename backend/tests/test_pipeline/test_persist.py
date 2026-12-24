@@ -58,7 +58,7 @@ def test_save_results_writes_all_tables(db_session):
     assert len(saved_keypoints) == 1
     assert saved_keypoints[0].category == "concept"          # 非法枚举归为 concept
     assert saved_keypoints[0].timestamp_sec == 3.0
-    assert saved_keypoints[0].source_model == settings.siliconflow_model
+    assert saved_keypoints[0].source_model == settings.siliconflow_llm_model
     assert json.loads(saved_keypoints[0].source_transcript_ids) == [rows[1].id]
 
     assert db_session.query(Summary).count() == 1

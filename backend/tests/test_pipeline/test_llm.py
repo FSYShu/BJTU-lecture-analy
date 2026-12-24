@@ -35,7 +35,7 @@ def test_chat_json_repairs_once(monkeypatch):
     outputs = iter(["不是 JSON", json.dumps({"keypoints": []})])
     prompts: list[str] = []
 
-    def fake_chat(prompt: str) -> str:
+    def fake_chat(prompt: str, api_key: str | None = None, sub_task: str = "default", cancel_check=None) -> str:
         prompts.append(prompt)
         return next(outputs)
 
@@ -108,7 +108,7 @@ def test_normalize_summary_with_none_returns_empty_structure():
 # 长文本分段
 # --------------------------------------------------------------------------- #
 def test_split_chunks_respects_limit(monkeypatch):
-    monkeypatch.setattr(settings, "siliconflow_max_input_chars", 1000)
+    monkeypatch.setattr(settings, "siliconflow_llm_max_input_chars", 1000)
     text = "\n".join(f"[{i}.0] 这是第 {i} 行课程内容，用于触发分段逻辑。" for i in range(100))
     chunks = siliconflow_llm._split_chunks(text)
     assert len(chunks) > 1
@@ -130,11 +130,11 @@ def test_split_chunks_respects_limit(monkeypatch):
 
 def test_extract_keypoints_merges_duplicates_across_chunks(monkeypatch):
     # _split_chunks 对阈值设了 1000 的下限，这里按真实下限构造足够长的转写
-    monkeypatch.setattr(settings, "siliconflow_max_input_chars", 1000)
+    monkeypatch.setattr(settings, "siliconflow_llm_max_input_chars", 1000)
     text = "\n".join(f"[{i * 10}.0] 第 {i} 句课程内容，用于触发分段。" for i in range(60))
     calls: list[str] = []
 
-    def fake_chat(prompt: str) -> str:
+    def fake_chat(prompt: str, api_key: str | None = None, sub_task: str = "default", cancel_check=None) -> str:
         # 分段是并行调用的，返回值不能依赖调用顺序：按提示内容判断是不是第一段
         calls.append(prompt)
         timestamp = 10.0 if "[0.0] 第 0 句" in prompt else 500.0
@@ -171,15 +171,15 @@ def test_link_source_transcripts_matches_window_or_nearest():
 
 
 def test_run_llm_partial_failure_keeps_successes(monkeypatch):
-    monkeypatch.setattr(llm_step, "_extract_keypoints", lambda text, title: [
+    monkeypatch.setattr(llm_step, "_extract_keypoints", lambda text, title, api_key=None, cancel_check=None: [
         {"title": "定义", "category": "concept", "summary": "", "timestamp_sec": 5.0},
     ])
 
-    def boom(text, title):
+    def boom(text, title, api_key=None, cancel_check=None):
         raise RuntimeError("summary failed")
 
     monkeypatch.setattr(llm_step, "_generate_summary", boom)
-    monkeypatch.setattr(llm_step, "_generate_mindmap", lambda text, title: {
+    monkeypatch.setattr(llm_step, "_generate_mindmap", lambda text, title, api_key=None, cancel_check=None: {
         "root_topic": "主题",
         "nodes": [{"module": "M", "knowledge_points": [{"name": "定义", "timestamp_sec": 5.0}]}],
     })
@@ -194,7 +194,7 @@ def test_run_llm_partial_failure_keeps_successes(monkeypatch):
 
 
 def test_run_llm_all_failed_raises_step_error(monkeypatch):
-    def boom(text, title):
+    def boom(text, title, api_key=None, cancel_check=None):
         raise RuntimeError("模型不可用")
 
     monkeypatch.setattr(llm_step, "_extract_keypoints", boom)

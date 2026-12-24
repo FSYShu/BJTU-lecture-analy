@@ -89,6 +89,7 @@ def list_active_tasks(
             course_title=course_title,
             teach_time_str=teach_time_str,
             queue_position=queued_index.get(task.id) if task.status == "queued" else None,
+            sub_progress=(task_progress_store.get_snapshot(task.id) or {}).get("sub_progress"),
         )
         for task, course_title, teach_time_str in rows
     ]
@@ -97,7 +98,7 @@ def list_active_tasks(
 @router.get("/{task_id}", response_model=TaskOut)
 def get_task(
     task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-) -> ParseTask:
+) -> TaskOut:
     task = db.get(ParseTask, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
@@ -105,7 +106,19 @@ def get_task(
         accessible = course_service.get_accessible_course(db, user, task.course_id)
         if not accessible:
             raise HTTPException(404, "任务不存在")
-    return task
+    snap = task_progress_store.get_snapshot(task_id)
+    return TaskOut(
+        id=task.id,
+        course_id=task.course_id,
+        lecture_id=task.lecture_id,
+        status=task.status,
+        progress=task.progress,
+        current_step=task.current_step,
+        error_code=task.error_code,
+        error_message=task.error_message,
+        retry_count=task.retry_count,
+        sub_progress=snap.get("sub_progress") if snap else None,
+    )
 
 
 @router.get("/{task_id}/stream")
@@ -139,7 +152,7 @@ def retry_task(
     if course is None:
         raise HTTPException(404, "任务对应的课程不存在")
     lecture = db.get(Lecture, original.lecture_id) if original.lecture_id else None
-    task_service.ensure_parse_ready(course, lecture)
+    task_service.ensure_parse_ready(course, lecture, user_api_key=user.siliconflow_api_key)
     task = task_service.retry_task(db, task_id, user.user_id)
     import threading
 

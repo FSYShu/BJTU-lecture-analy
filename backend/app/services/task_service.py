@@ -30,7 +30,7 @@ ACTIVE_TASK_STATUSES = (
 )
 
 
-def ensure_parse_ready(course: Course, lecture: Lecture | None = None) -> None:
+def ensure_parse_ready(course: Course, lecture: Lecture | None = None, user_api_key: str | None = None) -> None:
     """建任务前的配置前置校验（docs/10 A4-2）。
 
     缺凭证时立刻返回可读错误，而不是等流水线跑到 ASR/LLM 步骤才失败——
@@ -40,7 +40,9 @@ def ensure_parse_ready(course: Course, lecture: Lecture | None = None) -> None:
 
 
     missing: list[str] = []
-    if not settings.siliconflow_api_key:
+    has_global = bool(settings.siliconflow_api_key)
+    has_user = bool(user_api_key)
+    if not (has_global or has_user):
         missing.append("SILICONFLOW_API_KEY（ASR 与 LLM 共用）")
     if course.source == "platform":
         if not settings.platform_base_url:
@@ -123,6 +125,20 @@ def retry_task(db: Session, failed_task_id: int, user_id: str) -> ParseTask:
     task = db.get(ParseTask, failed_task_id)
     if not task or task.status != "failed":
         raise AppError("TASK_NOT_RETRYABLE", "仅失败任务可重试", 422)
+
+    # 清除已有的课件页，以便重试时课件步骤能重新执行
+    # （_start_courseware_thread 检查 existing_pages > 0 会跳过课件提取）
+    if task.lecture_id:
+        deleted = (
+            db.query(CoursewarePage)
+            .filter(CoursewarePage.lecture_id == task.lecture_id)
+            .delete(synchronize_session=False)
+        )
+        if deleted:
+            logger.info(
+                "[retry] 清除课件页 {} 条（lecture_id={}）", deleted, task.lecture_id
+            )
+
     task.status = "queued"
     task.progress = 0
     task.current_step = None

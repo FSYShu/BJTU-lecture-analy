@@ -94,7 +94,16 @@ async def task_events(
                 silent_for = 0.0
 
         if snapshot.get("status") in TERMINAL_STATUSES:
-            return
+            # 主任务已完成，但课件子任务可能仍在后台运行
+            # 只有当所有子任务也完成时才关闭 SSE 连接
+            sub = snapshot.get("sub_progress") or {}
+            has_active_sub = any(
+                v.get("status") == "courseware_running"
+                for v in sub.values()
+                if isinstance(v, dict)
+            )
+            if not has_active_sub:
+                return
 
         if time.monotonic() - started > max_seconds:
             logger.info("[sse] 任务 {} 推送超过 {}s，主动关闭连接", task_id, max_seconds)

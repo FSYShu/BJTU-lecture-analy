@@ -24,6 +24,39 @@ cd "$WORK_DIR"
 echo "  → 拉取最新代码..."
 git pull origin main --ff-only
 
+# ---- 同步 .env.example → .env（保留敏感值）----
+echo ""
+echo "[0/6] 同步 .env 配置..."
+ENV_FILE=".env"
+ENV_EXAMPLE=".env.example"
+if [ -f "$ENV_FILE" ]; then
+  # 提取需要保留的敏感值
+  PRESERVED_KEYS="SECRET_KEY SILICONFLOW_API_KEY OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET"
+  TEMP_PRESERVE=$(mktemp)
+  for key in $PRESERVED_KEYS; do
+    old_val=$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2-)
+    if [ -n "$old_val" ]; then
+      echo "${key}=${old_val}" >> "$TEMP_PRESERVE"
+    fi
+  done
+  # 用新模板覆盖，再写回保留值
+  cp "$ENV_EXAMPLE" "$ENV_FILE"
+  while IFS='=' read -r key val; do
+    [ -z "$key" ] && continue
+    # 替换 .env 中对应行（保留敏感值，覆盖模板占位符）
+    if grep -q "^${key}=" "$ENV_FILE"; then
+      sed -i "s|^${key}=.*|${key}=${val}|" "$ENV_FILE"
+    else
+      echo "${key}=${val}" >> "$ENV_FILE"
+    fi
+  done < "$TEMP_PRESERVE"
+  rm -f "$TEMP_PRESERVE"
+  echo "  ✓ .env 已从模板更新，敏感值已保留"
+else
+  cp "$ENV_EXAMPLE" "$ENV_FILE"
+  echo "  ✓ .env 不存在，已从模板创建（请填写 API Key 等敏感值）"
+fi
+
 echo "============================================================"
 echo "  交大课录智析 · 部署开始  $(date '+%Y-%m-%d %H:%M:%S')"
 echo "  工作目录: $WORK_DIR"

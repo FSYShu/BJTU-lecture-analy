@@ -8,7 +8,7 @@ import CourseSidebar from '@/components/CourseSidebar';
 import { useAuthStore } from '@/store/auth';
 import { useCourseListStore } from '@/store/courseListData';
 import { useCourseCacheStore, loadCurrentSec } from '@/store/courseCache';
-import { toast } from '@/store/toast';
+
 
 
 function todayStr(): string {
@@ -97,7 +97,7 @@ export default function CourseList() {
         })
         .catch(() => {
           // 同步失败时仍尝试从 DB 加载已有数据
-          toast.error('同步课程失败');
+
           load();
         })
         .finally(() => {

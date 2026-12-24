@@ -70,7 +70,7 @@ def test_transcribe_chunk_returns_text(monkeypatch, flac_file):
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
         "app.integrations.http_pool.get_client",
-        lambda: _mock_client(httpx.Response(200, json={"text": "你好世界。"})),
+        lambda *args, **kwargs: _mock_client(httpx.Response(200, json={"text": "你好世界。"})),
     )
     result = siliconflow_asr.transcribe_chunk(flac_file)
     assert result == "你好世界。"
@@ -81,7 +81,7 @@ def test_transcribe_chunk_falls_back_to_segments(monkeypatch, flac_file):
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
         "app.integrations.http_pool.get_client",
-        lambda: _mock_client(httpx.Response(200, json={
+        lambda *args, **kwargs: _mock_client(httpx.Response(200, json={
             "segments": [
                 {"start": 0.0, "end": 2.0, "text": "开场。"},
                 {"start": 2.0, "end": 4.5, "text": "定义。"},
@@ -97,7 +97,7 @@ def test_transcribe_chunk_empty_response(monkeypatch, flac_file):
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
         "app.integrations.http_pool.get_client",
-        lambda: _mock_client(httpx.Response(200, json={})),
+        lambda *args, **kwargs: _mock_client(httpx.Response(200, json={})),
     )
     result = siliconflow_asr.transcribe_chunk(flac_file)
     assert result == ""
@@ -108,7 +108,7 @@ def test_transcribe_chunk_raises_on_http_error(monkeypatch, flac_file):
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
         "app.integrations.http_pool.get_client",
-        lambda: _mock_client(httpx.Response(500, json={"error": "server error"})),
+        lambda *args, **kwargs: _mock_client(httpx.Response(500, json={"error": "server error"})),
     )
     with pytest.raises(httpx.HTTPStatusError):
         siliconflow_asr.transcribe_chunk(flac_file)
@@ -124,6 +124,6 @@ def test_transcribe_chunk_sends_bearer_token(monkeypatch, flac_file):
         return httpx.Response(200, json={"text": "测试。"})
 
     client = httpx.Client(transport=httpx.MockTransport(transport_handler))
-    monkeypatch.setattr("app.integrations.http_pool.get_client", lambda: client)
+    monkeypatch.setattr("app.integrations.http_pool.get_client", lambda *args, **kwargs: client)
     siliconflow_asr.transcribe_chunk(flac_file)
     assert captured_headers.get("authorization") == "Bearer my-secret-key"

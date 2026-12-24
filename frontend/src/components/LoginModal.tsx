@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { client } from '@/api/client';
+import { syncCourses } from '@/api/courses';
 import { useAuthStore } from '@/store/auth';
 import { useLoginModalStore } from '@/store/loginModal';
+import { useCourseListStore } from '@/store/courseListData';
 import { toast } from '@/store/toast';
 import type { User } from '@/types';
 
@@ -38,6 +40,15 @@ export default function LoginModal() {
       useLoginModalStore.getState().hide();
       setPassword('');
       setUsername('');
+      // 触发课程平台同步（非主页登录时 CourseList 未挂载，需在此主动同步）
+      syncCourses()
+        .then(() => {
+          sessionStorage.setItem('coursesSynced', '1');
+          useCourseListStore.getState().refresh();
+        })
+        .catch(() => {
+          useCourseListStore.getState().load();
+        });
     } catch (e: any) {
       const status = e.response?.status;
       const msg = e.response?.data?.message || e.response?.data?.detail;
