@@ -798,6 +798,7 @@ def _run_courseware_async(
                 task_id, "courseware", "failed", 0, "courseware|error"
             )
     finally:
+        task_progress_store.clear_sub_progress(task_id, "courseware")
         db.close()
 
 

@@ -119,7 +119,7 @@ export default function CourseDetail() {
       setMindmap(overview.mindmap);
       setTranscripts(transcriptList);
       setCoursewarePages(coursewareList);
-      console.log('[refreshAll] ok:', { kp: overview.keypoints.length, sm: !!overview.summary, mm: !!overview.mindmap, tr: transcriptList.length, cw: coursewareList.length });
+
       return overview;
     } catch (e) {
       console.warn('[refreshAll] failed:', e);
@@ -139,7 +139,7 @@ export default function CourseDetail() {
       setKeypoints(overview.keypoints);
       setSummary(overview.summary);
       setMindmap(overview.mindmap);
-      console.log('[refreshOverview] ok:', { kp: overview.keypoints.length, sm: !!overview.summary, mm: !!overview.mindmap });
+
     } catch (e) {
       console.warn('[refreshOverview] failed:', e);
     }
@@ -165,15 +165,13 @@ export default function CourseDetail() {
 
     setParseStarting(true);
     try {
-      console.log('[startParse] 调用 parseReplay:', { courseKey, replayId: r.id, force, lecture_id: r.lecture_id });
       const res: Task = await parseReplay(courseKey, r.id, force);
-      console.log('[startParse] parseReplay 返回:', { status: res.status, lecture_id: res.lecture_id, id: res.id });
       setTask(enrichTask(res));
       lastStepRef.current = res.current_step ?? null;
       setActiveTaskId(res.id);
       // 后端复用了已有任务（succeeded/failed），刷新解析结果以展示已有数据
       if (!ACTIVE_STATUSES.has(res.status) && res.lecture_id) {
-        console.log('[startParse] 非活跃状态，刷新解析结果:', res.lecture_id);
+
         refreshAll(res.lecture_id);
       }
     } catch (err: any) {
@@ -219,14 +217,14 @@ export default function CourseDetail() {
 
   /** 入队解析：直接调后端，后端管理排队（返回 queued 状态）。 */
   const enqueueParse = (r: Replay, force = false) => {
-    console.log('[enqueueParse] 入口:', { force, lecture_id: r.lecture_id, replay_id: r.id });
+
     if (!force) {
       const lid = r.lecture_id;
       if (lid) {
         const activeMatch = useTaskStore.getState().activeTasks.find(
           (t) => t.lecture_id === lid && ACTIVE_STATUSES.has(t.status),
         );
-        console.log('[enqueueParse] activeMatch:', activeMatch);
+
         if (activeMatch) {
           setTask(enrichTask(activeMatch));
           lastStepRef.current = activeMatch.current_step ?? null;
@@ -249,7 +247,7 @@ export default function CourseDetail() {
       if (t.current_step !== lastStepRef.current) {
         const prevStep = lastStepRef.current;
         lastStepRef.current = t.current_step ?? null;
-        console.log('[onTask] step change:', { prev: prevStep, cur: t.current_step, lecture_id: t.lecture_id, activeLectureId });
+
         if (t.lecture_id && t.lecture_id === activeLectureId) {
           const isLlm = t.current_step?.startsWith('llm');
           const wasLlm = prevStep?.startsWith('llm');
@@ -284,7 +282,7 @@ export default function CourseDetail() {
       }
     },
     onTerminal: (t) => {
-      console.log('[onTerminal] task:', { id: t.id, status: t.status, lecture_id: t.lecture_id, activeLectureId });
+
       setActiveTaskId(null);
       setRegeneratingTarget(null);
       if (t.lecture_id && t.lecture_id === activeLectureId) {
@@ -741,21 +739,10 @@ export default function CourseDetail() {
               ) : (
                 <button
                   onClick={() => {
-                    console.log('[解析按钮] 点击:', {
-                      isCurrentReplayParsing,
-                      selectedReplayId,
-                      hasSomeResult,
-                      allParsed,
-                      parseStarting,
-                      currentTask: useTaskStore.getState().task,
-                      selectedReplay,
-                      activeTasks: useTaskStore.getState().activeTasks,
-                    });
                     if (isCurrentReplayParsing) {
                       handleCancelParse();
                     } else {
                       const r = replays.find((rp) => rp.id === selectedReplayId);
-                      console.log('[解析按钮] 找到 replay:', r);
                       if (r) enqueueParse(r);
                     }
                   }}
