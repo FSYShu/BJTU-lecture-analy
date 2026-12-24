@@ -52,6 +52,23 @@ async def lifespan(app: FastAPI):
             if stale:
                 db.commit()
             logger.info("[app] 清理 {} 个未完成的解析任务", len(stale))
+
+            # 恢复 queued 状态的任务到内存队列（持久化队列恢复）
+            queued = db.query(ParseTask).filter(ParseTask.status == "queued").all()
+            if queued:
+                from app.workers.parse_worker import run as worker_run
+                import threading
+
+                for t in queued:
+                    regenerate = t.current_step if t.current_step == "regenerate" else None
+                    threading.Thread(
+                        target=worker_run,
+                        args=(t.id,),
+                        kwargs={"regenerate_target": regenerate} if regenerate else {},
+                        daemon=True,
+                        name=f"recover-task-{t.id}",
+                    ).start()
+                logger.info("[app] 恢复 {} 个排队任务到内存队列", len(queued))
         finally:
             db.close()
 

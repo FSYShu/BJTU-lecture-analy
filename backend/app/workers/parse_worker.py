@@ -1,7 +1,7 @@
 """BackgroundTasks 入口：执行整条流水线，单任务独立 try/except 失败隔离。
 
-``TASK_MAX_CONCURRENT`` 限制并发解析任务数：超出上限的任务在这里排队等待
-（docs/06:24「超出排队」、docs/01:1016 IP 并发限流）。
+各耗时步骤（音频提取/ASR/LLM/课件）有独立的步骤级信号量，任务在步骤级别排队而非整体阻塞：
+一个任务完成某步骤后立即释放该步骤的信号量，排队中的任务可以马上开始该步骤。
 """
 
 from __future__ import annotations
@@ -10,32 +10,26 @@ import threading
 
 from loguru import logger
 
-from app.config import settings
 from app.pipeline.orchestrator import run_pipeline, run_regeneration
 
-# BackgroundTasks 在线程池中执行，用信号量实现进程内并发上限 + 排队
-_task_slots = threading.BoundedSemaphore(max(1, settings.task_max_concurrent))
 _running = 0
 _running_lock = threading.Lock()
 
 
 def run(task_id: int, regenerate_target: str | None = None) -> None:
-    logger.info(
-        "[worker] 解析任务 {} 进入队列（并发上限 {}）", task_id, settings.task_max_concurrent
-    )
-    with _task_slots:
-        # 排队期间被取消的任务不应再启动：直接跳过，避免取消后仍输出解析日志
-        if _already_cancelled(task_id):
-            logger.info("[worker] 解析任务 task_id={} 已取消，跳过执行", task_id)
-            return
-        _mark_started(task_id)
-        try:
-            if regenerate_target:
-                run_regeneration(task_id, regenerate_target)
-            else:
-                run_pipeline(task_id)
-        finally:
-            _mark_finished(task_id)
+    logger.info("[worker] 解析任务 {} 进入流水线（步骤级排队）", task_id)
+    # 排队期间被取消的任务不应再启动：直接跳过，避免取消后仍输出解析日志
+    if _already_cancelled(task_id):
+        logger.info("[worker] 解析任务 task_id={} 已取消，跳过执行", task_id)
+        return
+    _mark_started(task_id)
+    try:
+        if regenerate_target:
+            run_regeneration(task_id, regenerate_target)
+        else:
+            run_pipeline(task_id)
+    finally:
+        _mark_finished(task_id)
 
 
 def _already_cancelled(task_id: int) -> bool:

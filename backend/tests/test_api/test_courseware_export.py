@@ -19,10 +19,11 @@ from app.services.courseware_export_service import (
 
 
 def _create_test_image(path: Path, size=(800, 600), color="white"):
-    """创建测试用 PNG 图片。"""
+    """创建测试用图片，格式根据后缀自动判断。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     img = Image.new("RGB", size, color)
-    img.save(str(path), format="PNG")
+    fmt = "JPEG" if path.suffix.lower() in (".jpg", ".jpeg") else "PNG"
+    img.save(str(path), format=fmt)
     img.close()
 
 

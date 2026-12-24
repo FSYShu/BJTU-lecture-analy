@@ -82,7 +82,7 @@ export default function UploadVideoModal() {
       {open && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm"
-          onClick={handleClose}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) handleClose(); }}
         >
           <div
             className="bg-gray-25 dark:bg-gray-800 rounded-2xl shadow-xl p-6 max-w-md w-full mx-4"

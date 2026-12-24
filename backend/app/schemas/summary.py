@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class SummaryOut(BaseModel):
@@ -15,5 +15,4 @@ class SummaryOut(BaseModel):
     source_model: str | None = None
     generated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

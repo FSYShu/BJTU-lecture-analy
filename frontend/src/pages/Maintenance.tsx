@@ -1,32 +1,41 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+
+const RETRY_INTERVAL = 5; // 自动重试间隔（秒）
 
 export default function MaintenancePage() {
   const navigate = useNavigate();
-  const [retrying, setRetrying] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
 
   const checkHealth = async () => {
-    setRetrying(true);
+    setChecking(true);
     try {
       const res = await fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) });
       if (res.ok) {
-        navigate('/', { replace: true });
-      } else {
-        setCountdown(10);
+        navigateRef.current('/', { replace: true });
+        return;
       }
     } catch {
-      setCountdown(10);
+      // 仍然不可达，继续等待
     } finally {
-      setRetrying(false);
+      setChecking(false);
+      setCountdown(RETRY_INTERVAL);
     }
   };
 
+  // 倒计时：每秒递减，到 0 时自动触发健康检查
   useEffect(() => {
-    if (countdown <= 0) return;
+    if (checking) return;
+    if (countdown <= 0) {
+      checkHealth();
+      return;
+    }
     const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
     return () => clearTimeout(timer);
-  }, [countdown]);
+  }, [countdown, checking]);
 
   return (
     <div className="h-screen flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
@@ -38,27 +47,17 @@ export default function MaintenancePage() {
         </div>
 
         <div className="space-y-2">
-          <h1 className="text-2xl font-bold">服务器维护中</h1>
+          <h1 className="text-2xl font-bold">服务暂时不可用</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            服务暂时不可用，可能正在维护或重启中。请稍后重试。
+            服务器可能正在维护或偶发连接失败。
           </p>
         </div>
 
-        <button
-          onClick={checkHealth}
-          disabled={retrying || countdown > 0}
-          className={`px-6 py-2.5 rounded-lg font-medium transition-colors ${
-            retrying || countdown > 0
-              ? 'bg-gray-200 dark:bg-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed'
-              : 'bg-primary-600 text-white hover:bg-primary-700'
-          }`}
-        >
-          {retrying
-            ? '正在检查...'
-            : countdown > 0
-              ? `${countdown}s 后可重试`
-              : '重试连接'}
-        </button>
+        <div className="text-sm text-gray-400 dark:text-gray-500">
+          {checking
+            ? '正在检查连接...'
+            : `${countdown}s 后自动重试连接`}
+        </div>
       </div>
     </div>
   );

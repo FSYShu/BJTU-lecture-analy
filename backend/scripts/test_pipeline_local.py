@@ -36,19 +36,19 @@ def step(msg: str) -> None:
     logger.info("[test] ▶ {}", msg)
 
 
-@with_retry(max_attempts=settings.siliconflow_max_retry, step_name="test-keypoints")
+@with_retry(max_attempts=settings.siliconflow_llm_max_retry, step_name="test-keypoints")
 def _llm_keypoints(text: str, course_title: str) -> list[dict]:
     from app.integrations import siliconflow_llm
     return siliconflow_llm.extract_keypoints(text, course_title)
 
 
-@with_retry(max_attempts=settings.siliconflow_max_retry, step_name="test-summary")
+@with_retry(max_attempts=settings.siliconflow_llm_max_retry, step_name="test-summary")
 def _llm_summary(text: str, course_title: str) -> dict:
     from app.integrations import siliconflow_llm
     return siliconflow_llm.generate_summary(text, course_title)
 
 
-@with_retry(max_attempts=settings.siliconflow_max_retry, step_name="test-mindmap")
+@with_retry(max_attempts=settings.siliconflow_llm_max_retry, step_name="test-mindmap")
 def _llm_mindmap(text: str, course_title: str) -> dict:
     from app.integrations import siliconflow_llm
     return siliconflow_llm.generate_mindmap(text, course_title)

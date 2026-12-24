@@ -53,21 +53,21 @@ class Settings(BaseSettings):
     siliconflow_asr_model: str  # 硅基流动 ASR 模型名
     siliconflow_asr_timeout: int  # 单片段 API 超时（秒）
     siliconflow_asr_workers: int  # 并行上传片段数
-    siliconflow_asr_min_interval: float  # 请求最小间隔（秒），平滑请求速率防止 429
+    siliconflow_asr_max_concurrency: int  # ASR 按 api_key 隔离的并发上限
     siliconflow_asr_max_retry: int  # 429 限流时指数退避重试次数
+    siliconflow_asr_min_interval: float  # 请求最小间隔（秒），平滑请求速率防止 429
 
     # LLM（A2）：重点 / 分层总结 / 两级思维导图
-    siliconflow_model: str
-    siliconflow_timeout: int
-    siliconflow_max_retry: int
-    # 单次投喂的最大转写字符数，超出后按时间窗口分段做 map-reduce（docs/00:129）
-    siliconflow_max_input_chars: int
-    # 并发：三个子任务并行度 / 单个子任务内分段 map 并行度 / 全局在飞请求上限
-    # 全部设 1：等价串行，规避 Qwen3-8B 免费层限流（并行 9 请求触发 429）；
-    # map_ordered/workers=1 退化为 for 循环，ThreadPoolExecutor/max_workers=1 等价串行
-    siliconflow_llm_task_workers: int
+    siliconflow_llm_model: str
+    siliconflow_llm_timeout: int
+    # 三个子任务（keypoints/summary/mindmap）并行度，1=串行规避免费层限流
     siliconflow_llm_workers: int
     siliconflow_llm_max_concurrency: int
+    siliconflow_llm_max_retry: int
+    # 单次投喂的最大转写字符数，超出后按时间窗口分段做 map-reduce（docs/00:129）
+    siliconflow_llm_max_input_chars: int
+    # 单次 LLM 输出最大 token 数（课程总结等大输出任务需 ≥16384，避免截断导致 JSON 不完整）
+    siliconflow_llm_max_tokens: int
     # 硅基流动 HTTP 连接池（LLM 与 ASR 共用，keep-alive 连接复用，省掉重复 TCP/TLS 握手）
     siliconflow_http_max_connections: int
     siliconflow_http_max_keepalive: int
@@ -80,7 +80,10 @@ class Settings(BaseSettings):
     platform_cookie_ttl: int
 
     task_total_timeout: int
-    task_max_concurrent: int
+
+    # 步骤级并发上限：各步骤独立排队，任务不再整体阻塞
+    task_audio_max_concurrency: int  # 音频提取同时进行数
+    task_courseware_max_concurrency: int  # 课件提取同时进行数
     timestamp_tolerance_sec: int
     # 平台 VTT 字幕覆盖时长占比达到该阈值时直接复用，不再调用 ASR（docs/01:948）
     vtt_min_coverage: float

@@ -58,6 +58,7 @@ def fetch_metadata(db: Session, course_id: int, lecture_id: int | None = None) -
             course=course,
             video_url=lecture.video_url,
             vga_stream_url=lecture.vga_stream_url,
+            duration_sec=lecture.duration_sec,
         )
 
     if not course.platform_course_id:

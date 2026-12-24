@@ -299,7 +299,7 @@ def _save_keypoints(
                 category=category,
                 summary=item.get("summary"),
                 timestamp_sec=round(timestamp, 2),
-                source_model=item.get("source_model") or settings.siliconflow_model,
+                source_model=item.get("source_model") or settings.siliconflow_llm_model,
                 source_transcript_ids=json.dumps(
                     _resolve_source_ids(item, seq_to_id), ensure_ascii=False
                 ),
@@ -359,7 +359,7 @@ def _save_summary(
             chapter_points=json.dumps(summary.get("chapter_points", []), ensure_ascii=False),
             key_details=json.dumps(summary.get("key_details", []), ensure_ascii=False),
             review_hints=json.dumps(summary.get("review_hints", []), ensure_ascii=False),
-            source_model=settings.siliconflow_model,
+            source_model=settings.siliconflow_llm_model,
             generated_at=now,
         )
     )
@@ -396,7 +396,7 @@ def _save_mindmap(
             user_id=user_id,
             root_topic=str(mindmap.get("root_topic") or (course.title if course else ""))[:255],
             nodes=json.dumps(mindmap.get("nodes", []), ensure_ascii=False),
-            source_model=settings.siliconflow_model,
+            source_model=settings.siliconflow_llm_model,
             generated_at=now,
         )
     )

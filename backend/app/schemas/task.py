@@ -1,6 +1,12 @@
 """任务相关 schema。"""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+
+
+class SubProgressOut(BaseModel):
+    status: str
+    progress: int
+    current_step: str | None = None
 
 
 class TaskOut(BaseModel):
@@ -13,9 +19,9 @@ class TaskOut(BaseModel):
     error_code: str | None = None
     error_message: str | None = None
     retry_count: int
+    sub_progress: dict[str, SubProgressOut] | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ActiveTaskOut(TaskOut):

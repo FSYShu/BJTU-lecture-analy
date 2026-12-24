@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/auth';
 import { useReLoginStore } from '@/store/relogin';
@@ -10,6 +10,7 @@ import { listActiveTasks, getTask } from '@/api/tasks';
 import TaskBadge from '@/components/TaskBadge';
 import ReLoginModal from '@/components/ReLoginModal';
 import LoginModal from '@/components/LoginModal';
+import ApiKeyModal from '@/components/ApiKeyModal';
 import { useTheme } from '@/hooks/useTheme';
 import FeedbackModal from '@/components/FeedbackModal';
 
@@ -18,6 +19,7 @@ export default function Layout() {
   const logout = useAuthStore((s) => s.logout);
   const { theme, toggle, setTheme } = useTheme();
   const navigate = useNavigate();
+  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
 
   // 启动时健康检查：后端不可达则跳转维护页面（连续 3 次失败才判定不可达）
   useEffect(() => {
@@ -25,7 +27,9 @@ export default function Layout() {
     const maxAttempts = 3;
     const check = () => {
       fetch('/api/v1/health', { signal: AbortSignal.timeout(5000) })
-        .then(() => {})
+        .then((res) => {
+          if (!res.ok) throw new Error('health check failed');
+        })
         .catch(() => {
           attempts += 1;
           if (attempts >= maxAttempts) {
@@ -91,10 +95,23 @@ export default function Layout() {
           <div className="w-px h-5 bg-gray-200 dark:bg-gray-600" />
           <TaskBadge />
           {user ? (
-            <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-gray-200 dark:bg-gray-700">
+            <div className="group relative flex items-center gap-2 px-3 py-1 rounded-lg bg-gray-200 dark:bg-gray-700">
               <span className="text-gray-600 dark:text-gray-300">{user.user_id}</span>
               <span className="text-gray-300 dark:text-gray-600">|</span>
               <button onClick={handleLogout} className="text-gray-400 dark:text-gray-500 hover:text-danger-600 dark:hover:text-danger-500 transition-colors">退出</button>
+              <div className="hidden group-hover:flex absolute top-full right-0 pt-1 z-[400]">
+                <div className="flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-xl overflow-hidden">
+                  <button
+                    onClick={() => setShowApiKeyModal(true)}
+                    className="flex items-center gap-2.5 px-4 py-2 text-sm whitespace-nowrap text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                    </svg>
+                    自定义 API 密钥
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             <button
@@ -110,7 +127,7 @@ export default function Layout() {
         <Outlet />
       </main>
       <footer className="h-10 border-t border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 flex items-center justify-center relative text-xs text-gray-400 dark:text-gray-500 z-[300]">
-        <span>AI 生成内容仅供参考 · v1.3.1</span>
+        <span>AI 生成内容仅供参考 · v1.3.2</span>
         <div className="group absolute right-3">
           <button
             onClick={toggle}
@@ -164,6 +181,7 @@ export default function Layout() {
       </footer>
       {!user && <LoginModal />}
       {user && <ReLoginModal />}
+      {user && <ApiKeyModal open={showApiKeyModal} onClose={() => setShowApiKeyModal(false)} />}
     </div>
   );
 }

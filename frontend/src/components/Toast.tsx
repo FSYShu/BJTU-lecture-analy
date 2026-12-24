@@ -9,7 +9,7 @@ const STYLE: Record<string, string> = {
 export default function Toast() {
   const toasts = useToastStore((s) => s.toasts);
   return (
-    <div className="fixed top-18 right-4 z-[100] space-y-2">
+    <div className="fixed top-20 right-4 z-[100] space-y-2">
       {toasts.map((t) => (
         <div
           key={t.id}

@@ -55,7 +55,7 @@ def start_parse(
     if not accessible:
         raise HTTPException(404, "课程不存在或未授权")
     lecture = db.query(Lecture).filter(Lecture.course_id == course.id).first()
-    task_service.ensure_parse_ready(course, lecture)
+    task_service.ensure_parse_ready(course, lecture, user_api_key=user.siliconflow_api_key)
 
     active = task_service.find_active_task(db, course_id=course.id, user_id=user.user_id)
     if active:

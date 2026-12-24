@@ -82,7 +82,8 @@ def _run_subprocess(
 
 
 def transcribe(
-    audio_path: str, progress_callback=None, cancel_check=None, task_id: int | None = None
+    audio_path: str, progress_callback=None, cancel_check=None, task_id: int | None = None,
+    api_key: str | None = None,
 ) -> list[dict]:
     """语音转写：音频 → 句级时间戳 ``[{"text", "start_sec", "end_sec"}, ...]``。
 
@@ -91,7 +92,7 @@ def transcribe(
     path = Path(audio_path)
     if not path.is_file():
         raise RuntimeError(f"音频文件不存在：{audio_path}")
-    siliconflow_asr.ensure_credentials()
+    siliconflow_asr.ensure_credentials(api_key=api_key)
 
     duration = _probe_duration(str(path), task_id=task_id)
     if duration <= 0:
@@ -111,7 +112,8 @@ def transcribe(
     tmpdir = Path(tempfile.mkdtemp(prefix="vad_asr_"))
     try:
         sentences = _parallel_transcribe(
-            path, speech_segments, tmpdir, progress_callback, cancel_check, task_id=task_id
+            path, speech_segments, tmpdir, progress_callback, cancel_check, task_id=task_id,
+            api_key=api_key,
         )
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -215,6 +217,7 @@ def _parallel_transcribe(
     progress_callback=None,
     cancel_check=None,
     task_id: int | None = None,
+    api_key: str | None = None,
 ) -> list[dict]:
     """切分音频 + 并行上传 API 转写 + 合并时间戳。
 
@@ -236,7 +239,7 @@ def _parallel_transcribe(
     def _cut_and_transcribe(idx: int, start: float, end: float) -> tuple[int, str]:
         chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
         _cut_segment(audio_path, chunk_path, start, end)
-        text = siliconflow_asr.transcribe_chunk(chunk_path)
+        text = siliconflow_asr.transcribe_chunk(chunk_path, api_key=api_key, cancel_check=cancel_check)
         return idx, text
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -269,7 +272,7 @@ def _parallel_transcribe(
         try:
             chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
             _cut_segment(audio_path, chunk_path, start, end, task_id=task_id)
-            text = siliconflow_asr.transcribe_chunk(chunk_path)
+            text = siliconflow_asr.transcribe_chunk(chunk_path, api_key=api_key, cancel_check=cancel_check)
             results[idx] = text
         except Exception as exc:  # noqa: BLE001
             logger.error("[asr] 片段 {} 重试仍失败，跳过：{}", idx + 1, exc)
