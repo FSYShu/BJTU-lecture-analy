@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import Player, { SeekContext } from '@/components/Player';
 import Subtitle from '@/components/Subtitle';
 import Keypoints from '@/components/Keypoints';
@@ -7,11 +8,14 @@ import SummaryView from '@/components/Summary';
 import MindmapView from '@/components/Mindmap';
 import Courseware from '@/components/Courseware';
 import CourseSidebar from '@/components/CourseSidebar';
+import ApiKeyModal from '@/components/ApiKeyModal';
 import { getCourse, fetchReplays, parseReplay, fetchReplayStream, regenerateLecture } from '@/api/courses';
 import { getLectureOverview, listTranscripts, listCoursewarePages } from '@/api';
 import { getTask, cancelTask } from '@/api/tasks';
+import { getSiliconflowKeyStatus } from '@/api/settings';
 import { useTaskWatcher } from '@/hooks/useTask';
 import { toast } from '@/store/toast';
+import { useAuthStore } from '@/store/auth';
 import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 import { useTaskStore } from '@/store/task';
 import { useCourseCacheStore, loadCurrentSec, saveCurrentSec } from '@/store/courseCache';
@@ -46,6 +50,9 @@ export default function CourseDetail() {
   const [loadingStream, setLoadingStream] = useState<number | null>(null);
   const loadingStreamRef = useRef<number | null>(null);
   const [parseStarting, setParseStarting] = useState(false);
+  const [showApiKeyRecommend, setShowApiKeyRecommend] = useState(false);
+  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const pendingParseRef = useRef<{ r: Replay; force: boolean } | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
   const [cardCollapsed, setCardCollapsed] = useState<{ keypoints: boolean; mindmap: boolean; summary: boolean }>({
@@ -97,6 +104,7 @@ export default function CourseDetail() {
   const [activeLectureId, setActiveLectureId] = useState<number | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
   const lastStepRef = useRef<string | null>(null);
+  const lastCoursewareStatusRef = useRef<string | null>(null);
 
   /** 首屏聚合：1 次 overview + 1 次转写（docs/11 流量优化 F4）。 */
   const refreshAll = useCallback(async (lectureId: number): Promise<LectureOverview | null> => {
@@ -111,8 +119,10 @@ export default function CourseDetail() {
       setMindmap(overview.mindmap);
       setTranscripts(transcriptList);
       setCoursewarePages(coursewareList);
+
       return overview;
-    } catch {
+    } catch (e) {
+      console.warn('[refreshAll] failed:', e);
       return null;
     }
   }, []);
@@ -129,22 +139,39 @@ export default function CourseDetail() {
       setKeypoints(overview.keypoints);
       setSummary(overview.summary);
       setMindmap(overview.mindmap);
-    } catch {}
+
+    } catch (e) {
+      console.warn('[refreshOverview] failed:', e);
+    }
   }, []);
 
   /** 发起解析：调 parseReplay 后写入全局 task store 并订阅。 */
   const startParse = async (r: Replay, force = false) => {
+    // 首次解析时检测用户是否配置了自定义 API Key（每次登录会话都检测）
+    const user = useAuthStore.getState().user;
+    if (user && !useAuthStore.getState().apiKeyChecked) {
+      useAuthStore.getState().markApiKeyChecked();
+      try {
+        const status = await getSiliconflowKeyStatus();
+        if (!status.has_key) {
+          pendingParseRef.current = { r, force };
+          setShowApiKeyRecommend(true);
+          return;
+        }
+      } catch {
+        // 检测失败时不阻塞解析
+      }
+    }
+
     setParseStarting(true);
     try {
-      console.log('[startParse] 调用 parseReplay:', { courseKey, replayId: r.id, force, lecture_id: r.lecture_id });
       const res: Task = await parseReplay(courseKey, r.id, force);
-      console.log('[startParse] parseReplay 返回:', { status: res.status, lecture_id: res.lecture_id, id: res.id });
       setTask(enrichTask(res));
       lastStepRef.current = res.current_step ?? null;
       setActiveTaskId(res.id);
       // 后端复用了已有任务（succeeded/failed），刷新解析结果以展示已有数据
       if (!ACTIVE_STATUSES.has(res.status) && res.lecture_id) {
-        console.log('[startParse] 非活跃状态，刷新解析结果:', res.lecture_id);
+
         refreshAll(res.lecture_id);
       }
     } catch (err: any) {
@@ -190,14 +217,14 @@ export default function CourseDetail() {
 
   /** 入队解析：直接调后端，后端管理排队（返回 queued 状态）。 */
   const enqueueParse = (r: Replay, force = false) => {
-    console.log('[enqueueParse] 入口:', { force, lecture_id: r.lecture_id, replay_id: r.id });
+
     if (!force) {
       const lid = r.lecture_id;
       if (lid) {
         const activeMatch = useTaskStore.getState().activeTasks.find(
           (t) => t.lecture_id === lid && ACTIVE_STATUSES.has(t.status),
         );
-        console.log('[enqueueParse] activeMatch:', activeMatch);
+
         if (activeMatch) {
           setTask(enrichTask(activeMatch));
           lastStepRef.current = activeMatch.current_step ?? null;
@@ -220,25 +247,48 @@ export default function CourseDetail() {
       if (t.current_step !== lastStepRef.current) {
         const prevStep = lastStepRef.current;
         lastStepRef.current = t.current_step ?? null;
+
         if (t.lecture_id && t.lecture_id === activeLectureId) {
           const isLlm = t.current_step?.startsWith('llm');
           const wasLlm = prevStep?.startsWith('llm');
+          // current_step 含 done 表示结果已落库，可以安全刷新 overview；
+          // 否则只是子任务完成但结果尚未落库（全部重新生成路径），跳过避免空数据覆盖
           if (isLlm && !wasLlm) {
             refreshBasic(t.lecture_id);
-            refreshOverview(t.lecture_id);
+            if (t.current_step?.includes('done')) {
+              refreshOverview(t.lecture_id);
+            }
           } else if (isLlm) {
+            if (t.current_step?.includes('done')) {
+              refreshOverview(t.lecture_id);
+            }
+          } else if (wasLlm) {
+            // 从 LLM 步骤切换到非 LLM 步骤（如 done），刷新全部
+            refreshBasic(t.lecture_id);
             refreshOverview(t.lecture_id);
           } else {
             refreshBasic(t.lecture_id);
           }
         }
       }
+
+      // 课件子进度变化时刷新课件页
+      const cwStatus = t.sub_progress?.courseware?.status;
+      if (cwStatus && cwStatus !== lastCoursewareStatusRef.current) {
+        lastCoursewareStatusRef.current = cwStatus;
+        if (cwStatus === 'succeeded' && t.lecture_id && t.lecture_id === activeLectureId) {
+          listCoursewarePages(t.lecture_id).then(setCoursewarePages).catch(() => {});
+        }
+      }
     },
     onTerminal: (t) => {
+
       setActiveTaskId(null);
       setRegeneratingTarget(null);
       if (t.lecture_id && t.lecture_id === activeLectureId) {
         refreshAll(t.lecture_id);
+      } else {
+        console.warn('[onTerminal] lecture_id mismatch, skip refreshAll:', { task_lecture: t.lecture_id, activeLectureId });
       }
       // 任务终态时重新拉取 replays，更新 has_result/has_full_result 标签状态并缓存
       if (t.lecture_id) {
@@ -649,7 +699,10 @@ export default function CourseDetail() {
   const hasReplays = replays.length > 0;
   const currentTask = useTaskStore((s) => s.task);
   const selectedReplay = replays.find((rp) => rp.id === selectedReplayId);
-  const isCurrentReplayParsing = currentTask != null && ACTIVE_STATUSES.has(currentTask.status) && currentTask.lecture_id === selectedReplay?.lecture_id;
+  const isCurrentReplayParsing = currentTask != null
+    && currentTask.lecture_id === selectedReplay?.lecture_id
+    && (ACTIVE_STATUSES.has(currentTask.status)
+        || currentTask.sub_progress?.courseware?.status === 'courseware_running');
 
   return (
     <SeekContext.Provider value={seek}>
@@ -686,21 +739,10 @@ export default function CourseDetail() {
               ) : (
                 <button
                   onClick={() => {
-                    console.log('[解析按钮] 点击:', {
-                      isCurrentReplayParsing,
-                      selectedReplayId,
-                      hasSomeResult,
-                      allParsed,
-                      parseStarting,
-                      currentTask: useTaskStore.getState().task,
-                      selectedReplay,
-                      activeTasks: useTaskStore.getState().activeTasks,
-                    });
                     if (isCurrentReplayParsing) {
                       handleCancelParse();
                     } else {
                       const r = replays.find((rp) => rp.id === selectedReplayId);
-                      console.log('[解析按钮] 找到 replay:', r);
                       if (r) enqueueParse(r);
                     }
                   }}
@@ -786,6 +828,7 @@ export default function CourseDetail() {
                   onRegenerate={() => handleRegenerate('courseware')}
                   regenerating={regeneratingTarget === 'courseware'}
                 />
+
               ) : (
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
                   <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
@@ -954,6 +997,73 @@ export default function CourseDetail() {
 
         </div>
       </div>
+
+      {/* API Key 推荐弹窗 */}
+      {showApiKeyRecommend && createPortal(
+        <div
+          className="fixed inset-0 z-[200] bg-black/10 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            setShowApiKeyRecommend(false);
+            const pending = pendingParseRef.current;
+            if (pending) {
+              pendingParseRef.current = null;
+              startParse(pending.r, pending.force);
+            }
+          }}
+        >
+          <div
+            className="bg-gray-25 dark:bg-gray-800 rounded-lg shadow-xl w-[420px] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+              <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">推荐配置自定义 API 密钥</h3>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                您当前使用的是系统共享凭证，解析将以串行模式运行，速度较慢。
+              </p>
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                配置 API 密钥后，解析请求不与其它用户抢占，可显著提升速度。网站仅调用免费模型，不会产生费用。
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-gray-200 dark:border-gray-700">
+              <button
+                onClick={() => {
+                  setShowApiKeyRecommend(false);
+                  const pending = pendingParseRef.current;
+                  if (pending) {
+                    pendingParseRef.current = null;
+                    startParse(pending.r, pending.force);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              >
+                暂时不用
+              </button>
+              <button
+                onClick={() => {
+                  setShowApiKeyRecommend(false);
+                  setShowApiKeyModal(true);
+                }}
+                className="px-4 py-2 rounded-lg text-sm bg-primary-600 dark:bg-primary-500 text-white hover:bg-primary-700 dark:hover:bg-primary-600 transition-colors"
+              >
+                去配置
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* API Key 配置弹窗 */}
+      <ApiKeyModal open={showApiKeyModal} onClose={() => {
+        setShowApiKeyModal(false);
+        const pending = pendingParseRef.current;
+        if (pending) {
+          pendingParseRef.current = null;
+          startParse(pending.r, pending.force);
+        }
+      }} />
     </SeekContext.Provider>
   );
 }

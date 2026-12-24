@@ -1,11 +1,10 @@
 """用户相关 schema。"""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class UserOut(BaseModel):
     user_id: str
     role: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

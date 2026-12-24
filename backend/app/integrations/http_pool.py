@@ -1,17 +1,10 @@
-"""硅基流动 HTTP 连接复用：进程内单例 ``httpx.Client`` + 连接池。
+"""硅基流动 HTTP 连接复用：按用途隔离的 httpx.Client 连接池。
 
-为什么要复用（P0「httpx 客户端复用」）：
+LLM 和 ASR 各用独立连接池，避免互相影响：
+- LLM：长超时、低并发、JSON 请求
+- ASR：短超时、高并发、文件上传
 
-- 原来每次 ``_chat`` 都 ``with httpx.Client(...)``：新建连接池、请求完再关闭，
-  下一次调用必须重新做 TCP + TLS 握手。一次解析任务要发
-  「3 个子任务 × N 个分段」次 LLM 请求，ASR 还要上传多个分片，
-  握手与连接建立的开销会直接叠加到端到端时延上。
-- 复用同一个 Client 后，LLM 与 ASR 共享 keep-alive 连接；连接总数由
-  ``SILICONFLOW_HTTP_MAX_CONNECTIONS`` 统一封顶，并发被放大时也不会打爆对端限流。
-
-线程安全：``httpx.Client``（同步）内部连接池带锁，多个线程并发调用 ``post()`` 是常规用法，
-因此本模块只把关「单例创建 / 关闭」这一层；若部署环境对共享实例有疑虑，把
-``SILICONFLOW_LLM_TASK_WORKERS`` / ``SILICONFLOW_LLM_WORKERS`` 设为 1 即退化为串行。
+线程安全：``httpx.Client``（同步）内部连接池带锁，多个线程并发调用 ``post()`` 是常规用法。
 """
 
 from __future__ import annotations
@@ -25,60 +18,71 @@ from loguru import logger
 from app.config import settings
 
 _lock = threading.Lock()
-_client: httpx.Client | None = None
+_clients: dict[str, httpx.Client] = {}
+
+_POOL_CONFIGS = {
+    "llm": {
+        "max_connections": max(1, settings.siliconflow_http_max_connections // 2),
+        "max_keepalive": max(1, settings.siliconflow_http_max_keepalive // 2),
+    },
+    "asr": {
+        "max_connections": max(1, settings.siliconflow_http_max_connections // 2),
+        "max_keepalive": max(1, settings.siliconflow_http_max_keepalive // 2),
+    },
+}
 
 
-def get_client() -> httpx.Client:
-    """返回进程内共享的硅基流动客户端（首次调用时惰性创建）。
+def get_client(pool: str = "llm") -> httpx.Client:
+    """返回指定用途的共享客户端（首次调用时惰性创建）。
 
-    超时按请求传入（LLM 与 ASR 的超时不同），这里只配置连接池与兜底超时，
-    因此同一个 Client 可以同时服务两类调用。
+    Args:
+        pool: "llm" 或 "asr"，决定使用哪个连接池配置。
     """
-    global _client
-    client = _client
+    client = _clients.get(pool)
     if client is not None:
         return client
     with _lock:
-        if _client is None:
-            _client = _build()
+        client = _clients.get(pool)
+        if client is None:
+            config = _POOL_CONFIGS.get(pool, _POOL_CONFIGS["llm"])
+            client = _build(config, pool)
+            _clients[pool] = client
             logger.info(
-                "[http] 创建共享 httpx 客户端：max_connections={}"
-                " max_keepalive={} keepalive_expiry={}s",
-                settings.siliconflow_http_max_connections,
-                settings.siliconflow_http_max_keepalive,
+                "[http] 创建 {} 专用 httpx 客户端："
+                "max_connections={} max_keepalive={} keepalive_expiry={}s",
+                pool,
+                config["max_connections"],
+                config["max_keepalive"],
                 settings.siliconflow_http_keepalive_expiry,
             )
-        return _client
+        return client
 
 
-def _build() -> httpx.Client:
+def _build(config: dict, pool: str) -> httpx.Client:
     limits = httpx.Limits(
-        max_connections=max(1, int(settings.siliconflow_http_max_connections)),
-        max_keepalive_connections=max(1, int(settings.siliconflow_http_max_keepalive)),
+        max_connections=config["max_connections"],
+        max_keepalive_connections=config["max_keepalive"],
         keepalive_expiry=max(1.0, float(settings.siliconflow_http_keepalive_expiry)),
     )
     return httpx.Client(
-        timeout=httpx.Timeout(settings.siliconflow_timeout, connect=10.0),
+        timeout=httpx.Timeout(settings.siliconflow_llm_timeout, connect=10.0),
         limits=limits,
         headers={"User-Agent": f"{settings.app_name}/1.0"},
     )
 
 
 def close() -> None:
-    """关闭并丢弃共享客户端（应用退出、测试清理）。
-
-    关闭后再次调用 ``get_client()`` 会重新创建，因此本函数可重复调用。
-    """
-    global _client
+    """关闭并丢弃所有共享客户端（应用退出、测试清理）。"""
+    global _clients
     with _lock:
-        client, _client = _client, None
-    if client is None:
-        return
-    try:
-        client.close()
-        logger.info("[http] 共享 httpx 客户端已关闭")
-    except Exception as exc:  # noqa: BLE001 - 退出阶段不应影响进程终止
-        logger.warning("[http] 关闭共享客户端失败：{}", exc)
+        clients = dict(_clients)
+        _clients = {}
+    for pool, client in clients.items():
+        try:
+            client.close()
+            logger.info("[http] {} 专用客户端已关闭", pool)
+        except Exception as exc:  # noqa: BLE001 - 退出阶段不应影响进程终止
+            logger.warning("[http] 关闭 {} 客户端失败：{}", pool, exc)
 
 
 atexit.register(close)

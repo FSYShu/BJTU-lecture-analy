@@ -29,6 +29,7 @@ def extract_courseware_pages(
     duration_sec: float,
     progress_callback: Callable[[str, int, int, int], None] | None = None,
     task_id: int | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> list[dict]:
     """从课件流提取课件页，返回页面记录列表。
 
@@ -41,6 +42,8 @@ def extract_courseware_pages(
     - phase="detect"：换页检测完成（current=0, total=0, pages=检测到的页数）
     - phase="dedup"：去重完成（current=0, total=0, pages=去重后页数）
     - phase="save"：保存图片进度（current=已保存页数, total=总页数, pages=0）
+
+    cancel_check() 在各阶段之间调用，抛出 StepError("CANCELLED") 时立即退出。
     """
     interval = settings.courseware_frame_interval
     threshold = settings.courseware_similarity_threshold
@@ -63,6 +66,8 @@ def extract_courseware_pages(
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
         frames = _extract_frames(vga_stream_url, interval, tmp_path, task_id)
+        if cancel_check:
+            cancel_check()
         if progress_callback:
             progress_callback("frame", 0, len(frames), 0)
 
@@ -70,7 +75,9 @@ def extract_courseware_pages(
             logger.warning("[courseware] 帧数不足（{}），跳过课件页提取", len(frames))
             return []
 
-        phash_list = _compute_phashes(frames, progress_callback)
+        phash_list = _compute_phashes(frames, progress_callback, cancel_check)
+        if cancel_check:
+            cancel_check()
         pages = _detect_pages(
             phash_list,
             frames,
@@ -78,17 +85,22 @@ def extract_courseware_pages(
             threshold,
             min_consecutive,
             duration_sec,
+            cancel_check,
         )
         logger.info("[courseware] 换页检测完成：{} 页（检测前）", len(pages))
+        if cancel_check:
+            cancel_check()
         if progress_callback:
             progress_callback("detect", 0, 0, len(pages))
 
         pages = _dedup_pages(pages, threshold)
         logger.info("[courseware] 去重后剩余 {} 页", len(pages))
+        if cancel_check:
+            cancel_check()
         if progress_callback:
             progress_callback("dedup", 0, 0, len(pages))
 
-        saved_pages = _save_page_images(pages, out_dir, replay_id, progress_callback)
+        saved_pages = _save_page_images(pages, out_dir, replay_id, progress_callback, cancel_check)
         logger.info("[courseware] 课件页提取完成：{} 页", len(saved_pages))
         return saved_pages
 
@@ -105,6 +117,7 @@ def _extract_frames(
     能立即杀掉此 ffmpeg 进程。
     """
     is_local = not stream_url.startswith(("http://", "https://"))
+
     if is_local:
         cmd = [
             "ffmpeg",
@@ -191,6 +204,7 @@ def _extract_frames(
 def _compute_phashes(
     frames: list[Path],
     progress_callback: Callable[[str, int, int, int], None] | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> list[str]:
     """对每帧计算 pHash，返回 hash hex 字符串列表。"""
     import imagehash
@@ -198,6 +212,8 @@ def _compute_phashes(
     hashes: list[str] = []
     total = len(frames)
     for i, fp in enumerate(frames):
+        if cancel_check and (i + 1) % 10 == 0:
+            cancel_check()
         img = Image.open(fp)
         h = imagehash.phash(img)
         hashes.append(str(h))
@@ -214,6 +230,7 @@ def _detect_pages(
     threshold: float,
     min_consecutive: int,
     duration_sec: float,
+    cancel_check: Callable[[], None] | None = None,
 ) -> list[dict]:
     """基于 pHash 相似度检测换页，返回页面信息列表。
 
@@ -236,6 +253,8 @@ def _detect_pages(
     potential_new_page_start = 0
 
     for i in range(1, len(phash_list)):
+        if cancel_check and i % 100 == 0:
+            cancel_check()
         h1 = imagehash.hex_to_hash(current_page_phash)
         h2 = imagehash.hex_to_hash(phash_list[i])
         diff = h1 - h2
@@ -326,11 +345,14 @@ def _save_page_images(
     out_dir: Path,
     replay_id: str,
     progress_callback: Callable[[str, int, int, int], None] | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> list[dict]:
     """将每页的代表帧复制到永久存储，返回落库用的页面记录列表。"""
     saved: list[dict] = []
     total = len(pages)
     for page_no, page in enumerate(pages, start=1):
+        if cancel_check:
+            cancel_check()
         src = Path(page["frame_path"])
         if not src.is_file():
             logger.warning("[courseware] 页 {} 源帧不存在：{}", page_no, src)

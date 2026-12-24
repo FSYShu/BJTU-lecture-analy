@@ -261,8 +261,8 @@ async def sso_login(username: str, password: str) -> list[dict]:
                     """() => {
                         if (typeof error !== 'undefined' && error) {
                             if (typeof error === 'string') return error;
+                            if (error.msg) return String(error.msg);
                             if (error.message) return String(error.message);
-                            if (error.error) return String(error.error);
                             try { return JSON.stringify(error); } catch(e) { return String(error); }
                         }
                         const body = document.body.innerText || '';

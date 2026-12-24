@@ -81,8 +81,66 @@ def is_cancelled(task_id: int) -> bool:
         return task_id in _cancelled
 
 
-def cleanup(task_id: int) -> None:
-    """任务完成后清理内存条目。"""
+def update_sub_progress(
+    task_id: int,
+    sub_key: str,
+    status: str,
+    progress: int,
+    current_step: str = "",
+) -> None:
+    """更新子进度（如课件提取的独立进度，不覆盖主进度）。"""
     with _lock:
-        _progress.pop(task_id, None)
+        snap = _progress.get(task_id)
+        if snap is None:
+            return
+        sub = snap.get("sub_progress")
+        if not isinstance(sub, dict):
+            sub = {}
+            snap["sub_progress"] = sub
+        sub[sub_key] = {
+            "status": status,
+            "progress": max(0, min(100, int(progress))),
+            "current_step": current_step,
+        }
+
+
+def clear_sub_progress(task_id: int, sub_key: str) -> None:
+    """清除指定子进度条目。sub_progress 清空后自动删除整个条目，避免内存泄漏。"""
+    with _lock:
+        snap = _progress.get(task_id)
+        if snap is None:
+            return
+        sub = snap.get("sub_progress")
+        if isinstance(sub, dict):
+            sub.pop(sub_key, None)
+            if not sub:
+                _progress.pop(task_id, None)
+
+
+def cleanup(task_id: int) -> None:
+    """任务完成后清理内存条目。
+
+    保留 sub_progress（如果存在且非空），供异步课件线程在主任务完成后
+    继续更新进度。课件线程完成后应调用 clear_sub_progress 清理。
+
+    保留终态字段（status/current_step/lecture_id 等），确保 SSE 能推送
+    完整的终态帧——否则缩减后的残缺快照会让前端收不到 onTerminal 回调，
+    导致 LLM 卡片不刷新。
+    """
+    with _lock:
+        snap = _progress.get(task_id)
+        if snap is not None:
+            sub = snap.get("sub_progress")
+            if isinstance(sub, dict) and sub:
+                _progress[task_id] = {
+                    "id": task_id,
+                    "status": snap.get("status", "succeeded"),
+                    "current_step": snap.get("current_step", "done"),
+                    "progress": snap.get("progress", 100),
+                    "lecture_id": snap.get("lecture_id"),
+                    "course_id": snap.get("course_id"),
+                    "sub_progress": sub,
+                }
+            else:
+                _progress.pop(task_id, None)
         _cancelled.discard(task_id)

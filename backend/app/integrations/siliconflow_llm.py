@@ -20,6 +20,7 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -33,9 +34,32 @@ from app.integrations import http_pool
 _CHAT_PATH = "/chat/completions"
 _TEMPERATURE = 0.3
 
-# 全局并发闸门：三子任务并行 × 分段并行会把在飞请求数乘到 9 以上，
-# 用信号量统一压到 SILICONFLOW_LLM_MAX_CONCURRENCY，避免瞬间打满对端限流（429 会重试，反而更慢）。
-_REQUEST_SLOTS = threading.BoundedSemaphore(max(1, settings.siliconflow_llm_max_concurrency))
+# 并发闸门：按 (API Key, 子任务类型) 隔离，不同子任务的并发请求互不阻塞。
+# 并发度统一由 .env 配置控制（SILICONFLOW_LLM_MAX_CONCURRENCY 等），
+# 不再因 API Key 来源（用户 Key / 全局 Key）而硬编码不同参数。
+_semaphore_map: dict[tuple[str, str], threading.BoundedSemaphore] = {}
+_semaphore_lock = threading.Lock()
+
+
+def _get_semaphore(api_key: str, sub_task: str = "default") -> threading.BoundedSemaphore:
+    """获取或创建按 (API Key, 子任务类型) 隔离的信号量。
+
+    每个子任务类型（keypoints/summary/mindmap）有独立信号量，
+    三个子任务可并行消费各自的队列，互不阻塞。
+    并发度统一由 SILICONFLOW_LLM_MAX_CONCURRENCY 控制。
+    """
+    key = (api_key, sub_task)
+    with _semaphore_lock:
+        if key not in _semaphore_map:
+            max_concurrency = max(1, settings.siliconflow_llm_max_concurrency)
+            _semaphore_map[key] = threading.BoundedSemaphore(max_concurrency)
+        return _semaphore_map[key]
+
+
+def _resolve_api_key(api_key: str | None) -> str:
+    """解析实际使用的 API Key：用户 Key 优先，回退到全局 Key。"""
+    return api_key or settings.siliconflow_api_key
+
 
 # 同名/邻近重点合并阈值（秒），避免分段模式在重叠区重复产出
 _DEDUPE_WINDOW_SEC = 30.0
@@ -67,42 +91,96 @@ _CATEGORY_VALUES = " / ".join(KEYPOINT_CATEGORIES)
 # --------------------------------------------------------------------------- #
 # HTTP 调用
 # --------------------------------------------------------------------------- #
-def _chat(user_prompt: str) -> str:
+def _abortable_post(
+    client: httpx.Client,
+    url: str,
+    cancel_check: Callable[[], None] | None,
+    **kwargs,
+) -> httpx.Response:
+    """可中止的同步 HTTP POST。
+
+    在单独线程中执行 client.post()，主线程轮询取消标志。
+    取消时抛出 StepError，不再等待响应——后台线程会在请求完成或超时后
+    自动退出，连接归还连接池。
+    """
+    from app.pipeline.errors import StepError
+
+    result_box: dict[str, httpx.Response] = {}
+    error_box: list[BaseException] = []
+    done = threading.Event()
+
+    def _do_post() -> None:
+        try:
+            result_box["resp"] = client.post(url, **kwargs)
+        except BaseException as exc:  # noqa: BLE001
+            error_box.append(exc)
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=_do_post, daemon=True, name="llm-post")
+    thread.start()
+
+    try:
+        while not done.is_set():
+            if cancel_check:
+                cancel_check()
+            done.wait(timeout=0.2)
+    except StepError:
+        raise
+
+    if error_box:
+        raise error_box[0]
+    return result_box["resp"]
+
+
+def _chat(
+    user_prompt: str,
+    api_key: str | None = None,
+    sub_task: str = "default",
+    cancel_check: Callable[[], None] | None = None,
+) -> str:
     """单次 Chat Completions 调用，返回模型输出的原始文本。
 
-    客户端复用见 ``app/integrations/http_pool.py``（省掉每次调用的 TCP/TLS 握手）；
-    同时在飞请求数受 ``SILICONFLOW_LLM_MAX_CONCURRENCY`` 约束。
-    429/5xx/超时由调用方的 ``with_retry`` 处理（见 pipeline/steps/llm.py）。
+    信号量按 (API Key, 子任务类型) 隔离，三个子任务可并行消费各自队列。
     """
-    if not settings.siliconflow_api_key:
+    resolved_key = _resolve_api_key(api_key)
+    if not resolved_key:
         raise RuntimeError("硅基流动 API Key 未配置（SILICONFLOW_API_KEY）")
 
     url = settings.siliconflow_base_url.rstrip("/") + _CHAT_PATH
-    headers = {"Authorization": f"Bearer {settings.siliconflow_api_key}"}
+    headers = {"Authorization": f"Bearer {resolved_key}"}
     payload: dict[str, Any] = {
-        "model": settings.siliconflow_model,
+        "model": settings.siliconflow_llm_model,
         "messages": [
             {"role": "system", "content": _SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
         "temperature": _TEMPERATURE,
+        "max_tokens": settings.siliconflow_llm_max_tokens,
         "response_format": {"type": "json_object"},
     }
     timeout = _timeout()
-    client = http_pool.get_client()
+    client = http_pool.get_client("llm")
 
     started = time.monotonic()
     prompt_preview = user_prompt[:80].replace("\n", " ")
     logger.info("[llm] 请求开始：输入 {} 字，prompt: {}...", len(user_prompt), prompt_preview)
-    with _REQUEST_SLOTS:
-        resp = client.post(url, headers=headers, json=payload, timeout=timeout)
+    slots = _get_semaphore(resolved_key, sub_task)
+    with slots:
+        resp = _abortable_post(
+            client, url, cancel_check,
+            headers=headers, json=payload, timeout=timeout,
+        )
         if resp.status_code in (400, 422):
             logger.warning(
                 "[llm] 接口不接受 response_format=json_object（HTTP {}），退回纯文本模式",
                 resp.status_code,
             )
             payload.pop("response_format", None)
-            resp = client.post(url, headers=headers, json=payload, timeout=timeout)
+            resp = _abortable_post(
+                client, url, cancel_check,
+                headers=headers, json=payload, timeout=timeout,
+            )
         resp.raise_for_status()
         data = resp.json()
 
@@ -110,7 +188,7 @@ def _chat(user_prompt: str) -> str:
     usage = data.get("usage") or {}
     logger.info(
         "[llm] model={} 输入 {} 字 / prompt_tokens={} completion_tokens={} 耗时 {:.1f}s",
-        settings.siliconflow_model,
+        settings.siliconflow_llm_model,
         len(user_prompt),
         usage.get("prompt_tokens", "-"),
         usage.get("completion_tokens", "-"),
@@ -121,7 +199,7 @@ def _chat(user_prompt: str) -> str:
 
 def _timeout() -> httpx.Timeout:
     """单次请求超时：读到完整响应用配置值，连接/写/等待连接池分别设更紧的上限。"""
-    return httpx.Timeout(settings.siliconflow_timeout, connect=10.0, write=30.0, pool=10.0)
+    return httpx.Timeout(settings.siliconflow_llm_timeout, connect=10.0, write=30.0, pool=10.0)
 
 
 def _extract_content(data: dict) -> str:
@@ -137,9 +215,14 @@ def _extract_content(data: dict) -> str:
     return content
 
 
-def _chat_json(user_prompt: str) -> dict:
+def _chat_json(
+    user_prompt: str,
+    api_key: str | None = None,
+    sub_task: str = "default",
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
     """调用模型并解析 JSON；解析失败时把错误回灌重试一次（A2-4）。"""
-    content = _chat(user_prompt)
+    content = _chat(user_prompt, api_key=api_key, sub_task=sub_task, cancel_check=cancel_check)
     try:
         return _loads(content)
     except ValueError as exc:
@@ -151,7 +234,9 @@ def _chat_json(user_prompt: str) -> dict:
             "请仔细检查并修正 JSON 语法，只输出一个合法 JSON 对象，"
             "不要 Markdown 代码块、不要任何解释文字。"
         )
-        return _loads(_chat(repair_prompt))
+        return _loads(
+            _chat(repair_prompt, api_key=api_key, sub_task=sub_task, cancel_check=cancel_check)
+        )
 
 
 def _loads(content: str) -> dict:
@@ -183,7 +268,7 @@ def _split_chunks(transcript_text: str) -> list[str]:
     相邻块保留 ``_CHUNK_OVERLAP_SEC`` 秒的**重叠区**（docs/10 A2-2：重叠 30–60 秒，
     避免跨块知识被切断）；重叠导致重复产出的重点由 ``_dedupe_keypoints`` 合并。
     """
-    limit = max(1000, settings.siliconflow_max_input_chars)
+    limit = max(1000, settings.siliconflow_llm_max_input_chars)
     if len(transcript_text) <= limit:
         return [transcript_text]
 
@@ -247,7 +332,12 @@ def _line_timestamp(line: str) -> float | None:
 # --------------------------------------------------------------------------- #
 # 重点时间点（FR-04）
 # --------------------------------------------------------------------------- #
-def extract_keypoints(transcript_text: str, course_title: str) -> list[dict]:
+def extract_keypoints(
+    transcript_text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> list[dict]:
     """转写 → 重点时间点 ``[{title, category, summary, timestamp_sec}]``。
 
     长转写分段后**并行**抽取（分段之间无依赖），再按块序号顺序合并去重，
@@ -257,7 +347,12 @@ def extract_keypoints(transcript_text: str, course_title: str) -> list[dict]:
     total = len(chunks)
 
     def _extract(index: int, chunk: str) -> list[dict]:
-        payload = _chat_json(_keypoint_prompt(chunk, course_title, index + 1, total))
+        payload = _chat_json(
+            _keypoint_prompt(chunk, course_title, index + 1, total),
+            api_key=api_key,
+            sub_task="keypoints",
+            cancel_check=cancel_check,
+        )
         items = _normalize_keypoints(payload.get("keypoints"))
         if total > 1:
             logger.info("[llm] 重点分段 {}/{} 完成：{} 条", index + 1, total, len(items))
@@ -267,7 +362,7 @@ def extract_keypoints(transcript_text: str, course_title: str) -> list[dict]:
     for items in map_ordered(
         _extract,
         chunks,
-        settings.siliconflow_llm_workers,
+        len(chunks),
         thread_name_prefix="llm-keypoints",
     ):
         collected.extend(items)
@@ -414,7 +509,12 @@ def _similar_title(left: str, right: str) -> bool:
 # --------------------------------------------------------------------------- #
 # 分层总结（FR-05）
 # --------------------------------------------------------------------------- #
-def generate_summary(transcript_text: str, course_title: str) -> dict:
+def generate_summary(
+    transcript_text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
     """转写 → 分层总结 ``{overview, chapter_points, key_details, review_hints}``。
 
     长转写：分段**并行**提炼要点（map）→ 单次调用汇总成完整总结（reduce）。
@@ -422,13 +522,23 @@ def generate_summary(transcript_text: str, course_title: str) -> dict:
     """
     chunks = _split_chunks(transcript_text)
     if len(chunks) == 1:
-        payload = _chat_json(_summary_prompt(chunks[0], course_title))
+        payload = _chat_json(
+            _summary_prompt(chunks[0], course_title),
+            api_key=api_key,
+            sub_task="summary",
+            cancel_check=cancel_check,
+        )
         return _normalize_summary(payload)
 
     total = len(chunks)
 
     def _map(index: int, chunk: str) -> list[str]:
-        payload = _chat_json(_chunk_notes_prompt(chunk, course_title, index + 1, total))
+        payload = _chat_json(
+            _chunk_notes_prompt(chunk, course_title, index + 1, total),
+            api_key=api_key,
+            sub_task="summary",
+            cancel_check=cancel_check,
+        )
         notes = [_clean_str(n) for n in payload.get("notes", []) if _clean_str(n)]
         logger.info("[llm] 总结分段 {}/{} 完成：{} 条要点", index + 1, total, len(notes))
         return notes
@@ -437,7 +547,7 @@ def generate_summary(transcript_text: str, course_title: str) -> dict:
     for part in map_ordered(
         _map,
         chunks,
-        settings.siliconflow_llm_workers,
+        len(chunks),
         thread_name_prefix="llm-summary",
     ):
         notes.extend(part)
@@ -447,7 +557,12 @@ def generate_summary(transcript_text: str, course_title: str) -> dict:
         logger.warning("[llm] 所有分段均未提炼出要点，返回空总结")
         return _normalize_summary(None)
 
-    reduced = _chat_json(_summary_reduce_prompt(notes, course_title))
+    reduced = _chat_json(
+        _summary_reduce_prompt(notes, course_title),
+        api_key=api_key,
+        sub_task="summary",
+        cancel_check=cancel_check,
+    )
     return _normalize_summary(reduced)
 
 
@@ -589,7 +704,12 @@ def _normalize_summary(raw: Any) -> dict:
 # --------------------------------------------------------------------------- #
 # 两级思维导图（FR-06）
 # --------------------------------------------------------------------------- #
-def generate_mindmap(transcript_text: str, course_title: str) -> dict:
+def generate_mindmap(
+    transcript_text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
     """转写 → 两级思维导图 ``{root_topic, nodes}``。
 
     长转写：分段**并行**抽取带时间戳的重点（map）→ 去重取前 60 条 →
@@ -598,13 +718,23 @@ def generate_mindmap(transcript_text: str, course_title: str) -> dict:
     """
     chunks = _split_chunks(transcript_text)
     if len(chunks) == 1:
-        payload = _chat_json(_mindmap_prompt(chunks[0], course_title))
+        payload = _chat_json(
+            _mindmap_prompt(chunks[0], course_title),
+            api_key=api_key,
+            sub_task="mindmap",
+            cancel_check=cancel_check,
+        )
         return _normalize_mindmap(payload, course_title)
 
     total = len(chunks)
 
     def _map(index: int, chunk: str) -> list[dict]:
-        payload = _chat_json(_keypoint_prompt(chunk, course_title, index + 1, total))
+        payload = _chat_json(
+            _keypoint_prompt(chunk, course_title, index + 1, total),
+            api_key=api_key,
+            sub_task="mindmap",
+            cancel_check=cancel_check,
+        )
         items = _normalize_keypoints(payload.get("keypoints"))
         logger.info("[llm] 导图分段 {}/{} 完成：{} 条关键点", index + 1, total, len(items))
         return items
@@ -613,7 +743,7 @@ def generate_mindmap(transcript_text: str, course_title: str) -> dict:
     for items in map_ordered(
         _map,
         chunks,
-        settings.siliconflow_llm_workers,
+        len(chunks),
         thread_name_prefix="llm-mindmap",
     ):
         collected.extend(items)
@@ -621,7 +751,12 @@ def generate_mindmap(transcript_text: str, course_title: str) -> dict:
     merged = _dedupe_keypoints(collected)[:60]
     if not merged:
         return {"root_topic": course_title, "nodes": []}
-    reduced = _chat_json(_mindmap_reduce_prompt(merged, course_title))
+    reduced = _chat_json(
+        _mindmap_reduce_prompt(merged, course_title),
+        api_key=api_key,
+        sub_task="mindmap",
+        cancel_check=cancel_check,
+    )
     return _normalize_mindmap(reduced, course_title)
 
 

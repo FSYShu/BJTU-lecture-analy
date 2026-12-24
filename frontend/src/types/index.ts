@@ -29,6 +29,12 @@ export interface Replay {
   has_full_result?: boolean;
 }
 
+export interface SubProgress {
+  status: string;
+  progress: number;
+  current_step?: string;
+}
+
 export interface Task {
   id: number;
   course_id: number;
@@ -42,6 +48,7 @@ export interface Task {
   course_title?: string | null;
   teach_time_str?: string | null;
   queue_position?: number | null;
+  sub_progress?: Record<string, SubProgress>;
 }
 
 export interface Transcript {

@@ -1,6 +1,6 @@
 """课件页 schema。"""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class CoursewarePageOut(BaseModel):
@@ -13,5 +13,4 @@ class CoursewarePageOut(BaseModel):
     width: int | None = None
     height: int | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

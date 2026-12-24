@@ -1,6 +1,6 @@
 """课程相关 schema。"""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CourseOut(BaseModel):
@@ -14,8 +14,7 @@ class CourseOut(BaseModel):
     fz_id: str | None = None
     platform_c_id: int | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CourseImportIn(BaseModel):

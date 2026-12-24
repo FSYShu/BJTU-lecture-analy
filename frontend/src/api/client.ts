@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useReLoginStore } from '@/store/relogin';
+import { useLoginModalStore } from '@/store/loginModal';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
@@ -33,6 +34,8 @@ client.interceptors.request.use((config) => {
     if (url.includes('/captcha') || url.includes('/sso-login') || url.includes('/login')) {
       return config;
     }
+    // token 不存在时弹出登录弹窗，避免页面静默卡加载
+    useLoginModalStore.getState().show();
     return Promise.reject(new axios.Cancel('not logged in'));
   }
   config.headers.Authorization = `Bearer ${token}`;
@@ -42,9 +45,10 @@ client.interceptors.request.use((config) => {
 client.interceptors.response.use(
   (r) => r,
   async (err) => {
-    // 网络错误时先验证后端是否真的不可达，避免偶发波动误触发维护页面
+    // 网络错误或网关错误(502/503)时先验证后端是否真的不可达，避免偶发波动误触发维护页面
+    const isGatewayError = err.response?.status === 502 || err.response?.status === 503;
     if (
-      err.code === 'ERR_NETWORK' &&
+      (err.code === 'ERR_NETWORK' || isGatewayError) &&
       !(err instanceof axios.Cancel) &&
       !window.location.pathname.startsWith('/maintenance')
     ) {

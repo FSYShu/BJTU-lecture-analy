@@ -40,30 +40,51 @@ def format_transcript(transcripts: list[dict]) -> str:
 
 
 @with_retry(
-    max_attempts=settings.siliconflow_max_retry,
+    max_attempts=settings.siliconflow_llm_max_retry,
     exceptions=(TimeoutError, RuntimeError),
     step_name="llm-keypoints",
 )
-def _extract_keypoints(text: str, course_title: str) -> list[dict]:
-    return siliconflow_llm.extract_keypoints(text, course_title)
+def _extract_keypoints(
+    text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> list[dict]:
+    return siliconflow_llm.extract_keypoints(
+        text, course_title, api_key=api_key, cancel_check=cancel_check
+    )
 
 
 @with_retry(
-    max_attempts=settings.siliconflow_max_retry,
+    max_attempts=settings.siliconflow_llm_max_retry,
     exceptions=(TimeoutError, RuntimeError),
     step_name="llm-summary",
 )
-def _generate_summary(text: str, course_title: str) -> dict:
-    return siliconflow_llm.generate_summary(text, course_title)
+def _generate_summary(
+    text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
+    return siliconflow_llm.generate_summary(
+        text, course_title, api_key=api_key, cancel_check=cancel_check
+    )
 
 
 @with_retry(
-    max_attempts=settings.siliconflow_max_retry,
+    max_attempts=settings.siliconflow_llm_max_retry,
     exceptions=(TimeoutError, RuntimeError),
     step_name="llm-mindmap",
 )
-def _generate_mindmap(text: str, course_title: str) -> dict:
-    return siliconflow_llm.generate_mindmap(text, course_title)
+def _generate_mindmap(
+    text: str,
+    course_title: str,
+    api_key: str | None = None,
+    cancel_check: Callable[[], None] | None = None,
+) -> dict:
+    return siliconflow_llm.generate_mindmap(
+        text, course_title, api_key=api_key, cancel_check=cancel_check
+    )
 
 
 def run_llm(
@@ -72,6 +93,7 @@ def run_llm(
     task_id: int,
     cancel_check: Callable[[], None] | None = None,
     on_result: Callable[[str, Any], None] | None = None,
+    api_key: str | None = None,
 ) -> tuple[list[dict], dict, dict, list[str]]:
     """生成 ``(重点, 分层总结, 两级导图, 失败项列表)``。
 
@@ -84,18 +106,21 @@ def run_llm(
     if not text:
         raise StepError("LLM_ERROR", "转写为空，无法生成解析结果", step="llm")
 
-    jobs: tuple[tuple[str, str, Callable[[str, str], Any]], ...] = (
+    jobs: tuple[tuple[str, str, Callable[..., Any]], ...] = (
         ("重点时间点", "keypoints", _extract_keypoints),
         ("课程总结", "summary", _generate_summary),
         ("思维导图", "mindmap", _generate_mindmap),
     )
-    workers = max(1, min(int(settings.siliconflow_llm_task_workers), len(jobs)))
+
+    # 子任务并行度由 SILICONFLOW_LLM_WORKERS 控制（默认1=串行），
+    # 不超过子任务总数（3）。
+    workers = min(settings.siliconflow_llm_workers, len(jobs))
 
     results: dict[str, Any] = {}
     errors: dict[str, Exception] = {}
     started = time.monotonic()
     logger.info(
-        "[llm] 开始语义解析：转写 {} 字，并发 {}，子任务：{}",
+        "[llm] 开始语义解析：转写 {} 字，{} 子任务并行，子任务：{}",
         len(text),
         workers,
         " / ".join(label for label, _, _ in jobs),
@@ -104,7 +129,10 @@ def run_llm(
         max_workers=workers,
         thread_name_prefix="llm-step",
     ) as executor:
-        futures = {executor.submit(func, text, course.title): key for _, key, func in jobs}
+        futures = {
+            executor.submit(func, text, course.title, api_key, cancel_check): key
+            for _, key, func in jobs
+        }
         try:
             for future in concurrent.futures.as_completed(futures):
                 if cancel_check:
@@ -197,6 +225,7 @@ def run_single_llm(
     course: Course,
     task_id: int,
     cancel_check: Callable[[], None] | None = None,
+    api_key: str | None = None,
 ) -> Any:
     """单独运行某一个 LLM 子任务（重点/总结/导图），用于"重新生成"功能。
 
@@ -216,7 +245,7 @@ def run_single_llm(
 
     started = time.monotonic()
     logger.info("[llm] 单项重新生成：{}，转写 {} 字", label, len(text))
-    result = func(text, course.title)
+    result = func(text, course.title, api_key=api_key, cancel_check=cancel_check)
     logger.info("[llm] {} 重新生成完成，耗时 {:.1f}s", label, time.monotonic() - started)
 
     if target == "keypoints":

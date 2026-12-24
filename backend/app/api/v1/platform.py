@@ -602,7 +602,7 @@ async def parse_replay(
             logger.info("[api] parse_replay: 更新 ve_user_id={}", extracted_uid)
         db.commit()
 
-    task_service.ensure_parse_ready(course, lecture)
+    task_service.ensure_parse_ready(course, lecture, user_api_key=user.siliconflow_api_key)
 
     if not force:
         active = task_service.find_active_task(db, lecture_id=lecture.id, user_id=user.user_id)
@@ -666,14 +666,13 @@ async def upload_video(
         "[api] upload_video: 文件已保存 {} ({} bytes)", saved_path, saved_path.stat().st_size
     )
 
-    # 每个用户拥有独立的 "本地上传视频" 课程，通过 CourseAuthorization 隔离
+    # 每个用户拥有独立的上传课程，通过 course_num="UPLOAD" + fz_id=学号 隔离
     course = (
         db.query(Course)
-        .join(CourseAuthorization, CourseAuthorization.course_id == Course.id)
         .filter(
             Course.source == "upload",
-            Course.title == "本地上传视频",
-            CourseAuthorization.user_id == user.user_id,
+            Course.course_num == "UPLOAD",
+            Course.fz_id == str(user.user_id),
         )
         .first()
     )
@@ -683,6 +682,8 @@ async def upload_video(
         course = Course(
             title="本地上传视频",
             source="upload",
+            course_num="UPLOAD",
+            fz_id=str(user.user_id),
         )
         db.add(course)
         db.commit()
@@ -707,7 +708,7 @@ async def upload_video(
     db.commit()
     db.refresh(lecture)
 
-    task_service.ensure_parse_ready(course, lecture)
+    task_service.ensure_parse_ready(course, lecture, user_api_key=user.siliconflow_api_key)
     task = task_service.create_task(db, course.id, user.user_id, lecture_id=lecture.id)
 
     bg.add_task(parse_worker_run, task.id)

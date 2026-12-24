@@ -18,6 +18,10 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "lectures": {
         "vga_stream_url": "VARCHAR(1024)",
     },
+    "users": {
+        "siliconflow_api_key": "VARCHAR(256)",
+        "siliconflow_api_key_updated_at": "DATETIME",
+    },
 }
 
 

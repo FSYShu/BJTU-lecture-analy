@@ -89,7 +89,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
         URL.revokeObjectURL(subtitleUrlRef.current);
         subtitleUrlRef.current = '';
       }
-      try { art.subtitle.show = false; } catch { /* noop */ }
+      try { art.subtitle.show = false; } catch (e) { console.warn('[Player] subtitle.show=false failed:', e); }
       return;
     }
 
@@ -107,7 +107,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
     try {
       await art.subtitle.switch(url, { type: 'vtt' });
       art.subtitle.show = true;
-    } catch { /* noop */ }
+    } catch (e) { console.warn('[Player] subtitle.switch failed:', e); }
   }, []);
 
   useEffect(() => {
@@ -163,6 +163,10 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
         playsInline: true,
         theme: '#2f7d70',
         lang: 'zh-cn',
+        subtitle: {
+          type: 'vtt',
+          url: '',
+        },
         moreVideoAttr: {
           crossOrigin: 'anonymous',
         },
