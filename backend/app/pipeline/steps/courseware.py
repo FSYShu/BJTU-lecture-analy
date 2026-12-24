@@ -117,7 +117,7 @@ def _extract_frames(
     能立即杀掉此 ffmpeg 进程。
     """
     is_local = not stream_url.startswith(("http://", "https://"))
-    vf = f"fps=1/{interval},scale=640:-1"
+
     if is_local:
         cmd = [
             "ffmpeg",

@@ -122,14 +122,25 @@ def cleanup(task_id: int) -> None:
 
     保留 sub_progress（如果存在且非空），供异步课件线程在主任务完成后
     继续更新进度。课件线程完成后应调用 clear_sub_progress 清理。
+
+    保留终态字段（status/current_step/lecture_id 等），确保 SSE 能推送
+    完整的终态帧——否则缩减后的残缺快照会让前端收不到 onTerminal 回调，
+    导致 LLM 卡片不刷新。
     """
     with _lock:
         snap = _progress.get(task_id)
         if snap is not None:
             sub = snap.get("sub_progress")
             if isinstance(sub, dict) and sub:
-                # 保留 sub_progress，只清除主进度字段
-                _progress[task_id] = {"id": task_id, "sub_progress": sub}
+                _progress[task_id] = {
+                    "id": task_id,
+                    "status": snap.get("status", "succeeded"),
+                    "current_step": snap.get("current_step", "done"),
+                    "progress": snap.get("progress", 100),
+                    "lecture_id": snap.get("lecture_id"),
+                    "course_id": snap.get("course_id"),
+                    "sub_progress": sub,
+                }
             else:
                 _progress.pop(task_id, None)
         _cancelled.discard(task_id)

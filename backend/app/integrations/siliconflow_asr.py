@@ -103,7 +103,6 @@ def ensure_credentials(api_key: str | None = None) -> None:
 
 def _abortable_sleep(seconds: float, cancel_check: Callable[[], None] | None) -> None:
     """可中止的 sleep：每 0.2s 检查一次取消标志。"""
-    from app.pipeline.errors import StepError
 
     deadline = time.monotonic() + seconds
     while True:
@@ -144,14 +143,18 @@ def _abortable_post(
     thread = threading.Thread(target=_do_post, daemon=True, name="asr-post")
     thread.start()
 
-    while not done.is_set():
-        if cancel_check:
-            cancel_check()
-        done.wait(timeout=0.2)
+    try:
+        while not done.is_set():
+            if cancel_check:
+                cancel_check()
+            done.wait(timeout=0.2)
+    except StepError:
+        raise
 
     if error_box:
         raise error_box[0]
     return result_box["resp"]
+
 
 
 def transcribe_chunk(

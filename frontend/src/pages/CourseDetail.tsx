@@ -119,8 +119,10 @@ export default function CourseDetail() {
       setMindmap(overview.mindmap);
       setTranscripts(transcriptList);
       setCoursewarePages(coursewareList);
+      console.log('[refreshAll] ok:', { kp: overview.keypoints.length, sm: !!overview.summary, mm: !!overview.mindmap, tr: transcriptList.length, cw: coursewareList.length });
       return overview;
-    } catch {
+    } catch (e) {
+      console.warn('[refreshAll] failed:', e);
       return null;
     }
   }, []);
@@ -137,7 +139,10 @@ export default function CourseDetail() {
       setKeypoints(overview.keypoints);
       setSummary(overview.summary);
       setMindmap(overview.mindmap);
-    } catch {}
+      console.log('[refreshOverview] ok:', { kp: overview.keypoints.length, sm: !!overview.summary, mm: !!overview.mindmap });
+    } catch (e) {
+      console.warn('[refreshOverview] failed:', e);
+    }
   }, []);
 
   /** 发起解析：调 parseReplay 后写入全局 task store 并订阅。 */
@@ -244,6 +249,7 @@ export default function CourseDetail() {
       if (t.current_step !== lastStepRef.current) {
         const prevStep = lastStepRef.current;
         lastStepRef.current = t.current_step ?? null;
+        console.log('[onTask] step change:', { prev: prevStep, cur: t.current_step, lecture_id: t.lecture_id, activeLectureId });
         if (t.lecture_id && t.lecture_id === activeLectureId) {
           const isLlm = t.current_step?.startsWith('llm');
           const wasLlm = prevStep?.startsWith('llm');
@@ -278,10 +284,13 @@ export default function CourseDetail() {
       }
     },
     onTerminal: (t) => {
+      console.log('[onTerminal] task:', { id: t.id, status: t.status, lecture_id: t.lecture_id, activeLectureId });
       setActiveTaskId(null);
       setRegeneratingTarget(null);
       if (t.lecture_id && t.lecture_id === activeLectureId) {
         refreshAll(t.lecture_id);
+      } else {
+        console.warn('[onTerminal] lecture_id mismatch, skip refreshAll:', { task_lecture: t.lecture_id, activeLectureId });
       }
       // 任务终态时重新拉取 replays，更新 has_result/has_full_result 标签状态并缓存
       if (t.lecture_id) {
