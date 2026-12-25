@@ -742,19 +742,19 @@ def _run_courseware_async(
                         if task_progress_store.is_cancelled(task_id):
                             raise StepError("CANCELLED", "用户取消", step="orchestrator")
                         if phase == "frame":
-                            pct = 5
-                            detail = "courseware|frame"
+                            pct = int(50 * current / max(1, total))
+                            detail = f"courseware|frame|{current}/{total}"
                         elif phase == "phash":
-                            pct = 5 + int(15 * current / max(1, total))
+                            pct = 50 + int(20 * current / max(1, total))
                             detail = f"courseware|phash|{current}/{total}"
                         elif phase == "detect":
-                            pct = 25
-                            detail = f"courseware|detect|{pages}"
+                            pct = 70 + int(8 * current / max(1, total))
+                            detail = f"courseware|detect|{current}/{total}"
                         elif phase == "dedup":
-                            pct = 30
-                            detail = f"courseware|dedup|{pages}"
+                            pct = 78 + int(4 * current / max(1, total))
+                            detail = f"courseware|dedup|{current}/{total}"
                         elif phase == "save":
-                            pct = 30 + int(65 * current / max(1, total))
+                            pct = 82 + int(18 * current / max(1, total))
                             detail = f"courseware|save|{current}/{total}"
                         else:
                             return
@@ -802,165 +802,6 @@ def _run_courseware_async(
         db.close()
 
 
-
-def _run_courseware_step(
-    db: Session, task: ParseTask, ctx: CourseContext, start_pct: int = 65
-) -> None:
-    """课件页提取步骤（M4）。非阻塞：失败只记 warning，不影响任务成功状态。
-
-    已有课件页时跳过提取；课件流缺失时尝试通过平台 API 重新获取；
-    提取失败记 COURSEWARE_EXTRACT_FAIL。
-    使用 courseware_running 状态，进度区间 start_pct→88%，带子进度。
-    """
-    if task.lecture_id:
-        existing_pages = (
-            db.query(CoursewarePage).filter(CoursewarePage.lecture_id == task.lecture_id).count()
-        )
-        if existing_pages > 0:
-            logger.info("[task={}] 已有课件页 {} 页，跳过课件页提取", task.id, existing_pages)
-            return
-
-    vga_url = ctx.vga_stream_url
-
-    # vga_stream_url 缺失时，非平台课程直接用上传视频文件抽帧
-    if not vga_url:
-        lecture = db.get(Lecture, task.lecture_id) if task.lecture_id else None
-        if not lecture:
-            logger.warning(
-                "[task={}] COURSEWARE_STREAM_MISSING：lecture 不存在，跳过课件页提取", task.id
-            )
-            return
-
-        course = ctx.course
-        if course.source != "platform":
-            # 上传视频：直接用本地视频文件抽帧，无需 VGA 流
-            if lecture.video_url:
-                vga_url = lecture.video_url
-                logger.info(
-                    "[task={}] 非平台课程，使用本地视频文件提取课件页：{}", task.id, vga_url[:80]
-                )
-            else:
-                logger.warning(
-                    "[task={}] COURSEWARE_STREAM_MISSING：上传视频无 video_url，跳过课件页提取",
-                    task.id,
-                )
-                return
-        elif not lecture.platform_replay_id:
-            logger.warning(
-                "[task={}] COURSEWARE_STREAM_MISSING："
-                "课件流地址缺失且无平台回放信息，跳过课件页提取",
-                task.id,
-            )
-            return
-        elif not course.platform_c_id:
-            logger.warning(
-                "[task={}] COURSEWARE_STREAM_MISSING："
-                "课件流地址缺失且课程无平台 cId，跳过课件页提取",
-                task.id,
-            )
-            return
-        else:
-            user = db.get(User, task.initiated_by) if task.initiated_by else None
-            if not user or not user.platform_cookies:
-                logger.warning(
-                    "[task={}] COURSEWARE_STREAM_MISSING："
-                    "课件流地址缺失且无平台登录凭证，跳过课件页提取",
-                    task.id,
-                )
-                return
-
-            try:
-                cookies = _normalize_cookies(json.loads(user.platform_cookies))
-                replay_id = int(lecture.platform_replay_id)
-                logger.info(
-                    "[task={}] vga_stream_url 缺失，重新获取 course_id={} replay_id={}",
-                    task.id,
-                    course.id,
-                    replay_id,
-                )
-                db.commit()  # 释放连接，避免平台 API 调用期间持有连接池资源
-                stream_map, extracted_uid = asyncio.run(
-                    platform.get_stream_map_via_browser(
-                        cookies, replay_id, user.ve_user_id, course.platform_c_id
-                    )
-                )
-                vga_url = stream_map.get("vgaStreamHlsUrl") or stream_map.get("vgaStreamUrl") or ""
-                if not vga_url:
-                    logger.warning(
-                        "[task={}] COURSEWARE_STREAM_MISSING："
-                        "重新获取后仍无 vga 流，跳过课件页提取",
-                        task.id,
-                    )
-                    return
-
-                lecture.vga_stream_url = vga_url[:1024]
-                if extracted_uid and user.ve_user_id != extracted_uid:
-                    user.ve_user_id = extracted_uid
-                db.commit()
-                logger.info("[task={}] vga_stream_url 重新获取成功", task.id)
-            except Exception as exc:
-                logger.warning(
-                    "[task={}] COURSEWARE_STREAM_MISSING：重新获取 vga 流失败，跳过课件页提取：{}",
-                    task.id,
-                    exc,
-                )
-                return
-
-    if not task.lecture_id:
-        logger.warning("[task={}] 课件页提取跳过：任务无 lecture_id", task.id)
-        return
-
-    lecture = db.get(Lecture, task.lecture_id)
-    if not lecture:
-        logger.warning("[task={}] 课件页提取跳过：lecture 不存在", task.id)
-        return
-
-    duration = float(ctx.duration_sec or 0)
-    try:
-        task_service.update_status(db, task.id, "courseware_running", start_pct, "courseware|frame")
-
-        _courseware_last_sync = [0.0]
-
-        def _on_courseware_progress(phase: str, current: int = 0, total: int = 0, pages: int = 0):
-            if task_progress_store.is_cancelled(task.id):
-                raise StepError("CANCELLED", "用户取消", step="orchestrator")
-            if phase == "frame":
-                pct = start_pct + 2
-                detail = "courseware|frame"
-            elif phase == "phash":
-                pct = start_pct + 2 + int(3 * current / max(1, total))
-                detail = f"courseware|phash|{current}/{total}"
-            elif phase == "detect":
-                pct = start_pct + 5
-                detail = f"courseware|detect|{pages}"
-            elif phase == "dedup":
-                pct = start_pct + 7
-                detail = f"courseware|dedup|{pages}"
-            elif phase == "save":
-                pct = start_pct + 7 + int(3 * current / max(1, total))
-                detail = f"courseware|save|{current}/{total}"
-            else:
-                return
-            _throttled_status_update(
-                task.id, "courseware_running", pct, detail, _courseware_last_sync
-            )
-
-        pages = courseware.extract_courseware_pages(
-            vga_url,
-            lecture.platform_replay_id,
-            duration,
-            progress_callback=_on_courseware_progress,
-            task_id=task.id,
-        )
-        if pages:
-            persist.save_courseware_pages(db, task.id, task.course_id, task.lecture_id, pages)
-            logger.info("[task={}] 课件页已落库：{} 页", task.id, len(pages))
-        else:
-            logger.info("[task={}] 课件页提取完成但无有效页面", task.id)
-    except Exception as exc:  # noqa: BLE001 - 课件失败不影响主结果
-        logger.warning(
-            "[task={}] COURSEWARE_EXTRACT_FAIL：课件页提取失败，不影响任务成功：{}", task.id, exc
-        )
 
 
 def _parse_out_time(out_time: str) -> float:
@@ -1030,8 +871,10 @@ def _update_status_fresh(
 
 def _release_db(db: Session) -> None:
     """提交并关闭 db session，归还连接到连接池。"""
-    db.commit()
-    db.close()
+    try:
+        db.commit()
+    finally:
+        db.close()
 
 
 def _reacquire_db(task_id: int) -> tuple[Session, ParseTask]:
@@ -1039,6 +882,36 @@ def _reacquire_db(task_id: int) -> tuple[Session, ParseTask]:
     db = SessionLocal()
     task = db.get(ParseTask, task_id)
     return db, task
+
+
+def _check_llm_results(db: Session, lecture_id: int, user_id: str | None) -> list[str]:
+    """检查三项 LLM 结果（重点/总结/导图）是否都已存在，返回缺失项列表。"""
+    missing: list[str] = []
+    has_keypoints = (
+        db.query(Keypoint)
+        .filter(Keypoint.lecture_id == lecture_id, Keypoint.user_id == user_id)
+        .first()
+        is not None
+    )
+    has_summary = (
+        db.query(Summary)
+        .filter(Summary.lecture_id == lecture_id, Summary.user_id == user_id)
+        .first()
+        is not None
+    )
+    has_mindmap = (
+        db.query(Mindmap)
+        .filter(Mindmap.lecture_id == lecture_id, Mindmap.user_id == user_id)
+        .first()
+        is not None
+    )
+    if not has_keypoints:
+        missing.append("重点")
+    if not has_summary:
+        missing.append("总结")
+    if not has_mindmap:
+        missing.append("导图")
+    return missing
 
 
 def _validate_audio(path: Path) -> bool:
@@ -1349,9 +1222,28 @@ def run_regeneration(task_id: int, target: str) -> None:
 
         _check_cancelled(task_id)
         db, task = _reacquire_db(task_id)
-        task_service.update_status(db, task_id, "succeeded", 100, "done")
-        task.finished_at = datetime.now().replace(microsecond=0)
-        db.commit()
+
+        # 原任务是 LLM_PARTIAL_FAIL 时，只有三项 LLM 结果都存在才标记成功；
+        # 否则保持 failed + LLM_PARTIAL_FAIL，让用户继续补全剩余子项。
+        if task.error_code == LLM_PARTIAL_FAIL and task.lecture_id:
+            missing = _check_llm_results(db, task.lecture_id, task.initiated_by)
+            if missing:
+                logger.info(
+                    "[task={}] 重新生成 {} 成功，但仍有缺失子项：{}，保持 LLM_PARTIAL_FAIL",
+                    task_id, target, missing,
+                )
+                task_service.mark_failed(
+                    db, task_id, LLM_PARTIAL_FAIL,
+                    "部分解析失败：" + "、".join(missing) + "仍缺失",
+                )
+            else:
+                task_service.update_status(db, task_id, "succeeded", 100, "done")
+                task.finished_at = datetime.now().replace(microsecond=0)
+                db.commit()
+        else:
+            task_service.update_status(db, task_id, "succeeded", 100, "done")
+            task.finished_at = datetime.now().replace(microsecond=0)
+            db.commit()
     except Exception as exc:  # noqa: BLE001
         # db 可能已在耗时步骤中释放，确保异常处理有可用 session
         try:

@@ -50,26 +50,30 @@
 > 与 LLM 共用 `SILICONFLOW_API_KEY` / `SILICONFLOW_BASE_URL`，仅模型不同。
 | 变量 | 说明 |
 | --- | --- |
+| `SILICONFLOW_API_KEY` | API Key（ASR 与 LLM 共用）|
+| `SILICONFLOW_BASE_URL` | https://api.siliconflow.cn/v1 |
 | `SILICONFLOW_ASR_MODEL` | `FunAudioLLM/SenseVoiceSmall`（默认）|
 | `SILICONFLOW_ASR_TIMEOUT` | 单次请求超时（秒），默认 120 |
 | `SILICONFLOW_ASR_WORKERS` | 并行上传片段数，默认 4 |
+| `SILICONFLOW_ASR_MAX_CONCURRENCY` | ASR 按 api_key 隔离的并发上限，默认 2 |
+| `SILICONFLOW_ASR_MAX_RETRY` | 429 限流时指数退避重试次数，默认 3 |
+| `SILICONFLOW_ASR_MIN_INTERVAL` | 请求最小间隔（秒），平滑速率防 429，默认 0.3 |
 
 ### 硅基流动大模型
 | 变量 | 说明 |
 | --- | --- |
-| `SILICONFLOW_API_KEY` | API Key |
-| `SILICONFLOW_BASE_URL` | https://api.siliconflow.cn/v1 |
-| `SILICONFLOW_MODEL` | `Qwen3-8B`（默认）|
-| `SILICONFLOW_TIMEOUT` / `SILICONFLOW_MAX_RETRY` | 超时与重试 |
-| `SILICONFLOW_MAX_INPUT_CHARS` | 单次投喂最大字符数，超出后按时间窗口分段做 map-reduce |
-| `SILICONFLOW_LLM_TASK_WORKERS` | 三子任务（重点/总结/导图）并行度，默认 1，1=串行 |
+| `SILICONFLOW_LLM_MODEL` | `Qwen/Qwen3-8B`（默认）|
+| `SILICONFLOW_LLM_TIMEOUT` | 单次请求超时（秒），默认 600 |
+| `SILICONFLOW_LLM_MAX_RETRY` | 重试次数，默认 3 |
+| `SILICONFLOW_LLM_MAX_INPUT_CHARS` | 单次投喂最大字符数，超出后按时间窗口分段做 map-reduce |
+| `SILICONFLOW_LLM_MAX_TOKENS` | 单次 LLM 输出最大 token 数，默认 16384 |
 | `SILICONFLOW_LLM_WORKERS` | 单个子任务内分段（map 阶段）并行度，默认 1 |
-| `SILICONFLOW_LLM_MAX_CONCURRENCY` | 全局在飞 LLM 请求上限（两个并行度的最终闸门），默认 1 |
+| `SILICONFLOW_LLM_MAX_CONCURRENCY` | 全局在飞 LLM 请求上限，默认 1 |
 | `SILICONFLOW_HTTP_MAX_CONNECTIONS` | LLM/ASR 共享连接池的最大连接数，默认 20 |
 | `SILICONFLOW_HTTP_MAX_KEEPALIVE` | 保持复用的 keep-alive 连接数，默认 10 |
 | `SILICONFLOW_HTTP_KEEPALIVE_EXPIRY` | keep-alive 空闲回收时间（秒），默认 30.0 |
 
-> 并发相关变量只在性能上有差别：调大能压缩端到端时延，但会更容易撞上对端 429；`MAX_CONCURRENCY` 是硬闸门，前两个并行度再大也不会超过它。
+> 并发相关变量只在性能上有差别：调大能压缩端到端时延，但会更容易撞上对端 429；`MAX_CONCURRENCY` 是硬闸门，并行度再大也不会超过它。
 
 ### 课程平台对接（北交大 SSO + 平台 API）
 | 变量 | 说明 |
@@ -86,7 +90,8 @@
 | 变量 | 说明 |
 | --- | --- |
 | `TASK_TOTAL_TIMEOUT` | 单任务整体超时（秒）|
-| `TASK_MAX_CONCURRENT` | BackgroundTasks 并发上限 |
+| `TASK_AUDIO_MAX_CONCURRENCY` | 音频提取步骤并发上限 |
+| `TASK_COURSEWARE_MAX_CONCURRENCY` | 课件提取步骤并发上限 |
 | `TIMESTAMP_TOLERANCE_SEC` | 跳转偏差容忍（NFR-02）|
 | `VTT_MIN_COVERAGE` | VTT 字幕覆盖阈值（平台已有字幕的最低覆盖率，低于此值仍走 ASR）|
 

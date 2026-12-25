@@ -1,14 +1,45 @@
 """登录/Token 接口。"""
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
-from app.db.models import User
+from app.api.deps import get_authenticated_user
+from app.core.exceptions import AuthError
+from app.core.security import create_access_token, verify_password
+from app.db.models import Admin, User
+from app.db.session import get_db
 from app.schemas.user import UserOut
 
 router = APIRouter()
 
 
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class LoginOut(BaseModel):
+    access_token: str
+    user: UserOut
+
+
+@router.post("/login", response_model=LoginOut)
+def login(body: LoginIn, db: Session = Depends(get_db)) -> dict:
+    stmt = select(Admin).where(Admin.username == body.username)
+    admin = db.execute(stmt).scalar_one_or_none()
+    if not admin or not verify_password(body.password, admin.hashed_password):
+        raise AuthError("账号或密码错误")
+    if not admin.is_active:
+        raise AuthError("账号已禁用")
+    token = create_access_token(f"admin:{admin.id}")
+    return {
+        "access_token": token,
+        "user": {"user_id": admin.username, "role": "admin"},
+    }
+
+
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(get_current_user)) -> User:
+def me(user: User | Admin = Depends(get_authenticated_user)) -> User | Admin:
     return user
