@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,10 +38,10 @@ def extract_courseware_pages(
     图片存储在 courseware_image_dir/{replay_id}/ 下，与音频缓存命名保持一致。
 
     progress_callback(phase, current, total, pages) 在各阶段调用：
-    - phase="frame"：ffmpeg 抽帧完成（current=0, total=帧数, pages=0）
+    - phase="frame"：抽帧进度（current=已抽取帧数, total=预估总帧数, pages=0）
     - phase="phash"：pHash 计算进度（current=已处理帧数, total=总帧数, pages=0）
-    - phase="detect"：换页检测完成（current=0, total=0, pages=检测到的页数）
-    - phase="dedup"：去重完成（current=0, total=0, pages=去重后页数）
+    - phase="detect"：换页检测进度（current=已处理帧数, total=总帧数, pages=已检测到的页数）
+    - phase="dedup"：去重进度（current=已处理页数, total=总页数, pages=去重后页数）
     - phase="save"：保存图片进度（current=已保存页数, total=总页数, pages=0）
 
     cancel_check() 在各阶段之间调用，抛出 StepError("CANCELLED") 时立即退出。
@@ -65,11 +66,11 @@ def extract_courseware_pages(
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
-        frames = _extract_frames(vga_stream_url, interval, tmp_path, task_id)
+        frames = _extract_frames(
+            vga_stream_url, interval, tmp_path, task_id, duration_sec, progress_callback
+        )
         if cancel_check:
             cancel_check()
-        if progress_callback:
-            progress_callback("frame", 0, len(frames), 0)
 
         if len(frames) < 2:
             logger.warning("[courseware] 帧数不足（{}），跳过课件页提取", len(frames))
@@ -86,19 +87,16 @@ def extract_courseware_pages(
             min_consecutive,
             duration_sec,
             cancel_check,
+            progress_callback,
         )
         logger.info("[courseware] 换页检测完成：{} 页（检测前）", len(pages))
         if cancel_check:
             cancel_check()
-        if progress_callback:
-            progress_callback("detect", 0, 0, len(pages))
 
-        pages = _dedup_pages(pages, threshold)
+        pages = _dedup_pages(pages, threshold, progress_callback)
         logger.info("[courseware] 去重后剩余 {} 页", len(pages))
         if cancel_check:
             cancel_check()
-        if progress_callback:
-            progress_callback("dedup", 0, 0, len(pages))
 
         saved_pages = _save_page_images(pages, out_dir, replay_id, progress_callback, cancel_check)
         logger.info("[courseware] 课件页提取完成：{} 页", len(saved_pages))
@@ -110,11 +108,13 @@ def _extract_frames(
     interval: float,
     out_dir: Path,
     task_id: int | None = None,
+    duration_sec: float = 0,
+    progress_callback: Callable[[str, int, int, int], None] | None = None,
 ) -> list[Path]:
     """用 ffmpeg 按固定间隔从课件流抽帧。
 
     进程注册到 proc_registry，用户取消时 proc_registry.terminate(task_id)
-    能立即杀掉此 ffmpeg 进程。
+    能立即杀掉此 ffmpeg 进程。抽帧期间通过文件计数估算进度。
     """
     is_local = not stream_url.startswith(("http://", "https://"))
 
@@ -128,7 +128,7 @@ def _extract_frames(
             stream_url,
             "-vf",
             f"fps=1/{interval}",
-            str(out_dir / "frame_%05d.png"),
+            str(out_dir / "frame_%05d.jpg"),
         ]
     else:
         cmd = [
@@ -156,9 +156,11 @@ def _extract_frames(
             stream_url,
             "-vf",
             f"fps=1/{interval}",
-            str(out_dir / "frame_%05d.png"),
+            str(out_dir / "frame_%05d.jpg"),
         ]
     logger.debug("[courseware] ffmpeg 命令：{}", " ".join(cmd))
+    estimated_total = max(1, int(duration_sec / interval)) if duration_sec > 0 else 0
+    monitor_stop = threading.Event()
     proc: subprocess.Popen | None = None
     try:
         proc = subprocess.Popen(
@@ -171,6 +173,16 @@ def _extract_frames(
         )
         if task_id is not None:
             proc_registry.register(task_id, proc)
+
+        if progress_callback and estimated_total > 0:
+            def _monitor() -> None:
+                while not monitor_stop.is_set():
+                    count = len(list(out_dir.glob("frame_*.jpg")))
+                    progress_callback("frame", count, estimated_total, 0)
+                    monitor_stop.wait(3)
+
+            threading.Thread(target=_monitor, daemon=True).start()
+
         stdout, stderr = proc.communicate(timeout=600)
         if proc.returncode != 0:
             if task_id is not None and proc_registry.was_killed(task_id):
@@ -185,6 +197,7 @@ def _extract_frames(
     except FileNotFoundError:
         raise OSError("ffmpeg 未安装") from None
     finally:
+        monitor_stop.set()
         if proc is not None:
             if task_id is not None:
                 proc_registry.unregister(task_id)
@@ -196,8 +209,12 @@ def _extract_frames(
                     except Exception:  # noqa: BLE001
                         pass
 
-    frames = sorted(out_dir.glob("frame_*.png"))
+    frames = sorted(out_dir.glob("frame_*.jpg"))
     logger.info("[courseware] 抽取 {} 帧（间隔 {}s）", len(frames), interval)
+
+    if progress_callback and estimated_total > 0:
+        progress_callback("frame", len(frames), estimated_total, 0)
+
     return frames
 
 
@@ -231,6 +248,7 @@ def _detect_pages(
     min_consecutive: int,
     duration_sec: float,
     cancel_check: Callable[[], None] | None = None,
+    progress_callback: Callable[[str, int, int, int], None] | None = None,
 ) -> list[dict]:
     """基于 pHash 相似度检测换页，返回页面信息列表。
 
@@ -251,6 +269,7 @@ def _detect_pages(
     current_page_phash = phash_list[0]
     low_sim_count = 0
     potential_new_page_start = 0
+    total = len(phash_list)
 
     for i in range(1, len(phash_list)):
         if cancel_check and i % 100 == 0:
@@ -291,6 +310,9 @@ def _detect_pages(
         else:
             low_sim_count = 0
 
+        if progress_callback and (i % 100 == 0 or i == total - 1):
+            progress_callback("detect", i, total, len(pages))
+
     pages.append(
         {
             "start_frame": current_page_start,
@@ -302,10 +324,17 @@ def _detect_pages(
         }
     )
 
+    if progress_callback:
+        progress_callback("detect", total, total, len(pages))
+
     return pages
 
 
-def _dedup_pages(pages: list[dict], threshold: float) -> list[dict]:
+def _dedup_pages(
+    pages: list[dict],
+    threshold: float,
+    progress_callback: Callable[[str, int, int, int], None] | None = None,
+) -> list[dict]:
     """对所有课件页做 pHash 相似度去重（非仅相邻页）。
 
     _detect_pages 基于帧间变化检测换页，但可能存在误判：老师翻回之前的页面
@@ -320,8 +349,9 @@ def _dedup_pages(pages: list[dict], threshold: float) -> list[dict]:
     deduped: list[dict] = []
     deduped_hashes: list[object] = []
     skipped = 0
+    total = len(pages)
 
-    for page in pages:
+    for idx, page in enumerate(pages):
         h2 = imagehash.hex_to_hash(page["phash"])
         is_dup = False
         for h1 in deduped_hashes:
@@ -334,6 +364,9 @@ def _dedup_pages(pages: list[dict], threshold: float) -> list[dict]:
         if not is_dup:
             deduped.append(page)
             deduped_hashes.append(h2)
+
+        if progress_callback and ((idx + 1) % 5 == 0 or idx + 1 == total):
+            progress_callback("dedup", idx + 1, total, len(deduped))
 
     if skipped:
         logger.info("[courseware] 去重：跳过 {} 个重复页，保留 {} 页", skipped, len(deduped))

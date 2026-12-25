@@ -1,5 +1,5 @@
 """ORM 模型聚合。对应 docs/04-data-model.md。"""
-
+from app.db.models.admin import Admin
 from app.db.models.authorization import CourseAuthorization
 from app.db.models.course import Course
 from app.db.models.courseware_page import CoursewarePage
@@ -12,6 +12,7 @@ from app.db.models.transcript import Transcript
 from app.db.models.user import User
 
 __all__ = [
+    "Admin",
     "User",
     "Course",
     "CourseAuthorization",

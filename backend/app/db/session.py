@@ -5,19 +5,31 @@ from collections.abc import Generator
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 
-connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-engine = create_engine(
-    settings.database_url,
-    connect_args=connect_args,
-    pool_pre_ping=True,
-    pool_size=20,
-    max_overflow=10,
-    pool_timeout=60,
-    pool_recycle=3600,
-)
+_is_sqlite = settings.database_url.startswith("sqlite")
+
+if _is_sqlite:
+    # SQLite: NullPool 避免连接池耗尽，每次创建新连接用完即关。
+    # SQLite 连接创建开销极小（仅打开文件），且 WAL 模式支持并发读。
+    engine = create_engine(
+        settings.database_url,
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+        pool_pre_ping=True,
+    )
+else:
+    # PostgreSQL/MySQL: QueuePool 但减小容量，避免连接泄漏时池耗尽。
+    engine = create_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+        pool_timeout=10,
+        pool_recycle=3600,
+    )
 
 if settings.database_url.startswith("sqlite"):
 

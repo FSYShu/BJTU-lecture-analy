@@ -88,6 +88,7 @@ client.interceptors.response.use(
       if (msg.includes('认证') || msg.includes('token') || msg.includes('登录')) {
         err.config.__retried = true;
         localStorage.removeItem('token');
+        localStorage.removeItem('user');
 
         const store = useReLoginStore.getState();
         store.show();

@@ -26,6 +26,7 @@ from app.config import settings
 from app.core.exceptions import ExternalAPIError
 from app.core.security import create_access_token
 from app.db.models import (
+    Admin,
     Course,
     Keypoint,
     Lecture,
@@ -58,6 +59,20 @@ def _teacher(db: Session, username: str = "teacher1") -> User:
 
 def _student(db: Session, username: str = "student1") -> User:
     return create_user(db, username, role="student")
+
+
+def _admin(db: Session, username: str = "admin1") -> Admin:
+    from app.core.security import hash_password
+    admin = Admin(username=username, hashed_password=hash_password("test"))
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+    return admin
+
+
+def _admin_login(db: Session, username: str = "admin1") -> str:
+    admin = db.query(Admin).filter(Admin.username == username).first()
+    return create_access_token(f"admin:{admin.id}", {"role": "admin"})
 
 
 def _make_course(db: Session, **over) -> Course:
@@ -710,11 +725,11 @@ class TestAdmin:
         assert resp.status_code == 401
 
     def test_grant_success(self, client, db):
-        """TC-M-03 教师授权学生课程返回 201。"""
-        _teacher(db)
+        """TC-M-03 管理员授权学生课程返回 201。"""
+        _admin(db)
         student = _student(db)
         course = _make_course(db)
-        token = _login(db, "teacher1")
+        token = _admin_login(db)
         resp = client.post(
             f"{BASE}/admin/authorizations",
             json={"course_id": course.id, "user_id": student.user_id},
@@ -725,14 +740,14 @@ class TestAdmin:
 
     def test_grant_then_student_access(self, client, db):
         """TC-M-04 授权后学生可访问课程字幕资源。"""
-        teacher = _teacher(db)
+        _admin(db)
         student = _student(db)
         course = _make_course(db)
         task = _make_task(db, course.id, status="succeeded")
         db.add(Transcript(task_id=task.id, course_id=course.id, seq_index=0,
                           text="内容", start_sec=0.0, end_sec=1.0))
         db.commit()
-        token = _login(db, "teacher1")
+        token = _admin_login(db)
         client.post(
             f"{BASE}/admin/authorizations",
             json={"course_id": course.id, "user_id": student.user_id},
@@ -745,10 +760,10 @@ class TestAdmin:
 
     def test_revoke_then_student_lost_access(self, client, db):
         """TC-M-05 撤销授权后学生立即失去访问权限。"""
-        teacher = _teacher(db)
+        _admin(db)
         student = _student(db)
         course = _make_course(db)
-        token = _login(db, "teacher1")
+        token = _admin_login(db)
         grant_resp = client.post(
             f"{BASE}/admin/authorizations",
             json={"course_id": course.id, "user_id": student.user_id},
@@ -762,19 +777,19 @@ class TestAdmin:
 
     def test_revoke_not_found(self, client, db):
         """TC-M-06 撤销不存在的授权返回 404 AUTH_NOT_FOUND。"""
-        _teacher(db)
-        token = _login(db, "teacher1")
+        _admin(db)
+        token = _admin_login(db)
         resp = client.post(f"{BASE}/admin/authorizations/99999/revoke", headers=_headers(token))
         assert resp.status_code == 404
         assert resp.json()["code"] == "AUTH_NOT_FOUND"
 
     def test_failed_tasks_list(self, client, db):
-        """TC-M-07 教师可查看失败任务列表。"""
-        _teacher(db)
+        """TC-M-07 管理员可查看失败任务列表。"""
+        _admin(db)
         course = _make_course(db)
         _make_task(db, course.id, status="failed", error_code="ASR_FAIL", error_message="识别失败")
         _make_task(db, course.id, status="succeeded")
-        token = _login(db, "teacher1")
+        token = _admin_login(db)
         resp = client.get(f"{BASE}/admin/tasks/failed", headers=_headers(token))
         assert resp.status_code == 200
         body = resp.json()

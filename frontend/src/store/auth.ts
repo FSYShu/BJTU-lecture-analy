@@ -3,6 +3,7 @@ import type { User } from '@/types';
 import { useTaskStore } from '@/store/task';
 import { useCourseCacheStore } from '@/store/courseCache';
 import { useCourseListStore } from '@/store/courseListData';
+import { useNowPlayingStore } from '@/store/nowPlaying';
 
 interface AuthState {
   user: User | null;
@@ -47,6 +48,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     useTaskStore.getState().setActiveTasks([]);
     useTaskStore.getState().clearSucceededTasks();
     useCourseCacheStore.getState().clearAll();
+    useNowPlayingStore.getState().clear();
     useCourseListStore.setState({
       courses: [], replayCounts: {}, replayErrors: {},
       parsedCounts: {}, latestReplayDate: {}, allReplays: [],

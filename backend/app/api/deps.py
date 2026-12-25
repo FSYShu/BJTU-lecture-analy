@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError, AuthError, ForbiddenError
 from app.core.security import decode_access_token
-from app.db.models import CourseAuthorization, Lecture, User
+from app.db.models import Admin, CourseAuthorization, Lecture, User
 from app.db.session import get_db
 
 
@@ -34,6 +34,60 @@ def get_current_user(
     except JWTError as exc:
         raise AuthError("无效或过期的 Token") from exc
     user = db.get(User, payload["sub"])
+    if not user or not user.is_active:
+        raise AuthError("用户不存在或已禁用")
+    return user
+
+
+def get_current_admin(
+    authorization: str | None = Header(default=None),
+    token: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> Admin:
+    raw_token = None
+    if authorization and authorization.startswith("Bearer "):
+        raw_token = authorization.removeprefix("Bearer ").strip()
+    elif token:
+        raw_token = token
+    if not raw_token:
+        raise AuthError("缺少认证信息")
+    try:
+        payload = decode_access_token(raw_token)
+    except JWTError as exc:
+        raise AuthError("无效或过期的 Token") from exc
+    sub = payload["sub"]
+    if not sub.startswith("admin:"):
+        raise ForbiddenError("需要管理员权限")
+    admin = db.get(Admin, int(sub.removeprefix("admin:")))
+    if not admin or not admin.is_active:
+        raise AuthError("用户不存在或已禁用")
+    return admin
+
+
+def get_authenticated_user(
+    authorization: str | None = Header(default=None),
+    token: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> User | Admin:
+    """同时支持普通用户和管理员 token，用于 /me 等通用端点。"""
+    raw_token = None
+    if authorization and authorization.startswith("Bearer "):
+        raw_token = authorization.removeprefix("Bearer ").strip()
+    elif token:
+        raw_token = token
+    if not raw_token:
+        raise AuthError("缺少认证信息")
+    try:
+        payload = decode_access_token(raw_token)
+    except JWTError as exc:
+        raise AuthError("无效或过期的 Token") from exc
+    sub = payload["sub"]
+    if sub.startswith("admin:"):
+        admin = db.get(Admin, int(sub.removeprefix("admin:")))
+        if not admin or not admin.is_active:
+            raise AuthError("用户不存在或已禁用")
+        return admin
+    user = db.get(User, sub)
     if not user or not user.is_active:
         raise AuthError("用户不存在或已禁用")
     return user

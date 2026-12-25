@@ -1,6 +1,11 @@
+import containerQueries from '@tailwindcss/container-queries';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   darkMode: 'class',
+  future: {
+    hoverOnlyWhenSupported: true,
+  },
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
@@ -11,8 +16,9 @@ export default {
           700: '#1e5247', 800: '#193e36', 900: '#133028',
         },
         accent: {
-          50: '#fdf8ed', 100: '#f9edce', 200: '#f2d99c',
-          500: '#c4862e', 600: '#a06820', 700: '#7e4f18',
+          50: '#f4f1ec', 100: '#ebe0d0', 200: '#d8c8a8',
+          500: '#b08050', 600: '#8e6840', 700: '#704838',
+          800: '#523828', 900: '#3a2820',
         },
         success: {
           50: '#edf6f0', 100: '#d0e8d6', 200: '#a5d1af', 300: '#76b884',
@@ -32,10 +38,10 @@ export default {
         gray: {
           25: '#fcfaf7', 50: '#faf8f5', 100: '#ede9e1', 200: '#e2dbd3', 300: '#cbc6c1',
           400: '#a39e98', 500: '#807a74', 600: '#635e59',
-          700: '#4a4642', 800: '#2f2c29', 900: '#1c1a18',
+          700: '#4a4642', 725: '#423f3b', 750: '#3c3935', 775: '#363330', 800: '#2f2c29', 825: '#262321', 900: '#1c1a18',
         },
       },
     },
   },
-  plugins: [],
+  plugins: [containerQueries],
 };
