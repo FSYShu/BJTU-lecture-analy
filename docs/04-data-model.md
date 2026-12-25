@@ -6,12 +6,14 @@
 
 ```
 users ──< course_authorizations >── courses ──< lectures ──< parse_tasks ──< transcripts
-                                        │                         │            └── keypoint
-                                        │                         │            └── summary
-                                        │                         │            └── mindmap
-                                        │                         │            └── courseware_pages
-                                        │                         └── (任务状态机)
-                                        └── (课程元数据)
+                                         │                         │            └── keypoint
+                                         │                         │            └── summary
+                                         │                         │            └── mindmap
+                                         │                         │            └── courseware_pages
+                                         │                         └── (任务状态机)
+                                         └── (课程元数据)
+
+admins（独立管理员账号，不与 users 关联）
 ```
 
 - 一个 `course` 可被授权给多个 `user`（课程级授权，撤回通过删除条目实现）。
@@ -31,11 +33,26 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 | platform_cookies | TEXT | | 平台登录 cookies（JSON 字符串）|
 | cookies_updated_at | DATETIME | | cookies 更新时间 |
 | ve_user_id | INTEGER | | VE 课程平台用户 ID |
+| siliconflow_api_key | TEXT | | 用户自定义硅基流动 API Key（加密存储，为空则回退到全局 .env 配置）|
+| siliconflow_api_key_updated_at | DATETIME | | API Key 更新时间 |
 
 - SSO 登录成功后按 `user_id` upsert 用户，role 默认 `student`（北交大师生均可看课程）。
-- 不存储密码（SSO 认证由平台完成），管理员本地登录走 `auth_service` 单独路径。
+- 不存储密码（SSO 认证由平台完成），管理员本地登录走 `admins` 表单独路径。
+- `siliconflow_api_key` 通过 `app/security/crypto.py` 加密存储，读取时自动解密。
 
-### 2. courses — 课程
+### 2. admins — 管理员账号
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK, AUTOINCREMENT | 主键 |
+| username | TEXT | UNIQUE, NOT NULL | 管理员用户名 |
+| hashed_password | TEXT | NOT NULL | bcrypt 哈希密码 |
+| is_active | BOOLEAN | DEFAULT 1 | 是否启用 |
+
+- 独立于 `users` 表，管理员通过用户名/密码本地登录（不走 SSO）。
+- `role` 属性固定返回 `'admin'`，`user_id` 属性返回 `username`（兼容统一鉴权接口）。
+
+### 3. courses — 课程
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -51,7 +68,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 
 - 唯一索引：`(platform_course_id)` 用于重复导入识别（FR-01）。
 
-### 3. lectures — 课次回放
+### 4. lectures — 课次回放
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -69,7 +86,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - 复合唯一索引：`(course_id, platform_replay_id)` 用于同一课程下的回放去重。
 - 每节回放对应独立的 AI 解析结果（transcripts/keypoints/summary/mindmap/courseware_pages）。
 
-### 4. course_authorizations — 课程授权（P0，FR-13）
+### 5. course_authorizations — 课程授权（P0，FR-13）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -84,7 +101,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - **鉴权查询**：用户访问课程时校验 `course_authorizations` 中存在匹配条目，否则 403（NFR-07）。
 - **授权撤回**：通过删除 `course_authorizations` 条目实现，撤回后学生立即失去访问权限。
 
-### 5. parse_tasks — 解析任务（P0，FR-07/14）
+### 6. parse_tasks — 解析任务（P0，FR-07/14）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -107,7 +124,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - **状态机**：`queued → downloading → extracting_audio → asr_running → llm_running → courseware_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（重置原任务状态，从失败步骤重新开始）。
 - **取消机制**：用户取消时标记 `status=failed, error_code=CANCELLED`，`proc_registry.terminate()` 终止 ffmpeg 子进程，ASR 分片循环通过 `cancel_check` 回调检测取消信号。
 
-### 6. transcripts — 转写字幕（P0，FR-03，句级时间戳）
+### 7. transcripts — 转写字幕（P0，FR-03，句级时间戳）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -127,7 +144,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - 索引：`(course_id, start_sec)` 用于按播放进度查询当前字幕。
 - **跳转约束**：`start_sec` 与原视频时间对齐，偏差 ≤ `TIMESTAMP_TOLERANCE_SEC`（2 秒，NFR-02）。
 
-### 7. keypoints — 重点时间点（P0，FR-04）
+### 8. keypoints — 重点时间点（P0，FR-04）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -150,7 +167,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - **按用户隔离**：同一回放的不同用户解析结果独立存储，清除旧数据时按 `lecture_id + user_id` 删除，避免一个用户的解析覆盖另一个用户的结果。
 - **平台知识点复用**：平台 API 3 返回的已有知识点（zsd）可直接写入本表，设 `source_model='platform-zsd'`，与 LLM 生成的重点并存展示。
 
-### 8. summaries — 课程总结（P0，FR-05，分层）
+### 9. summaries — 课程总结（P0，FR-05，分层）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -170,7 +187,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - **按用户隔离**：同一回放的不同用户解析结果独立存储，清除旧数据时按 `lecture_id + user_id` 删除。
 - 内容**仅基于本节转写**生成，`source_model` 记录来源，前端展示 AI 标识（防幻觉）。
 
-### 9. mindmaps — 思维导图记录（P0，FR-06，两级）
+### 10. mindmaps — 思维导图记录（P0，FR-06，两级）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -189,7 +206,7 @@ users ──< course_authorizations >── courses ──< lectures ──< par
 - **两级结构**：课程主题 → 知识模块 → 知识点。知识点可携带 `timestamp_sec`，点击跳转视频。
 - 不做跨课程知识图谱（MVP 范围外）。
 
-### 10. courseware_pages — 课件页（P0，FR-20/P0-10）
+### 11. courseware_pages — 课件页（P0，FR-20/P0-10）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |

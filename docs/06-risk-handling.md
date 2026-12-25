@@ -6,8 +6,8 @@
 
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
-| 硅基流动 ASR 超时/中断 | `integrations/siliconflow_asr.py` 设置 `SILICONFLOW_ASR_TIMEOUT`；`pipeline/retry.py` 指数退避重试 `SILICONFLOW_MAX_RETRY` 次；仍失败则任务 `failed`，`error_code=ASR_TIMEOUT`，保留已下载视频供重试 | integrations + pipeline |
-| 硅基流动 LLM 超时/错误 | `integrations/siliconflow_llm.py` 设置 `SILICONFLOW_TIMEOUT`；重试 `SILICONFLOW_MAX_RETRY` 次；降级：若重点/总结/导图任一子任务失败，记录部分失败但任务整体可标记 `failed` 供重试，已生成的部分结果不回滚丢失 | integrations + pipeline |
+| 硅基流动 ASR 超时/中断 | `integrations/siliconflow_asr.py` 设置 `SILICONFLOW_ASR_TIMEOUT`；`pipeline/retry.py` 指数退避重试 `SILICONFLOW_ASR_MAX_RETRY` 次；仍失败则任务 `failed`，`error_code=ASR_TIMEOUT`，保留已提取音频供重试 | integrations + pipeline |
+| 硅基流动 LLM 超时/错误 | `integrations/siliconflow_llm.py` 设置 `SILICONFLOW_LLM_TIMEOUT`；重试 `SILICONFLOW_LLM_MAX_RETRY` 次；降级：若重点/总结/导图任一子任务失败，已完成的结果先落库，任务标记 `failed` + `LLM_PARTIAL_FAIL` 供重试 | integrations + pipeline |
 | 硅基流动 API 451 错误 | 后端自动重试（3s 固定延迟，最多 3 次）；前端友好中文提示"AI 服务暂时受限" | integrations + 前端 |
 | 课程平台接口不可达 | `integrations/platform.py` 设置 `PLATFORM_REQUEST_TIMEOUT`；`integrations/circuit_breaker.py` 熔断器保护，熔断期间静默拒绝，网站依靠数据库缓存维持功能；失败标记 `PLATFORM_UNREACHABLE`；MVP 可用单条人工导入替代（FR-01）| integrations |
 | API 限流/429 | retry.py 识别 429 状态码，按 `Retry-After` 头等待后重试 | pipeline/retry.py |
@@ -22,7 +22,7 @@
 | 失败可重试 | `POST /api/v1/tasks/{id}/retry` 重置原任务状态，从失败步骤重新开始；复用已下载视频缓存 | api/v1/tasks.py + services/task_service.py |
 | 已缓存结果不丢失 | `pipeline/steps/persist.py` 用数据库事务，失败回滚；重试重置原任务而非新建 | pipeline/steps/persist.py |
 | 长视频超时 | `TASK_TOTAL_TIMEOUT` 整体超时控制；超时标记 `failed`，`error_code=TOTAL_TIMEOUT` | pipeline/orchestrator.py |
-| 并发上限 | `TASK_MAX_CONCURRENT` 限制 BackgroundTasks 并发，超出排队 | config + workers |
+| 并发上限 | 步骤级并发控制：`TASK_AUDIO_MAX_CONCURRENCY` 限制音频提取并发，`TASK_COURSEWARE_MAX_CONCURRENCY` 限制课件提取并发，ASR 按 api_key 隔离限流（`SILICONFLOW_ASR_MAX_CONCURRENCY`）| config + workers |
 | 任务取消不及时 | `POST /api/v1/tasks/{id}/cancel` 标记 `CANCELLED`；`proc_registry.terminate()` 终止 ffmpeg 子进程；ASR 分片循环通过 `cancel_check` 回调在分片边界检测取消信号，立即终止 | api/v1/tasks.py + pipeline/proc_registry.py + integrations/siliconflow_asr.py |
 | 后端重启中断任务 | `main.py` lifespan 启动时扫描 `ACTIVE_TASK_STATUSES` 的任务，标记 `failed, error_code=INTERRUPTED`；单测进程跳过此逻辑 | main.py |
 
@@ -40,8 +40,8 @@
 
 | 风险 | 代码处理 | 位置 |
 | --- | --- | --- |
-| 磁盘被视频/音频缓存撑爆 | `core/cleanup.py` 按 `CACHE_RETENTION_DAYS` 清理过期文件；`scripts/cleanup_cache.py` 手动触发 | core/cleanup.py |
-| 中间音频残留 | 任务成功且 `CLEANUP_AUDIO_AFTER_TASK=true` 时立即删除音频；失败任务保留视频供重试 | pipeline + cleanup |
+| 磁盘被音频/课件缓存撑爆 | `core/cleanup.py` 按 `CACHE_RETENTION_DAYS` 清理过期文件；`scripts/cleanup_cache.py` 手动触发 | core/cleanup.py |
+| 中间音频残留 | 任务成功且 `CLEANUP_AUDIO_AFTER_TASK=true` 时立即删除音频；失败任务保留音频供重试 | pipeline + cleanup |
 | 课件页图片残留 | 课件页图片落 `storage/courseware/`，同样按 `CACHE_RETENTION_DAYS` 清理 | core/cleanup.py |
 | 日志膨胀 | 日志按大小/时间轮转（logging 配置 RotatingFileHandler），独立目录 `storage/logs/` | core/logging.py |
 | 数据库文件膨胀 | SQLite `VACUUM` 可由运维脚本定期执行；WAL 模式自动 checkpoint | scripts/ |
@@ -73,7 +73,7 @@
 | SSO Cookie 过期 | `platform.py` 缓存 Cookie 并记录获取时间，超过 `PLATFORM_COOKIE_TTL` 自动重新登录；API 返回 302 跳转登录页时触发重新登录；前端检测到登录失效弹窗提示用户重新登录 | integrations/platform.py + 前端 |
 | 平台 API 熔断 | `integrations/circuit_breaker.py` 熔断器，平台连续失败时进入熔断状态（30s 冷却），熔断期间静默拒绝不产生日志，网站依靠数据库缓存维持功能 | integrations/circuit_breaker.py |
 | 校外访问限制 | 视频流服务器仅校内可达；前端 `<video>` 直连学校服务器，校外用户无法播放——部署文档需注明"前端访问者需在校内网络或 VPN 环境下" | 前端 + 部署文档 |
-| 三路流磁盘占用 | 教师流 mp4 通常 200–500MB/节；`download.py` 下载前检查磁盘可用空间，不足时标记 `DISK_FULL`；`CACHE_RETENTION_DAYS` 定期清理 | pipeline/steps/download.py + core/cleanup.py |
+| 三路流磁盘占用 | 教师流音频提取后通常 50–150MB/节（FLAC）；`download.py` 下载前检查磁盘可用空间，不足时标记 `DISK_FULL`；`CACHE_RETENTION_DAYS` 定期清理 | pipeline/steps/download.py + core/cleanup.py |
 | 平台 IP 并发限制 | `platform.py` 串行调用平台 API（加 asyncio.Lock）；避免短时间大量请求触发平台限流/封禁 | integrations/platform.py |
 | 三路流地址失效 | API 2 返回的 HLS 地址可能有时效性；`download.py` 下载失败时重新调用 API 2 刷新地址后重试 | pipeline/steps/download.py |
 

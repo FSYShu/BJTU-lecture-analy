@@ -15,7 +15,7 @@ readme = "README.md"
 # 全部依赖锁定版本范围，uv.lock 锁定精确版本保证多电脑一致
 dependencies = [
     # Web 框架
-    "fastapi>=0.115,<0.116",
+    "fastapi>=0.168,<0.169",
     "uvicorn[standard]>=0.32,<0.33",
     # 配置
     "pydantic>=2.9,<3",
@@ -66,6 +66,10 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]  # FastAPI Depends() 在参数默认值中是标准模式
+
+[tool.ruff.lint.per-file-ignores]
+"app/integrations/platform.py" = ["E501"]  # 含嵌入 JavaScript 代码的多行字符串
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -77,7 +81,9 @@ testpaths = ["tests"]
 - `playwright` 从 optional `captcha` 分组提升为 required（SSO 登录依赖 Playwright）
 - Python 版本约束 `>=3.11` → `>=3.11,<3.15`
 - 新增 `Pillow` / `imagehash` / `python-pptx` / `img2pdf`（M4 课件模块依赖）
-- 新增 `[tool.ruff.lint]` 配置（select = E/F/I/UP/B）
+- `fastapi` 版本从 `>=0.115` 升级到 `>=0.168`
+- 新增 `[tool.ruff.lint]` 配置（select = E/F/I/UP/B，ignore = B008，per-file-ignores）
+- 前端新增 `@tailwindcss/container-queries`、`@tanstack/react-table`
 
 **锁定方式**：
 ```bash
@@ -103,15 +109,17 @@ uv lock --upgrade       # 升级锁
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-router-dom": "^6.27.0",
-    "axios": "^1.7.7",
+    "@tailwindcss/container-queries": "^0.1.1",
+    "@tanstack/react-table": "^8.21.3",
     "artplayer": "^5.4.0",
+    "axios": "^1.7.7",
     "hls.js": "^1.7.4",
     "markmap-common": "^0.18.8",
     "markmap-lib": "^0.18.11",
     "markmap-view": "^0.18.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.27.0",
     "zustand": "^5.0.1"
   },
   "devDependencies": {
@@ -130,6 +138,8 @@ uv lock --upgrade       # 升级锁
 **与文档初版的差异**：
 - `video.js` → `artplayer` + `hls.js`（ArtPlayer 更轻量，配合 hls.js 处理 HLS 流）
 - 新增 `markmap-common`（markmap 依赖项）
+- 新增 `@tailwindcss/container-queries`（容器查询支持）
+- 新增 `@tanstack/react-table`（表格组件）
 - 移除 `eslint` 相关 devDependencies（项目未使用 ESLint）
 
 **锁定方式**：

@@ -2,13 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+@keyframes statsFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 *::-webkit-scrollbar {
   width: 20px;
   height: 24px;
 }
 *::-webkit-scrollbar-track {
-  background-color: rgba(245, 235, 220, 0.5);
-
+  background-color: transparent;
+}
+*::-webkit-scrollbar-corner {
+  background-color: transparent;
 }
 *::-webkit-scrollbar-thumb {
   border: 6px solid transparent;
@@ -20,7 +27,10 @@
   background-color: rgba(47, 125, 112, 0.5);
 }
 .dark *::-webkit-scrollbar-track {
-  background-color: rgba(60, 55, 45, 0.4);
+  background-color: transparent;
+}
+.dark *::-webkit-scrollbar-corner {
+  background-color: transparent;
 }
 .dark *::-webkit-scrollbar-thumb {
   border: 6px solid transparent;
@@ -30,9 +40,7 @@
 .dark *::-webkit-scrollbar-thumb:hover {
   background-color: rgba(77, 155, 142, 0.5);
 }
-.sidebar-scroll::-webkit-scrollbar-track {
-  background-color: transparent;
-}
+
 /* 侧栏 replay 子项跑马灯滚动 */
 @keyframes sidebar-marquee {
   0% { transform: translateX(0); }
@@ -52,7 +60,6 @@
     -webkit-mask-image: linear-gradient(to left, transparent, black 1rem);
     mask-image: linear-gradient(to left, transparent, black 1rem);
   }
-960
   100% {
     -webkit-mask-image: linear-gradient(to left, transparent, black 0);
     mask-image: linear-gradient(to left, transparent, black 0);
@@ -81,6 +88,143 @@
 .sidebar-replay-link:has(.sidebar-left-mask-active) .sidebar-left-mask {
   animation: sidebar-left-mask-anim 1.5s linear infinite alternate;
 }
+/* 低性能设备：降级高开销视觉效果 */
+.low-perf .backdrop-blur-xl,
+.low-perf .backdrop-blur-sm,
+.low-perf .backdrop-blur-md {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.low-perf .blur-2xl,
+.low-perf .blur-xl {
+  filter: none;
+}
+
+/* 尊重用户系统偏好：减少动画 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .backdrop-blur-xl,
+  .backdrop-blur-sm,
+  .backdrop-blur-md {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .blur-2xl,
+  .blur-xl {
+    filter: none;
+  }
+}
+/* 窄屏 overlay 滚动条指示器 */
+/* overlay 滚动条：隐藏原生滚动条，用 JS 创建 fixed 指示器 */
+.overlay-scroll {
+  --scrollbar-inset: 0;
+  scrollbar-width: none;
+}
+.overlay-scroll::-webkit-scrollbar {
+  display: none;
+}
+/* overlay 指示器在有圆角的容器内需要上下缩进 */
+.overlay-scroll-lg {
+  --scrollbar-inset: 8px;
+}
+.overlay-scrollbar-indicator {
+  --indicator-w: 8px;
+  --indicator-r: 4px;
+  position: fixed;
+  width: var(--indicator-w);
+  border-radius: var(--indicator-r);
+  background-color: rgba(47, 125, 112, 0.4);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 50;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+@media (max-width: 767px) {
+  .overlay-scrollbar-indicator {
+    --indicator-w: 4px;
+    --indicator-r: 2px;
+  }
+}
+.dark .overlay-scrollbar-indicator {
+  background-color: rgba(77, 155, 142, 0.4);
+}
+/* 横向 overlay 滚动条指示器 */
+.overlay-scrollbar-indicator-h {
+  --indicator-h: 8px;
+  --indicator-r: 4px;
+  position: fixed;
+  height: var(--indicator-h);
+  border-radius: var(--indicator-r);
+  background-color: rgba(47, 125, 112, 0.4);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 50;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+@media (max-width: 767px) {
+  .overlay-scrollbar-indicator-h {
+    --indicator-h: 4px;
+    --indicator-r: 2px;
+  }
+}
+.dark .overlay-scrollbar-indicator-h {
+  background-color: rgba(77, 155, 142, 0.4);
+}
+/* 课程表圆角容器，横向指示器右侧圆角缩进 */
+.overlay-scroll-rounded-xl {
+  --scrollbar-inset-right: 12px;
+}
+
+/* 字幕导出底部栏响应式布局 */
+.export-footer {
+  container-type: inline-size;
+}
+@container (max-width: 600px) {
+  .export-right {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+@container (max-width: 420px) {
+  .export-button {
+    flex-basis: 100%;
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+/* 课件卡片 container query 容器 */
+.courseware-card {
+  container-type: inline-size;
+}
+
+/* 课件导出底部栏响应式布局 */
+.courseware-export-footer {
+  container-type: inline-size;
+}
+@container (max-width: 660px) {
+  .courseware-export-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .courseware-export-actions > button {
+    flex: 1;
+  }
+}
+@container (max-width: 420px) {
+  .courseware-export-right {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
 /* markmap 默认按浅色输出文字，暗色模式下统一改为浅色前景 */
 .dark .markmap text {
   fill: #d8d3ce;
@@ -115,4 +259,25 @@
 .art-video-player.art-fullscreen-web video::cue {
   line: 78%;
   font-size: 36px;
+}/* 页面底栏按钮定位（替代 Tailwind left-3/right-3，避免优先级冲突） */
+.app-footer-left { left: 12px; }
+.app-footer-right { right: 12px; }
+
+/* 触摸设备全屏时，控制栏适配屏幕圆角 */
+@media (hover: none), (pointer: coarse) {
+  .art-video-player:fullscreen .art-bottom,
+  .art-video-player:-webkit-full-screen .art-bottom,
+  .art-video-player.art-fullscreen .art-bottom,
+  .art-video-player.art-fullscreen-web .art-bottom {
+    padding-left: max(env(safe-area-inset-left), 28px);
+    padding-right: max(env(safe-area-inset-right), 28px);
+    padding-bottom: max(env(safe-area-inset-bottom), 14px);
+  }
+  /* 触摸设备底栏按钮安全区适配 */
+  .app-footer-left {
+    left: max(env(safe-area-inset-left), 20px);
+  }
+  .app-footer-right {
+    right: max(env(safe-area-inset-right), 20px);
+  }
 }
