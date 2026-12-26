@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>交大课录智析</title>
+    <script>
+      // 尽早注册 Service Worker，确保清缓存后仍能降级到维护页
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(function() {});
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

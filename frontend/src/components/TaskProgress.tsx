@@ -12,12 +12,12 @@ import { useFitZoom } from '@/hooks/useFitZoom';
 import type { Task } from '@/types';
 
 const ACTIVE_STATUSES = new Set([
-  'queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting',
+  'queued', 'fetching_metadata', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting',
 ]);
 
 const STATUS_LABEL: Record<string, string> = {
   queued: '排队中',
-  downloading: '获取元数据',
+  fetching_metadata: '获取元数据',
   extracting_audio: '提取音频',
   asr_running: '语音识别',
   llm_running: 'AI 解析',
@@ -41,6 +41,7 @@ const LLM_STEP_LABEL: Record<string, string> = {
 };
 
 const COURSEWARE_STEP_LABEL: Record<string, string> = {
+  queued: '排队中',
   frame: '抽帧中',
   phash: '计算特征',
   detect: '检测页面',
@@ -217,7 +218,14 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
         {cwVisible && (
           <>
             <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="text-gray-400 dark:text-gray-500">课件提取 · {cwStepLabel}</span>
+              <span className="text-gray-400 dark:text-gray-500">
+                课件提取 · {cwStepLabel}
+                {cwSub!.status === 'queued' && (() => {
+                  const parts = (cwSub!.current_step || '').split('|');
+                  if (parts.length >= 3) return ` · 前面还有 ${parts[2]} 个任务`;
+                  return '';
+                })()}
+              </span>
               <span className="text-gray-400 dark:text-gray-500 shrink-0">{cwSub!.progress}%</span>
             </div>
             <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">

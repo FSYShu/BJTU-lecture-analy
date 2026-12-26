@@ -75,15 +75,35 @@ export function useTaskWatcher(taskId: number | null, options: TaskWatcherOption
       void tick();
     };
 
-    streamTask(taskId, emit, controller.signal).catch(() => {
-      // 组件卸载 / 切换任务导致的中止不是故障，不再兜底轮询
-      if (!cancelled) startPolling();
-    });
+    const startStream = () => {
+      streamTask(taskId, emit, controller.signal).catch(() => {
+        if (!cancelled) startPolling();
+      });
+    };
+
+    startStream();
+
+    // 标签页切回前台时重新连接 SSE：浏览器后台会暂停 fetch 流式读取，
+    // 导致 SSE 静默断开。切回前台后重连，确保能收到后续进度推送和终态事件。
+    const handleVisibility = () => {
+      if (cancelled) return;
+      if (document.visibilityState !== 'visible') return;
+      // 先用 REST 拉一次最新状态补齐（SSE 重连有延迟），再重连 SSE
+      getTask(taskId).then((task) => {
+        if (cancelled) return;
+        emit(task);
+      }).catch(() => {});
+      // 重连 SSE（如果任务已终态，SSE 会立即推送终态帧并关闭）
+      startStream();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       cancelled = true;
       controller.abort();
       if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [taskId]);
 }

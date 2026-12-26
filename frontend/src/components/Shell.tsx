@@ -367,7 +367,7 @@ export default function Shell() {
               <span className="text-gray-300 dark:text-gray-600">|</span>
               <button onClick={handleLogout} className="text-gray-400 dark:text-gray-500 hover:text-danger-600 dark:hover:text-danger-500 transition-colors">退出</button>
               {userMenuOpen && (
-                <div className={isNarrow ? 'fixed right-2 top-14 pt-2 z-[400]' : 'absolute right-0 top-full pt-1 z-[400]'}>
+                <div className={isNarrow ? 'fixed right-6 top-12 pt-1 z-[400]' : 'absolute right-0 top-full pt-1 z-[400]'}>
                   <div className="flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-xl overflow-hidden">
                     <button
                       onClick={() => { setShowApiKeyModal(true); setUserMenuOpen(false); }}
@@ -409,11 +409,14 @@ export default function Shell() {
           </button>
         )}
         <span>AI 生成内容仅供参考 · v1.3.3</span>
-        <div ref={themeMenuRef} className="group absolute app-footer-right">
+        <div
+          ref={themeMenuRef}
+          className="group absolute app-footer-right"
+          onMouseEnter={() => { if (canHover) setThemeMenuOpen(true); }}
+          onMouseLeave={() => { if (canHover) setThemeMenuOpen(false); }}
+        >
           <button
             onClick={() => { if (!canHover) setThemeMenuOpen((v) => !v); else toggle(); }}
-            onMouseEnter={() => { if (canHover) setThemeMenuOpen(true); }}
-            onMouseLeave={() => { if (canHover) setThemeMenuOpen(false); }}
             title="界面显示"
             aria-label="界面显示"
             className={`p-2 -m-2 transition-colors ${themeMenuOpen ? 'text-primary-600 dark:text-primary-400' : 'text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400'}`}
@@ -423,7 +426,8 @@ export default function Shell() {
               <path d="M12 3 A9 9 0 0 1 12 21 Z" fill="currentColor" stroke="none" />
             </svg>
           </button>
-          <div className={`${themeMenuOpen ? 'flex' : 'hidden'} absolute bottom-full right-0 mb-1 flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-xl overflow-hidden z-[400]`}>
+          <div className={`${themeMenuOpen ? 'block' : 'hidden'} absolute bottom-full right-0`}>
+          <div className="mb-1 flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-xl overflow-hidden z-[400]">
             <button
               onClick={() => { setTheme('light'); setThemeMenuOpen(false); }}
               className={`flex items-center gap-2.5 px-4 py-2 text-sm whitespace-nowrap transition-colors ${
@@ -459,6 +463,7 @@ export default function Shell() {
               </svg>
               跟随系统
             </button>
+          </div>
           </div>
         </div>
       </footer>

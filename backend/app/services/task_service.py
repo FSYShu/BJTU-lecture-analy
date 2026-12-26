@@ -21,7 +21,7 @@ from app.services import task_progress_store
 
 ACTIVE_TASK_STATUSES = (
     "queued",
-    "downloading",
+    "fetching_metadata",
     "extracting_audio",
     "asr_running",
     "llm_running",
@@ -124,24 +124,14 @@ def retry_task(db: Session, failed_task_id: int, user_id: str) -> ParseTask:
 
     重置原任务而非新建任务，避免产生重复任务记录。orchestrator 会自动
     复用该任务已落库的转写结果和 audio_cache_path，跳过已完成的步骤。
+
+    课件页不清除：_start_courseware_thread 会检查 existing_pages > 0 自动跳过。
+    如需重新提取课件，使用"重新生成课件"功能（_regenerate_courseware）。
     """
 
     task = db.get(ParseTask, failed_task_id)
     if not task or task.status != "failed":
         raise AppError("TASK_NOT_RETRYABLE", "仅失败任务可重试", 422)
-
-    # 清除已有的课件页，以便重试时课件步骤能重新执行
-    # （_start_courseware_thread 检查 existing_pages > 0 会跳过课件提取）
-    if task.lecture_id:
-        deleted = (
-            db.query(CoursewarePage)
-            .filter(CoursewarePage.lecture_id == task.lecture_id)
-            .delete(synchronize_session=False)
-        )
-        if deleted:
-            logger.info(
-                "[retry] 清除课件页 {} 条（lecture_id={}）", deleted, task.lecture_id
-            )
 
     task.status = "queued"
     task.progress = 0

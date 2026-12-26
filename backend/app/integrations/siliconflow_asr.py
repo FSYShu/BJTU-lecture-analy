@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
+import httpx2 as httpx
 from loguru import logger
 
 from app.config import settings
@@ -72,6 +72,26 @@ class _TokenBucket:
 _bucket_map: dict[str, _TokenBucket] = {}
 _bucket_lock = threading.Lock()
 
+# 全局 Key 轮换：轮询计数器，线程安全
+_global_key_index = 0
+_global_key_lock = threading.Lock()
+
+
+def _resolve_api_key(api_key: str | None) -> str:
+    """解析实际使用的 API Key：用户 Key 优先，全局 Key 轮换池。"""
+    if api_key:
+        return api_key
+    keys = settings.api_keys_list
+    if not keys:
+        return ""
+    if len(keys) == 1:
+        return keys[0]
+    global _global_key_index
+    with _global_key_lock:
+        key = keys[_global_key_index % len(keys)]
+        _global_key_index += 1
+    return key
+
 
 def _get_bucket(api_key: str) -> _TokenBucket:
     """获取或创建对应 API Key 的令牌桶。
@@ -81,7 +101,7 @@ def _get_bucket(api_key: str) -> _TokenBucket:
     """
     with _bucket_lock:
         if api_key not in _bucket_map:
-            is_user_key = api_key != settings.siliconflow_api_key
+            is_user_key = api_key not in settings.api_keys_list
             interval = 0.15 if is_user_key else 0.2
             _bucket_map[api_key] = _TokenBucket(
                 capacity=4,
@@ -96,7 +116,7 @@ def _get_bucket(api_key: str) -> _TokenBucket:
 
 
 def ensure_credentials(api_key: str | None = None) -> None:
-    resolved = api_key or settings.siliconflow_api_key
+    resolved = _resolve_api_key(api_key)
     if not resolved:
         raise RuntimeError("硅基流动 API Key 未配置（SILICONFLOW_API_KEY/Key）")
 
@@ -167,14 +187,14 @@ def transcribe_chunk(
     先请求 ``text`` 字段（纯文本响应）；若接口返回 ``segments`` 则拼接文字。
     遇到 429 限流时按指数退避重试（1s → 2s → 4s ...），最多 ``max_retry`` 次。
     """
-    resolved_key = api_key or settings.siliconflow_api_key
+    resolved_key = _resolve_api_key(api_key)
     if not resolved_key:
         raise RuntimeError("硅基流动 API Key 未配置（SILICONFLOW_API_KEY）")
 
     max_retry = settings.siliconflow_asr_max_retry
     client = http_pool.get_client("asr")
     data = {"model": settings.siliconflow_asr_model}
-    mime = "audio/flac"
+    mime = "audio/ogg"
     url = settings.siliconflow_base_url.rstrip("/") + _TRANSCRIPTIONS_PATH
     headers = {"Authorization": f"Bearer {resolved_key}"}
     timeout = httpx.Timeout(settings.siliconflow_asr_timeout, connect=10.0)

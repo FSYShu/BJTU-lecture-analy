@@ -112,8 +112,8 @@ def run_llm(
         ("思维导图", "mindmap", _generate_mindmap),
     )
 
-    # 子任务并行度由 SILICONFLOW_LLM_WORKERS 控制（默认1=串行），
-    # 不超过子任务总数（3）。
+    # 子任务并行度由 SILICONFLOW_LLM_WORKERS 控制（默认3=全部并行），
+    # 不超过子任务总数（3）。用户自定义 Key 和全局 Key 统一走配置。
     workers = min(settings.siliconflow_llm_workers, len(jobs))
 
     results: dict[str, Any] = {}

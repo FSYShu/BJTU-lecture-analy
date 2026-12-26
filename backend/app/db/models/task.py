@@ -9,7 +9,7 @@ from app.db.base import Base
 
 TASK_STATUSES = (
     "queued",
-    "downloading",
+    "fetching_metadata",
     "extracting_audio",
     "asr_running",
     "llm_running",

@@ -109,7 +109,7 @@ admins（独立管理员账号，不与 users 关联）
 | course_id | INTEGER | FK→courses.id, NOT NULL | 课程 |
 | lecture_id | INTEGER | | 课次回放 ID（关联 lectures.id）|
 | initiated_by | TEXT | FK→users.user_id | 发起人 |
-| status | TEXT | NOT NULL, CHECK in ('queued','downloading','extracting_audio','asr_running','llm_running','courseware_running','persisting','succeeded','failed') | 任务状态机 |
+| status | TEXT | NOT NULL, CHECK in ('queued','fetching_metadata','extracting_audio','asr_running','llm_running','courseware_running','persisting','succeeded','failed') | 任务状态机 |
 | progress | INTEGER | DEFAULT 0 | 进度百分比 0–100 |
 | current_step | TEXT | | 当前执行步骤名 |
 | error_code | TEXT | | 失败错误码（如 `ASR_TIMEOUT`、`LLM_ERROR`、`DOWNLOAD_FAIL`、`CANCELLED`）|
@@ -121,7 +121,7 @@ admins（独立管理员账号，不与 users 关联）
 | created_at | DATETIME | DEFAULT now | |
 
 - 索引：`(course_id, status)`、`(status)`、`(lecture_id)` 用于管理员监控。
-- **状态机**：`queued → downloading → extracting_audio → asr_running → llm_running → courseware_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（重置原任务状态，从失败步骤重新开始）。
+- **状态机**：`queued → fetching_metadata → extracting_audio → asr_running → llm_running → courseware_running → persisting → succeeded`；任一步异常 → `failed`，记录 `error_code/message`，可发起重试（重置原任务状态，从失败步骤重新开始）。
 - **取消机制**：用户取消时标记 `status=failed, error_code=CANCELLED`，`proc_registry.terminate()` 终止 ffmpeg 子进程，ASR 分片循环通过 `cancel_check` 回调检测取消信号。
 
 ### 7. transcripts — 转写字幕（P0，FR-03，句级时间戳）

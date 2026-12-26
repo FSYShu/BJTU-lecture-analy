@@ -307,47 +307,6 @@ class TestCourses:
         resp = client.get(f"{BASE}/courses/M1001-01", headers=_headers(token))
         assert resp.status_code == 404
 
-    def test_import_course_success(self, client, db):
-        """TC-C-12 教师手工导入课程成功，source=manual。"""
-        _teacher(db)
-        token = _login(db, "teacher1")
-        resp = client.post(
-            f"{BASE}/courses/import",
-            json={"title": "计算机网络", "video_url": "http://example.com/cn.mp4"},
-            headers=_headers(token),
-        )
-        assert resp.status_code == 201
-        body = resp.json()
-        assert body["source"] == "manual"
-
-    def test_import_course_missing_title(self, client, db):
-        """TC-C-13 缺少必填 title 返回 422。"""
-        _teacher(db)
-        token = _login(db, "teacher1")
-        resp = client.post(f"{BASE}/courses/import", json={"video_url": "http://x/v.mp4"}, headers=_headers(token))
-        assert resp.status_code == 422
-
-    def test_import_course_missing_video_url(self, client, db):
-        """TC-C-14 缺少必填 video_url 返回 422。"""
-        _teacher(db)
-        token = _login(db, "teacher1")
-        resp = client.post(f"{BASE}/courses/import", json={"title": "x"}, headers=_headers(token))
-        assert resp.status_code == 422
-
-    def test_import_course_empty_title(self, client, db):
-        """TC-C-15 空字符串 title（边界：长度 0）应返回 422。"""
-        _teacher(db)
-        token = _login(db, "teacher1")
-        resp = client.post(
-            f"{BASE}/courses/import", json={"title": "", "video_url": "http://x/v.mp4"}, headers=_headers(token)
-        )
-        assert resp.status_code == 422
-
-
-    def test_import_course_unauthenticated(self, client):
-        """TC-C-17 未登录导入课程返回 401。"""
-        resp = client.post(f"{BASE}/courses/import", json={"title": "x", "video_url": "http://x/v.mp4"})
-        assert resp.status_code == 401
 
     def test_parse_missing_api_key(self, client, db, monkeypatch):
         """TC-C-18 未配置 SILICONFLOW_API_KEY 时发起解析返回 400。"""

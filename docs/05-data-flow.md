@@ -30,7 +30,7 @@
 │         ② list_replay_courses() API1 拉课次列表                        │
 │         ③ get_stream_map()   API2 取三路 HLS(教师/学生/课件)           │
 │   产物: course/lecture 元数据更新；video_url=教师流 HLS                │
-│   状态: queued → downloading（metadata 子步骤）                        │
+│   状态: queued → fetching_metadata（metadata 子步骤）                    │
 │   失败: SSO_FAIL / PLATFORM_UNREACHABLE → failed                       │
 │   取消: _check_cancelled() 在进入前检查                                │
 │                                                                      │
@@ -116,7 +116,7 @@
 ## 三、状态机
 
 ```
-queued ──→ downloading ──→ extracting_audio ──→ asr_running ──→ llm_running ──→ persisting ──→ succeeded
+queued ──→ fetching_metadata ──→ extracting_audio ──→ asr_running ──→ llm_running ──→ persisting ──→ succeeded
    │            │                │                   │                │                    │
    └────────────┴────────────────┴───────────────────┴────────────────┴────────────────────┴──→ failed
                                                                                                                            │

@@ -52,7 +52,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     useCourseListStore.setState({
       courses: [], replayCounts: {}, replayErrors: {},
       parsedCounts: {}, latestReplayDate: {}, allReplays: [],
-      loaded: false, loading: false,
+      loaded: false, loading: false, loadError: false,
     });
     set({ user: null, token: null, apiKeyChecked: false });
   },
