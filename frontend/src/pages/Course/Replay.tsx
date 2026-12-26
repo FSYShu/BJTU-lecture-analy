@@ -27,7 +27,7 @@ import { Skeleton, PlayerSkeleton } from '@/components/Skeleton';
 import ApiKeyModal from '@/components/Modal/ApiKeyModal';
 import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview, CoursewarePage } from '@/types';
 
-const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
+const ACTIVE_STATUSES = new Set(['queued', 'fetching_metadata', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
 
 const NARROW_TABS = [
   { key: 'courseware', label: '课件' },
@@ -354,18 +354,20 @@ export default function Replay() {
             const reversed = [...list].reverse();
             setReplays(reversed);
             // 同步更新 courseListData store（CourseList 页面的标签数据源）
+            // allReplays 中同一课程的回放必须保持 asc 顺序（API 返回顺序），
+            // Sidebar 会做 .reverse() 变成 desc 显示（最新在顶部）
             const store = useCourseListStore.getState();
             if (course) {
               const newAllReplays = store.allReplays.filter((r) => r.key !== courseKey);
-              for (const r of reversed) {
+              for (const r of list) {
                 newAllReplays.push({ ...r, course, key: courseKey });
               }
               useCourseListStore.setState({
                 allReplays: newAllReplays,
-                replayCounts: { ...store.replayCounts, [course.id]: reversed.length },
+                replayCounts: { ...store.replayCounts, [course.id]: list.length },
                 parsedCounts: {
                   ...store.parsedCounts,
-                  [course.id]: reversed.filter((r) => r.has_result).length,
+                  [course.id]: list.filter((r) => r.has_result).length,
                 },
               });
             }
@@ -388,6 +390,21 @@ export default function Replay() {
       setTask(latest ? enrichTask(latest) : null);
     }
   }, [setTask, enrichTask]);
+
+  // 标签页切回前台时：SSE 在后台可能已静默断开，useTaskWatcher 的 visibilitychange
+  // 重连会补齐任务状态，但课件卡片刷新依赖 onTask/onTerminal 回调中的 sub_progress
+  // 变化检测。如果课件在后台完成，sub_progress 已被后端清除，回调中检测不到变化。
+  // 此处主动检查：切回前台时如果当前 lecture 有任务且课件数据可能已更新，直接刷新课件页。
+  useEffect(() => {
+    const handleVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!activeLectureId) return;
+      // 切回前台时刷新课件页数据（如果课件在后台完成，这里会拿到最新结果）
+      listCoursewarePages(activeLectureId).then(setCoursewarePages).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', handleVisible);
+    return () => document.removeEventListener('visibilitychange', handleVisible);
+  }, [activeLectureId]);
 
   // 进入详情：加载课程 + 回放列表，自动选中第一个回放并加载播放器与对应 AI 解析
   useEffect(() => {

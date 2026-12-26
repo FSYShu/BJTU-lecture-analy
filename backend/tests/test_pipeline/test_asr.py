@@ -10,15 +10,15 @@ import tempfile
 import wave
 from pathlib import Path
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 from app.config import settings
 from app.integrations import siliconflow_asr
 
 
-def _write_flac(path: Path, seconds: float, rate: int = 16000) -> Path:
-    """生成指定时长的静音 FLAC 文件。"""
+def _write_opus(path: Path, seconds: float, rate: int = 16000) -> Path:
+    """生成指定时长的静音 Opus 文件。"""
     wav_tmp = Path(tempfile.mktemp(suffix=".wav"))
     with wave.open(str(wav_tmp), "wb") as w:
         w.setnchannels(1)
@@ -27,7 +27,7 @@ def _write_flac(path: Path, seconds: float, rate: int = 16000) -> Path:
         w.writeframes(b"\x00\x00" * int(rate * seconds))
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-         "-i", str(wav_tmp), "-acodec", "flac", "-ar", str(rate), "-ac", "1",
+         "-i", str(wav_tmp), "-c:a", "libopus", "-b:a", "24k", "-ar", str(rate), "-ac", "1",
          str(path)],
         check=True, capture_output=True,
     )
@@ -35,9 +35,15 @@ def _write_flac(path: Path, seconds: float, rate: int = 16000) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _clear_extra_keys(monkeypatch):
+    """每个测试自动清空额外 Key 池，避免 .env 中 SILICONFLOW_API_KEYS 干扰。"""
+    monkeypatch.setattr(settings, "siliconflow_api_keys", "")
+
+
 @pytest.fixture()
-def flac_file(tmp_path: Path) -> Path:
-    return _write_flac(tmp_path / "audio.flac", 1.0)
+def opus_file(tmp_path: Path) -> Path:
+    return _write_opus(tmp_path / "audio.opus", 1.0)
 
 
 def _mock_client(response: httpx.Response) -> httpx.Client:
@@ -58,6 +64,7 @@ def test_ensure_credentials_ok(monkeypatch):
 
 def test_ensure_credentials_missing(monkeypatch):
     monkeypatch.setattr(settings, "siliconflow_api_key", "")
+    monkeypatch.setattr(settings, "siliconflow_api_keys", "")
     with pytest.raises(RuntimeError, match="API Key"):
         siliconflow_asr.ensure_credentials()
 
@@ -65,18 +72,18 @@ def test_ensure_credentials_missing(monkeypatch):
 # --------------------------------------------------------------------------- #
 # transcribe_chunk
 # --------------------------------------------------------------------------- #
-def test_transcribe_chunk_returns_text(monkeypatch, flac_file):
+def test_transcribe_chunk_returns_text(monkeypatch, opus_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
         "app.integrations.http_pool.get_client",
         lambda *args, **kwargs: _mock_client(httpx.Response(200, json={"text": "你好世界。"})),
     )
-    result = siliconflow_asr.transcribe_chunk(flac_file)
+    result = siliconflow_asr.transcribe_chunk(opus_file)
     assert result == "你好世界。"
 
 
-def test_transcribe_chunk_falls_back_to_segments(monkeypatch, flac_file):
+def test_transcribe_chunk_falls_back_to_segments(monkeypatch, opus_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
@@ -88,22 +95,22 @@ def test_transcribe_chunk_falls_back_to_segments(monkeypatch, flac_file):
             ]
         })),
     )
-    result = siliconflow_asr.transcribe_chunk(flac_file)
+    result = siliconflow_asr.transcribe_chunk(opus_file)
     assert result == "开场。 定义。"
 
 
-def test_transcribe_chunk_empty_response(monkeypatch, flac_file):
+def test_transcribe_chunk_empty_response(monkeypatch, opus_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
         "app.integrations.http_pool.get_client",
         lambda *args, **kwargs: _mock_client(httpx.Response(200, json={})),
     )
-    result = siliconflow_asr.transcribe_chunk(flac_file)
+    result = siliconflow_asr.transcribe_chunk(opus_file)
     assert result == ""
 
 
-def test_transcribe_chunk_raises_on_http_error(monkeypatch, flac_file):
+def test_transcribe_chunk_raises_on_http_error(monkeypatch, opus_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "test-key")
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     monkeypatch.setattr(
@@ -111,10 +118,10 @@ def test_transcribe_chunk_raises_on_http_error(monkeypatch, flac_file):
         lambda *args, **kwargs: _mock_client(httpx.Response(500, json={"error": "server error"})),
     )
     with pytest.raises(httpx.HTTPStatusError):
-        siliconflow_asr.transcribe_chunk(flac_file)
+        siliconflow_asr.transcribe_chunk(opus_file)
 
 
-def test_transcribe_chunk_sends_bearer_token(monkeypatch, flac_file):
+def test_transcribe_chunk_sends_bearer_token(monkeypatch, opus_file):
     monkeypatch.setattr(settings, "siliconflow_api_key", "my-secret-key")
     monkeypatch.setattr(settings, "siliconflow_base_url", "https://api.siliconflow.cn/v1")
     captured_headers = {}
@@ -125,5 +132,5 @@ def test_transcribe_chunk_sends_bearer_token(monkeypatch, flac_file):
 
     client = httpx.Client(transport=httpx.MockTransport(transport_handler))
     monkeypatch.setattr("app.integrations.http_pool.get_client", lambda *args, **kwargs: client)
-    siliconflow_asr.transcribe_chunk(flac_file)
+    siliconflow_asr.transcribe_chunk(opus_file)
     assert captured_headers.get("authorization") == "Bearer my-secret-key"

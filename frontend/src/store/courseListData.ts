@@ -17,6 +17,7 @@ interface CourseListState {
   allReplays: ReplayWithCourse[];
   loaded: boolean;
   loading: boolean;
+  loadError: boolean;
   load: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -101,47 +102,52 @@ export const useCourseListStore = create<CourseListState>()(
       allReplays: [],
       loaded: false,
       loading: false,
+      loadError: false,
       load: async () => {
         if (get().loading) return;
         // 未登录时跳过，避免退出登录后无限重试
         if (!localStorage.getItem('token')) return;
         // 课程列表及回放数据均已缓存（刷新后从 sessionStorage 恢复）
-        if (get().loaded && get().courses.length > 0 && get().allReplays.length > 0) return;
+        if (get().loaded && get().courses.length > 0 && get().allReplays.length > 0) {
+          // 缓存命中：先用缓存数据快速渲染，后台静默刷新确保排序/数据最新
+          get().refresh();
+          return;
+        }
         // 课程列表已缓存但回放数据缺失，只需补拉回放
         if (get().loaded && get().courses.length > 0 && Object.keys(get().replayCounts).length === 0) {
-          set({ loading: true });
+          set({ loading: true, loadError: false });
           try {
             const result = await loadReplaysForCourses(get().courses);
-            set({ ...result, loaded: true, loading: false });
+            set({ ...result, loaded: true, loading: false, loadError: false });
             _silentRetryFailed(get, set);
           } catch {
-            set({ loading: false });
+            set({ loading: false, loadError: true });
           }
           return;
         }
-        set({ loading: true });
+        set({ loading: true, loadError: false });
         try {
           const list = get().courses.length > 0 ? get().courses : await listCourses();
           set({ courses: list });
           const result = await loadReplaysForCourses(list);
-          set({ ...result, loaded: true, loading: false });
+          set({ ...result, loaded: true, loading: false, loadError: false });
           _silentRetryFailed(get, set);
         } catch {
-          set({ loading: false });
+          set({ loading: false, loadError: true });
         }
       },
       refresh: async () => {
         if (get().loading) return;
         if (!localStorage.getItem('token')) return;
-        set({ loading: true });
+        set({ loading: true, loadError: false });
         try {
           const list = await listCourses();
           set({ courses: list });
           const result = await loadReplaysForCourses(list);
-          set({ ...result, loaded: true, loading: false });
+          set({ ...result, loaded: true, loading: false, loadError: false });
           _silentRetryFailed(get, set);
         } catch {
-          set({ loading: false });
+          set({ loading: false, loadError: true });
         }
       },
     }),

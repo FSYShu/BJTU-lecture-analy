@@ -237,7 +237,7 @@ def _parallel_transcribe(
     failed: list[tuple[int, float, float]] = []
 
     def _cut_and_transcribe(idx: int, start: float, end: float) -> tuple[int, str]:
-        chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
+        chunk_path = tmpdir / f"chunk_{idx:04d}.opus"
         _cut_segment(audio_path, chunk_path, start, end)
         text = siliconflow_asr.transcribe_chunk(
             chunk_path, api_key=api_key, cancel_check=cancel_check
@@ -272,7 +272,7 @@ def _parallel_transcribe(
             cancel_check()
         logger.warning("[asr] 片段 {} 重试中...", idx + 1)
         try:
-            chunk_path = tmpdir / f"chunk_{idx:04d}.flac"
+            chunk_path = tmpdir / f"chunk_{idx:04d}.opus"
             _cut_segment(audio_path, chunk_path, start, end, task_id=task_id)
             text = siliconflow_asr.transcribe_chunk(
                 chunk_path, api_key=api_key, cancel_check=cancel_check

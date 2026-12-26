@@ -51,6 +51,9 @@ services:
     container_name: bjtu-la-frontend
     ports:
       - "3000:80"
+      - "8088:8088"
+    volumes:
+      - ./backend/storage/logs:/app/logs:ro
     depends_on:
       backend:
         condition: service_healthy

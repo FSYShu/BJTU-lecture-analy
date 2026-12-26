@@ -6,7 +6,7 @@
 
 from datetime import datetime
 
-import httpx
+import httpx2 as httpx
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 

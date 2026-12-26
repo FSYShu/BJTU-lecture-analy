@@ -110,6 +110,11 @@ client.interceptors.response.use(
     }
 
     if (err.response?.status === 401 && !err.config.__retried && code !== 'COOKIES_EXPIRED') {
+      // 登录端点的 401 是密码错误，不应触发重新登录机制，否则 Promise 永远 pending 导致卡死
+      const reqUrl = err.config?.url || '';
+      if (reqUrl.includes('/login') || reqUrl.includes('/sso-login')) {
+        return Promise.reject(err);
+      }
       err.config.__retried = true;
       localStorage.removeItem('token');
 

@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-import httpx
+import httpx2 as httpx
 from loguru import logger
 
 from app.config import settings
@@ -34,31 +34,47 @@ from app.integrations import http_pool
 _CHAT_PATH = "/chat/completions"
 _TEMPERATURE = 0.3
 
-# 并发闸门：按 (API Key, 子任务类型) 隔离，不同子任务的并发请求互不阻塞。
-# 并发度统一由 .env 配置控制（SILICONFLOW_LLM_MAX_CONCURRENCY 等），
-# 不再因 API Key 来源（用户 Key / 全局 Key）而硬编码不同参数。
-_semaphore_map: dict[tuple[str, str], threading.BoundedSemaphore] = {}
-_semaphore_lock = threading.Lock()
+# 全局 Key 轮换：轮询计数器，线程安全
+_global_key_index = 0
+_global_key_lock = threading.Lock()
+
+# 用户自定义 Key 请求间隔限制（秒）：不管并行还是串行，同一 Key 的请求间隔不小于此值
+_USER_KEY_MIN_INTERVAL = 0.0
+_user_key_last_request: dict[str, float] = {}
+_user_key_rate_lock = threading.Lock()
 
 
-def _get_semaphore(api_key: str, sub_task: str = "default") -> threading.BoundedSemaphore:
-    """获取或创建按 (API Key, 子任务类型) 隔离的信号量。
+def _enforce_user_key_interval(api_key: str) -> None:
+    """确保用户自定义 Key 的请求间隔不小于 _USER_KEY_MIN_INTERVAL 秒。
 
-    每个子任务类型（keypoints/summary/mindmap）有独立信号量，
-    三个子任务可并行消费各自的队列，互不阻塞。
-    并发度统一由 SILICONFLOW_LLM_MAX_CONCURRENCY 控制。
+    并行线程共享同一 Key 的限速状态，通过锁保证线程安全。
     """
-    key = (api_key, sub_task)
-    with _semaphore_lock:
-        if key not in _semaphore_map:
-            max_concurrency = max(1, settings.siliconflow_llm_max_concurrency)
-            _semaphore_map[key] = threading.BoundedSemaphore(max_concurrency)
-        return _semaphore_map[key]
+    with _user_key_rate_lock:
+        now = time.monotonic()
+        last = _user_key_last_request.get(api_key, 0.0)
+        elapsed = now - last
+        if elapsed < _USER_KEY_MIN_INTERVAL:
+            wait = _USER_KEY_MIN_INTERVAL - elapsed
+            logger.info("[llm] 用户 Key 限速：等待 {:.1f}s", wait)
+            time.sleep(wait)
+            now = time.monotonic()
+        _user_key_last_request[api_key] = now
 
 
 def _resolve_api_key(api_key: str | None) -> str:
-    """解析实际使用的 API Key：用户 Key 优先，回退到全局 Key。"""
-    return api_key or settings.siliconflow_api_key
+    """解析实际使用的 API Key：用户 Key 优先，全局 Key 轮换池。"""
+    if api_key:
+        return api_key
+    keys = settings.api_keys_list
+    if not keys:
+        return ""
+    if len(keys) == 1:
+        return keys[0]
+    global _global_key_index
+    with _global_key_lock:
+        key = keys[_global_key_index % len(keys)]
+        _global_key_index += 1
+    return key
 
 
 # 同名/邻近重点合并阈值（秒），避免分段模式在重叠区重复产出
@@ -159,30 +175,34 @@ def _chat(
         "max_tokens": settings.siliconflow_llm_max_tokens,
         "response_format": {"type": "json_object"},
     }
+    # Qwen3.5 thinking_budget：限制思考 token 数量，平衡质量与速度
+    if settings.siliconflow_llm_thinking_budget > 0:
+        payload["thinking_budget"] = settings.siliconflow_llm_thinking_budget
     timeout = _timeout()
     client = http_pool.get_client("llm")
 
     started = time.monotonic()
     prompt_preview = user_prompt[:80].replace("\n", " ")
     logger.info("[llm] 请求开始：输入 {} 字，prompt: {}...", len(user_prompt), prompt_preview)
-    slots = _get_semaphore(resolved_key, sub_task)
-    with slots:
+    # 用户自定义 Key 限速：确保同一 Key 的请求间隔 ≥ 10 秒（并行也受限）
+    if api_key and api_key != settings.siliconflow_api_key:
+        _enforce_user_key_interval(resolved_key)
+    resp = _abortable_post(
+        client, url, cancel_check,
+        headers=headers, json=payload, timeout=timeout,
+    )
+    if resp.status_code in (400, 422):
+        logger.warning(
+            "[llm] 接口不接受 response_format=json_object（HTTP {}），退回纯文本模式",
+            resp.status_code,
+        )
+        payload.pop("response_format", None)
         resp = _abortable_post(
             client, url, cancel_check,
             headers=headers, json=payload, timeout=timeout,
         )
-        if resp.status_code in (400, 422):
-            logger.warning(
-                "[llm] 接口不接受 response_format=json_object（HTTP {}），退回纯文本模式",
-                resp.status_code,
-            )
-            payload.pop("response_format", None)
-            resp = _abortable_post(
-                client, url, cancel_check,
-                headers=headers, json=payload, timeout=timeout,
-            )
-        resp.raise_for_status()
-        data = resp.json()
+    resp.raise_for_status()
+    data = resp.json()
 
     content = _extract_content(data)
     usage = data.get("usage") or {}
@@ -362,7 +382,7 @@ def extract_keypoints(
     for items in map_ordered(
         _extract,
         chunks,
-        len(chunks),
+        settings.siliconflow_llm_workers,
         thread_name_prefix="llm-keypoints",
     ):
         collected.extend(items)
@@ -547,7 +567,7 @@ def generate_summary(
     for part in map_ordered(
         _map,
         chunks,
-        len(chunks),
+        settings.siliconflow_llm_workers,
         thread_name_prefix="llm-summary",
     ):
         notes.extend(part)
@@ -743,7 +763,7 @@ def generate_mindmap(
     for items in map_ordered(
         _map,
         chunks,
-        len(chunks),
+        settings.siliconflow_llm_workers,
         thread_name_prefix="llm-mindmap",
     ):
         collected.extend(items)

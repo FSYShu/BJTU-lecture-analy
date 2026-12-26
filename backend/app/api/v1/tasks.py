@@ -38,6 +38,10 @@ def get_latest_task(
         task = task_service.get_latest_task_by_course(db, course_id or 0)
     if not task:
         raise HTTPException(404, "该课程暂无解析任务")
+    if user.role not in ("teacher", "admin"):
+        accessible = course_service.get_accessible_course(db, user, task.course_id)
+        if not accessible:
+            raise HTTPException(404, "该课程暂无解析任务")
     return task
 
 
@@ -122,12 +126,23 @@ def get_task(
 
 
 @router.get("/{task_id}/stream")
-async def stream_task(task_id: int, user: User = Depends(get_current_user)) -> StreamingResponse:
+async def stream_task(
+    task_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
     """SSE 推送任务状态，替代前端固定间隔轮询（docs/11 优化 4）。
 
     先同步确认任务存在再开流：否则前端会拿到一个 "200 + 立即 error 帧"，
     没法区分「任务不存在」和「任务刚刚开始」。
     """
+    task = db.get(ParseTask, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    if user.role not in ("teacher", "admin"):
+        accessible = course_service.get_accessible_course(db, user, task.course_id)
+        if not accessible:
+            raise HTTPException(404, "任务不存在")
     snapshot = await asyncio.to_thread(task_stream.task_snapshot, SessionLocal, task_id)
     if snapshot is None:
         raise HTTPException(404, "任务不存在")
@@ -148,6 +163,10 @@ def retry_task(
     original = db.get(ParseTask, task_id)
     if not original:
         raise HTTPException(404, "任务不存在")
+    if user.role not in ("teacher", "admin"):
+        accessible = course_service.get_accessible_course(db, user, original.course_id)
+        if not accessible:
+            raise HTTPException(404, "任务不存在")
     course = db.get(Course, original.course_id)
     if course is None:
         raise HTTPException(404, "任务对应的课程不存在")

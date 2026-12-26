@@ -1,6 +1,7 @@
 import type { Task } from '@/types';
 
 const FRIENDLY_MESSAGES: Record<string, string> = {
+  RATE_LIMITED: '解析请求频率超限，建议在用户菜单中配置自定义 API 密钥后重试',
   LLM_SERVICE_UNAVAILABLE: 'AI 服务暂时受限，请稍后重试',
   LLM_PARTIAL_FAIL: '部分解析失败，已生成的内容已保存，可重试补全',
   LLM_ERROR: 'AI 解析失败，请重试',

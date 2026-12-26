@@ -47,6 +47,8 @@ class Settings(BaseSettings):
 
     # ---------- 硅基流动 AI（ASR + LLM 共用同一 API Key / Base URL）----------
     siliconflow_api_key: str
+    # 多 Key 轮换池：逗号分隔的额外全局 Key，每个 Key 来自不同账号，独立 RPM 限额
+    siliconflow_api_keys: str = ""
     siliconflow_base_url: str
 
     # ASR（A1）：语音转写，输出句级时间戳
@@ -62,12 +64,15 @@ class Settings(BaseSettings):
     siliconflow_llm_timeout: int
     # 三个子任务（keypoints/summary/mindmap）并行度，1=串行规避免费层限流
     siliconflow_llm_workers: int
+    # LLM 步骤级并发上限：同时最多多少个 lecture 的 LLM 步骤并行
     siliconflow_llm_max_concurrency: int
     siliconflow_llm_max_retry: int
     # 单次投喂的最大转写字符数，超出后按时间窗口分段做 map-reduce（docs/00:129）
     siliconflow_llm_max_input_chars: int
-    # 单次 LLM 输出最大 token 数（课程总结等大输出任务需 ≥16384，避免截断导致 JSON 不完整）
+    # 单次 LLM 输出最大 token 数（含 thinking token，Qwen3.5-4B 需 ≥32768）
     siliconflow_llm_max_tokens: int
+    # Qwen3.5 thinking_budget：限制思考 token 数量，平衡质量与速度（0=关闭思考）
+    siliconflow_llm_thinking_budget: int
     # 硅基流动 HTTP 连接池（LLM 与 ASR 共用，keep-alive 连接复用，省掉重复 TCP/TLS 握手）
     siliconflow_http_max_connections: int
     siliconflow_http_max_keepalive: int
@@ -103,6 +108,21 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def api_keys_list(self) -> list[str]:
+        """全局 Key 池：主 Key + 额外 Key（逗号分隔），去重去空。"""
+        keys = [self.siliconflow_api_key]
+        if self.siliconflow_api_keys:
+            keys.extend(k.strip() for k in self.siliconflow_api_keys.split(",") if k.strip())
+        # 去重保序，过滤空字符串
+        seen: set[str] = set()
+        result: list[str] = []
+        for k in keys:
+            if k and k not in seen:
+                seen.add(k)
+                result.append(k)
+        return result
 
     @property
     def is_prod(self) -> bool:

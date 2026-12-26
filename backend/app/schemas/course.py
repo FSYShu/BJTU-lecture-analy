@@ -17,7 +17,4 @@ class CourseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class CourseImportIn(BaseModel):
-    title: str = Field(min_length=1)
-    video_url: str = Field(min_length=1)
-    teacher_name: str | None = None
+

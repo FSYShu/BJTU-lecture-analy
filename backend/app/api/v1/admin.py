@@ -1,14 +1,17 @@
 """管理员：授权管理与异常处理。P0-09/14，FR-13。"""
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
 from app.config import settings
+from app.core.audio_lock import is_locked
 from app.db.models import Admin, Course, CourseAuthorization, ParseTask, User
 from app.db.session import get_db
 from app.services import authorization_service
@@ -262,9 +265,141 @@ def storage_cleanup_files(body: CleanupFilesIn, admin: Admin = Depends(get_curre
             errors.append(f"路径越界: {file_path}")
             continue
         if target.is_file():
+            if is_locked(str(target)):
+                errors.append(f"文件被任务占用，跳过: {file_path}")
+                continue
             try:
                 target.unlink()
                 removed += 1
             except OSError as e:
                 errors.append(f"删除失败: {file_path} ({e})")
     return {"removed": removed, "errors": errors}
+
+# ---------- 日志查看 ----------
+
+@router.get("/logs")
+def list_logs(admin: Admin = Depends(get_current_admin)) -> list[dict]:
+    """列出日志目录下所有日志文件。"""
+    log_dir = Path(settings.log_dir)
+    if not log_dir.exists():
+        return []
+    files = []
+    for f in log_dir.iterdir():
+        if f.is_file() and f.name.endswith(".log"):
+            try:
+                st = f.stat()
+                files.append({
+                    "name": f.name,
+                    "size": st.st_size,
+                    "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(),
+                })
+            except OSError:
+                pass
+    files.sort(key=lambda x: x["mtime"], reverse=True)
+    return files
+
+
+@router.get("/logs/{filename}")
+def read_log(
+    filename: str,
+    tail: int = 500,
+    admin: Admin = Depends(get_current_admin),
+) -> dict:
+    """读取日志文件内容，返回最后 tail 行。"""
+    log_dir = Path(settings.log_dir).resolve()
+    target = (log_dir / filename).resolve()
+    # 防止路径越界
+    if not str(target).startswith(str(log_dir)):
+        raise HTTPException(status_code=400, detail="无效的文件名")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="日志文件不存在")
+    try:
+        with open(target, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        total = len(lines)
+        tail_lines = lines[-tail:] if tail > 0 else lines
+        return {
+            "filename": filename,
+            "total_lines": total,
+            "lines": [line.rstrip("\n") for line in tail_lines],
+            "returned": len(tail_lines),
+        }
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"读取日志失败: {e}")
+
+# ---------- 远程日志代理（绕过 CORS） ----------
+
+_REMOTE_TIMEOUT = 15.0
+_NGINX_LINK_RE = re.compile(
+    r'<a href="([^"]+\.log)">[^<]+</a>\s+(\d+-\w+-\d+\s+\d+:\d+)\s+([\dKM]+)'
+)
+
+
+@router.get("/remote-logs")
+def list_remote_logs(
+    source: str = "http://101.201.48.104:8088",
+    admin: Admin = Depends(get_current_admin),
+) -> list[dict]:
+    """代理请求 nginx 静态目录列表，解析返回日志文件列表。"""
+    try:
+        with httpx.Client(timeout=_REMOTE_TIMEOUT) as c:
+            resp = c.get(source.rstrip("/"))
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=resp.status_code,
+                detail=f"远程服务器返回错误: {resp.text[:200]}",
+            )
+        files = []
+        for name, mtime, size_str in _NGINX_LINK_RE.findall(resp.text):
+            if size_str.endswith("K"):
+                size = int(float(size_str[:-1]) * 1024)
+            elif size_str.endswith("M"):
+                size = int(float(size_str[:-1]) * 1024 * 1024)
+            else:
+                size = int(size_str)
+            files.append({
+                "name": name,
+                "size": size,
+                "mtime": mtime,
+            })
+        files.sort(key=lambda x: x["mtime"], reverse=True)
+        return files
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="远程服务器请求超时")
+    except httpx.ConnectError:
+        raise HTTPException(status_code=502, detail="无法连接远程服务器")
+
+
+@router.get("/remote-logs/{filename}")
+def read_remote_log(
+    filename: str,
+    source: str = "http://101.201.48.104:8088",
+    tail: int = 500,
+    admin: Admin = Depends(get_current_admin),
+) -> dict:
+    """代理请求远程日志文件完整内容，返回真实总行数和 tail 行。"""
+    url = f"{source.rstrip('/')}/{filename}"
+    try:
+        with httpx.Client(timeout=60.0) as c:
+            resp = c.get(url)
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=resp.status_code,
+                detail=f"远程服务器返回错误: {resp.text[:200]}",
+            )
+        all_lines = resp.text.split("\n")
+        # 去掉末尾空行
+        if all_lines and all_lines[-1] == "":
+            all_lines.pop()
+        total = len(all_lines)
+        tail_lines = all_lines[-tail:] if tail > 0 else all_lines
+        return {
+            "filename": filename,
+            "total_lines": total,
+            "lines": tail_lines,
+            "returned": len(tail_lines),
+        }
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="远程服务器请求超时")
+    except httpx.ConnectError:
+        raise HTTPException(status_code=502, detail="无法连接远程服务器")

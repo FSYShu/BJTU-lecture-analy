@@ -26,6 +26,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core.audio_lock import acquire as audio_acquire, release as audio_release
 from app.db.models import (
     Course,
     CoursewarePage,
@@ -58,6 +59,7 @@ LLM_PARTIAL_FAIL = "LLM_PARTIAL_FAIL"
 # 步骤级并发信号量：各步骤独立排队，任务不再整体阻塞
 _audio_slots = threading.BoundedSemaphore(max(1, settings.task_audio_max_concurrency))
 _courseware_slots = threading.BoundedSemaphore(max(1, settings.task_courseware_max_concurrency))
+_llm_slots = threading.BoundedSemaphore(max(1, settings.siliconflow_llm_max_concurrency))
 
 # ASR 按 api_key 隔离的信号量映射：不同 api_key 的任务不互相阻塞
 _asr_semaphore_map: dict[str, threading.BoundedSemaphore] = {}
@@ -125,7 +127,7 @@ def run_pipeline(task_id: int) -> None:
         # ---------- Step 1/6 元数据（含平台字幕/知识点预取） ----------
         _ensure_deadline(deadline)
         _check_cancelled(task_id)
-        task_service.update_status(db, task_id, "downloading", 2, "metadata")
+        task_service.update_status(db, task_id, "fetching_metadata", 2, "metadata")
         logger.info("[task={}] Step 1/6 元数据", task_id)
         ctx = metadata.fetch_metadata(db, task.course_id, task.lecture_id)
         course = ctx.course
@@ -185,11 +187,10 @@ def run_pipeline(task_id: int) -> None:
                     )
 
                 audio_queue_pos = _step_enqueue("audio")
-                if audio_queue_pos > 0:
-                    _throttled_status_update(
-                        task_id, "extracting_audio", 2,
-                        f"audio|queued|{audio_queue_pos}", _audio_last_sync,
-                    )
+                _throttled_status_update(
+                    task_id, "extracting_audio", 2,
+                    f"audio|queued|{audio_queue_pos + 1}", _audio_last_sync,
+                )
                 with _audio_slots:
                     _step_dequeue("audio")
                     audio_path = (
@@ -212,6 +213,7 @@ def run_pipeline(task_id: int) -> None:
                 db.commit()
                 audio_mb = Path(audio_path).stat().st_size / 1024 / 1024
                 logger.info("[task={}] 音频提取完成：{} ({:.1f}MB)", task_id, audio_path, audio_mb)
+            audio_acquire(audio_path)
             _update_status_fresh(task_id, "extracting_audio", 35, "audio")
 
             # ---------- Step 3/6 转写：优先平台 VTT，否则 ASR ----------
@@ -304,10 +306,9 @@ def run_pipeline(task_id: int) -> None:
                     try:
                         _release_db(db)
                         llm_queue_pos = _step_enqueue("llm")
-                        if llm_queue_pos > 0:
-                            task_progress_store.update_progress(
-                                task_id, "llm_running", llm_start_pct, f"llm|queued|{llm_queue_pos}"
-                            )
+                        task_progress_store.update_progress(
+                            task_id, "llm_running", llm_start_pct, f"llm|queued|{llm_queue_pos + 1}"
+                        )
                         result = llm.run_single_llm(
                             target,
                             transcripts,
@@ -462,6 +463,7 @@ def run_pipeline(task_id: int) -> None:
                 logger.warning("[task={}] 课件提取超时，后台继续运行", task_id)
 
         if settings.cleanup_audio_after_task and audio_path:
+            audio_release(audio_path)
             from app.core.cleanup import cleanup_audio_file
 
             cleanup_audio_file(audio_path)
@@ -486,6 +488,8 @@ def run_pipeline(task_id: int) -> None:
             logger.exception("[task={}] 流水线失败", task_id)
             task_service.mark_failed(db, task_id, error_code_for(exc), error_message_for(exc))
     finally:
+        if audio_path:
+            audio_release(audio_path)
         task_progress_store.cleanup(task_id)
         try:
             db.close()
@@ -536,18 +540,18 @@ def _run_llm_async(
             )
 
         llm_queue_pos = _step_enqueue("llm")
-        if llm_queue_pos > 0:
-            task_progress_store.update_progress(
-                task_id, "llm_running", llm_start_pct, f"llm|queued|{llm_queue_pos}"
-            )
-        _, _, _, fails = llm.run_llm(
-            transcripts,
-            course,
-            task_id,
-            cancel_check=cancel_check,
-            on_result=_on_result,
-            api_key=api_key,
+        task_progress_store.update_progress(
+            task_id, "llm_running", llm_start_pct, f"llm|queued|{llm_queue_pos + 1}"
         )
+        with _llm_slots:
+            _, _, _, fails = llm.run_llm(
+                transcripts,
+                course,
+                task_id,
+                cancel_check=cancel_check,
+                on_result=_on_result,
+                api_key=api_key,
+            )
         _step_dequeue("llm")
         failures.extend(fails)
     except StepError as exc:
@@ -724,10 +728,9 @@ def _run_courseware_async(
 
         duration = float(duration_sec or 0)
         cw_queue_pos = _step_enqueue("courseware")
-        if cw_queue_pos > 0:
-            task_progress_store.update_sub_progress(
-                task_id, "courseware", "queued", 0, f"courseware|queued|{cw_queue_pos}"
-            )
+        task_progress_store.update_sub_progress(
+            task_id, "courseware", "queued", 0, f"courseware|queued|{cw_queue_pos + 1}"
+        )
         try:
             with _courseware_slots:
                 _step_dequeue("courseware")
@@ -956,7 +959,7 @@ def _reuse_cached(path: str | None) -> str | None:
 
 def _find_audio_by_replay_id(replay_id: str) -> str | None:
     """按 replay_id 查找已下载的音频文件，实现跨任务复用。"""
-    candidate = Path(settings.audio_cache_dir) / f"{replay_id}.flac"
+    candidate = Path(settings.audio_cache_dir) / f"{replay_id}.opus"
     try:
         if candidate.is_file() and candidate.stat().st_size > 0:
             if _validate_audio(candidate):
@@ -1008,11 +1011,10 @@ def _resolve_transcripts(
 
     resolved_key = api_key or settings.siliconflow_api_key
     asr_queue_pos = _step_enqueue("asr")
-    if asr_queue_pos > 0:
-        _throttled_status_update(
-            tid, "asr_running", asr_start_pct,
-            f"asr|queued|{asr_queue_pos}", _asr_last_sync,
-        )
+    _throttled_status_update(
+        tid, "asr_running", asr_start_pct,
+        f"asr|queued|{asr_queue_pos + 1}", _asr_last_sync,
+    )
     try:
         with _get_asr_semaphore(resolved_key):
             _step_dequeue("asr")
@@ -1414,10 +1416,9 @@ def _regenerate_llm_item(
 
     # 2. 运行单个 LLM 子任务（不需要 db）
     llm_queue_pos = _step_enqueue("llm")
-    if llm_queue_pos > 0:
-        task_progress_store.update_progress(
-            task_id, "llm_running", llm_start_pct, f"llm|queued|{llm_queue_pos}"
-        )
+    task_progress_store.update_progress(
+        task_id, "llm_running", llm_start_pct, f"llm|queued|{llm_queue_pos + 1}"
+    )
     try:
         result = llm.run_single_llm(
             target,

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.db.models import Course, Lecture, ParseTask, User
 from app.db.session import get_db
-from app.schemas.course import CourseImportIn, CourseOut
+from app.schemas.course import CourseOut
 from app.schemas.task import TaskOut
 from app.services import course_service, task_service
 from app.workers.parse_worker import run as parse_worker_run
@@ -33,12 +33,6 @@ def get_course(
         raise HTTPException(404, "课程不存在或未授权")
     return course
 
-
-@router.post("/import", response_model=CourseOut, status_code=201)
-def import_course(
-    body: CourseImportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-) -> Course:
-    return course_service.import_course(db, body, user)
 
 
 @router.post("/{course_key}/parse", response_model=TaskOut, status_code=201)

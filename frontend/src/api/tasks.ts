@@ -1,4 +1,5 @@
 import { API_BASE_URL, authHeaders, client } from './client';
+import { useLoginModalStore } from '@/store/loginModal';
 import type { Task } from '@/types';
 
 export const getTask = (id: number) => client.get<Task>(`/tasks/${id}`).then((r) => r.data);
@@ -21,6 +22,11 @@ export async function streamTask(
   onTask: (task: Task) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  const token = localStorage.getItem('token');
+  if (!token) {
+    useLoginModalStore.getState().show();
+    throw new Error('未登录');
+  }
   const resp = await fetch(`${API_BASE_URL}/tasks/${id}/stream`, {
     headers: { ...authHeaders(), Accept: 'text/event-stream' },
     signal,

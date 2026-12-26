@@ -56,7 +56,12 @@ def _build_replay_out_from_db(
     平台课程和本地课程共用此函数，避免重复代码。
     """
     if lectures is None:
-        lectures = db.query(Lecture).filter(Lecture.course_id == course.id).all()
+        lectures = (
+            db.query(Lecture)
+            .filter(Lecture.course_id == course.id)
+            .order_by(Lecture.id.asc())
+            .all()
+        )
     out: list[ReplayOut] = []
     for lec in lectures:
         latest_task = task_service.get_latest_task_by_lecture(db, lec.id) if lec.id else None
@@ -341,7 +346,12 @@ async def get_course_replays(
         raise AppError(code="NO_COURSE_ID", message="课程缺少平台 cId", status_code=400)
 
     # 优先读 DB（同步时已缓存），除非 force 强制刷新或 DB 无数据
-    lectures = db.query(Lecture).filter(Lecture.course_id == course.id).all()
+    lectures = (
+        db.query(Lecture)
+        .filter(Lecture.course_id == course.id)
+        .order_by(Lecture.id.desc())
+        .all()
+    )
     if not force and lectures:
         return _build_replay_out_from_db(db, course, user, lectures)
 
