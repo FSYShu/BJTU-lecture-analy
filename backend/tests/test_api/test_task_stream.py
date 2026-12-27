@@ -7,7 +7,6 @@
 """
 import json
 
-import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import Course, ParseTask

@@ -28,6 +28,10 @@ export default function MaintenancePage() {
 
   // 倒计时：每秒递减，到 0 时自动触发健康检查
   useEffect(() => {
+    document.title = '系统维护中 - 交大课录智析';
+  }, []);
+
+  useEffect(() => {
     if (checking) return;
     if (countdown <= 0) {
       checkHealth();

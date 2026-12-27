@@ -4,12 +4,12 @@
 鉴权与 HTTP 语义由 deps 与 FastAPI 本身保证。
 """
 from app.api.v1.lectures import export_subtitle
-from app.db.models import Course, Lecture, ParseTask, Transcript, User
+from app.db.models import Course, Lecture, ParseTask, Transcript
 from app.services.auth_service import create_user
 from app.services.subtitle_export_service import (
+    transcripts_to_ass,
     transcripts_to_srt,
     transcripts_to_vtt,
-    transcripts_to_ass,
 )
 
 
@@ -54,7 +54,10 @@ def test_export_srt_format(db):
     resp = export_subtitle(lecture.id, format="srt", _lecture=lecture, db=db)
 
     assert resp.media_type == "text/plain"
-    assert 'filename="subtitle_' in resp.headers["content-disposition"] or 'filename*=' in resp.headers["content-disposition"]
+    assert (
+        'filename="subtitle_' in resp.headers["content-disposition"]
+        or 'filename*=' in resp.headers["content-disposition"]
+    )
     body = resp.body.decode()
     # SRT 序号从 1 开始
     assert body.startswith("1\n")
@@ -71,7 +74,7 @@ def test_export_srt_format(db):
 
 
 def test_export_srt_skips_empty_text(db):
-    user = create_user(db, "teacher1", role="teacher")
+    create_user(db, "teacher1", role="teacher")
     course = Course(title="空文本测试", source="manual")
     db.add(course)
     db.flush()
@@ -141,9 +144,9 @@ def test_export_vtt_no_seq_numbers(db):
     body = resp.body.decode()
     lines = body.strip().split("\n")
     # WEBVTT 之后不应出现单独的序号行（如 "1" "2" "3"）
-    content_lines = [l for l in lines if l and not l.startswith("WEBVTT")
-                     and "-->" not in l]
-    assert not any(l.strip().isdigit() for l in content_lines)
+    content_lines = [ln for ln in lines if ln and not ln.startswith("WEBVTT")
+                     and "-->" not in ln]
+    assert not any(ln.strip().isdigit() for ln in content_lines)
 
 
 # ── ASS 格式 ──────────────────────────────────────────────
@@ -188,7 +191,7 @@ def test_export_ass_has_style_definition(db):
 
 def test_export_no_transcripts_returns_404(db):
     """无字幕的课次应返回 404。"""
-    user = create_user(db, "teacher1", role="teacher")
+    create_user(db, "teacher1", role="teacher")
     course = Course(title="空课次", source="manual")
     db.add(course)
     db.flush()
@@ -201,7 +204,7 @@ def test_export_no_transcripts_returns_404(db):
 
     try:
         export_subtitle(lecture.id, format="srt", _lecture=lecture, db=db)
-        assert False, "应抛出 404"
+        raise AssertionError("应抛出 404")
     except Exception as exc:
         assert getattr(exc, "status_code", None) == 404
 
@@ -212,7 +215,7 @@ def test_export_invalid_format_returns_422(db):
 
     try:
         export_subtitle(lecture.id, format="txt", _lecture=lecture, db=db)
-        assert False, "应抛出 422"
+        raise AssertionError("应抛出 422")
     except Exception as exc:
         assert getattr(exc, "status_code", None) == 422
 

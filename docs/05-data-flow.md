@@ -30,7 +30,7 @@
 │         ② list_replay_courses() API1 拉课次列表                        │
 │         ③ get_stream_map()   API2 取三路 HLS(教师/学生/课件)           │
 │   产物: course/lecture 元数据更新；video_url=教师流 HLS                │
-│   状态: queued → downloading（metadata 子步骤）                        │
+│   状态: queued → fetching_metadata（metadata 子步骤）                    │
 │   失败: SSO_FAIL / PLATFORM_UNREACHABLE → failed                       │
 │   取消: _check_cancelled() 在进入前检查                                │
 │                                                                      │
@@ -40,11 +40,11 @@
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Step 2/6  音频提取        pipeline/steps/download.py                   │
 │   输入: 教师流 HLS URL (teaStreamHlsUrl，三路中音轨最清晰)             │
-│   动作: ffmpeg 直接从 URL 提取音频 → 16kHz 单声道 FLAC                 │
+│   动作: ffmpeg 直接从 URL 提取音频 → 16kHz 单声道 Opus 24kbps          │
 │         跳过完整视频下载，大幅减少 I/O 和 CPU 占用                     │
 │         ffmpeg 子进程注册到 proc_registry，取消时可终止                 │
 │         音频按 replay_id 命名，支持跨任务复用                          │
-│   产物: storage/audios/{replay_id}.flac → audio_cache_path            │
+│   产物: storage/audios/{replay_id}.opus → audio_cache_path             │
 │   状态: → extracting_audio                                             │
 │   失败: DOWNLOAD_FAIL / DOWNLOAD_TIMEOUT → failed                      │
 │   取消: proc_registry.terminate() 终止 ffmpeg；was_killed() 检测       │
@@ -116,7 +116,7 @@
 ## 三、状态机
 
 ```
-queued ──→ downloading ──→ extracting_audio ──→ asr_running ──→ llm_running ──→ persisting ──→ succeeded
+queued ──→ fetching_metadata ──→ extracting_audio ──→ asr_running ──→ llm_running ──→ persisting ──→ succeeded
    │            │                │                   │                │                    │
    └────────────┴────────────────┴───────────────────┴────────────────┴────────────────────┴──→ failed
                                                                                                                            │
@@ -148,7 +148,7 @@ queued ──→ downloading ──→ extracting_audio ──→ asr_running �
 
 | 时机 | 动作 | 配置 |
 | --- | --- | --- |
-| 任务成功且 `CLEANUP_AUDIO_AFTER_TASK=true` | 立即删除 `storage/audios/{replay_id}.flac` | `.env` |
+| 任务成功且 `CLEANUP_AUDIO_AFTER_TASK=true` | 立即删除 `storage/audios/{replay_id}.opus` | `.env` |
 | 任务成功 | 保留音频缓存（供重试/再解析），按保留天数清理 | `CACHE_RETENTION_DAYS` |
 | 定时/手动 `scripts/cleanup_cache.py` | 清理超过 `CACHE_RETENTION_DAYS` 的 audios/courseware/exports | `CACHE_RETENTION_DAYS` |
 | 任务失败 | **不删除**已提取音频，供重试复用 | — |

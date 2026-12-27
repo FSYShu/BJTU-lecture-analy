@@ -308,9 +308,7 @@ if ($Docker) {
     $backendDir = Join-Path $WORK_DIR "backend"
     $frontendDir = Join-Path $WORK_DIR "frontend"
 
-    $backendLog = Join-Path $logDir "backend.log"
-    $frontendLog = Join-Path $logDir "frontend.log"
-    # 先清理可能残留的旧进程（避免端口占用和日志文件被占用）
+    # 先清理可能残留的旧进程（避免端口占用）
     Get-Process -Name "python","uv","node" -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -like "*$WORK_DIR*"
     } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -319,9 +317,6 @@ if ($Docker) {
         Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
             ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
     }
-
-    if (Test-Path $backendLog) { Clear-Content $backendLog -ErrorAction SilentlyContinue }
-    if (Test-Path $frontendLog) { Clear-Content $frontendLog -ErrorAction SilentlyContinue }
 
     Write-Step "1/3" "启动后端（后台静默）..."
     $env:PYTHONIOENCODING = "utf-8"
@@ -337,15 +332,13 @@ uvicorn.run('app.main:app', host='127.0.0.1', port=8001, reload=False)
     $backendPython = Join-Path $backendDir ".venv\Scripts\python.exe"
     if (-not (Test-Path $backendPython)) { $backendPython = "python" }
     $backendProc = Start-Process -FilePath $backendPython -ArgumentList $pyFile `
-        -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $backendLog -RedirectStandardError "$backendLog.err"
+        -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru
     Write-Ok "后端 PID=$($backendProc.Id) (http://localhost:8001)"
 
     Write-Step "2/3" "启动前端（后台静默）..."
     $env:NO_COLOR = "1"
     $frontendProc = Start-Process -FilePath "node" -ArgumentList "node_modules/vite/bin/vite.js" `
-        -WorkingDirectory $frontendDir -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $frontendLog -RedirectStandardError "$frontendLog.err"
+        -WorkingDirectory $frontendDir -WindowStyle Hidden -PassThru
     Write-Ok "前端 PID=$($frontendProc.Id) (http://localhost:5173)"
 
     Write-Step "3/3" "启动数据库管理界面（sqlite-web）..."
@@ -375,33 +368,30 @@ uvicorn.run('app.main:app', host='127.0.0.1', port=8001, reload=False)
     Write-Host "  后端 API: http://localhost:8001/api/v1   (文档 /docs)" -ForegroundColor Green
     Write-Host "  前端页面: http://localhost:5173" -ForegroundColor Green
     Write-Host "  数据库管理: http://localhost:8080" -ForegroundColor Green
-    Write-Host "  日志: $backendLog / $frontendLog" -ForegroundColor DarkGray
+    Write-Host "  后端日志: 任务监控页面 或 storage/logs/app_*.log" -ForegroundColor DarkGray
     Write-Host "============================================================" -ForegroundColor Green
 
-    $bkPos = 0; $fePos = 0
     try {
         Write-Host "`n  服务运行中，按 Ctrl+C 停止所有服务" -ForegroundColor Cyan
-        Write-Host "  实时日志（[后端]蓝色 / [前端]紫色）`n" -ForegroundColor DarkGray
+        Write-Host "  实时日志（app_*.log）`n" -ForegroundColor DarkGray
+        $appLogPos = 0
+        $appLogFile = ""
         while ($true) {
             if ($backendProc.HasExited -and $frontendProc.HasExited -and $dbWebProc.HasExited) { break }
-            if (Test-Path $backendLog) {
-                $lines = Get-Content $backendLog -Encoding UTF8 -ErrorAction SilentlyContinue
-                if ($lines -and $lines.Count -gt $bkPos) {
-                    for ($i = $bkPos; $i -lt $lines.Count; $i++) {
-                        Write-Host "[后端] " -ForegroundColor Blue -NoNewline
-                        Write-Host $lines[$i] -ForegroundColor Gray
-                    }
-                    $bkPos = $lines.Count
+            # 找最新的 app_*.log 文件（loguru 按大小轮转，需动态检测）
+            $latestLog = Get-ChildItem -Path $logDir -Filter "app_*.log" -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($latestLog) {
+                if ($latestLog.FullName -ne $appLogFile) {
+                    $appLogFile = $latestLog.FullName
+                    $appLogPos = 0
                 }
-            }
-            if (Test-Path $frontendLog) {
-                $lines = Get-Content $frontendLog -Encoding UTF8 -ErrorAction SilentlyContinue
-                if ($lines -and $lines.Count -gt $fePos) {
-                    for ($i = $fePos; $i -lt $lines.Count; $i++) {
-                        Write-Host "[前端] " -ForegroundColor Magenta -NoNewline
+                $lines = Get-Content $appLogFile -Encoding UTF8 -ErrorAction SilentlyContinue
+                if ($lines -and $lines.Count -gt $appLogPos) {
+                    for ($i = $appLogPos; $i -lt $lines.Count; $i++) {
                         Write-Host $lines[$i] -ForegroundColor Gray
                     }
-                    $fePos = $lines.Count
+                    $appLogPos = $lines.Count
                 }
             }
             Start-Sleep -Milliseconds 500

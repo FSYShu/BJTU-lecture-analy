@@ -6,8 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
-from app.db.models import Course, CourseAuthorization, Lecture, User
-from app.schemas.course import CourseImportIn
+from app.db.models import Course, CourseAuthorization, User
 
 
 def list_accessible_courses(db: Session, user: User) -> list[Course]:
@@ -109,26 +108,6 @@ def find_course_by_key(db: Session, course_key: str) -> Course | None:
     ]
     return _pick_unique_course(tail_matched, key)
 
-
-def import_course(db: Session, body: CourseImportIn, user: User) -> Course:
-    course = Course(
-        title=body.title,
-        teacher_name=body.teacher_name,
-        source="manual",
-    )
-    db.add(course)
-    db.commit()
-    db.refresh(course)
-
-    lecture = Lecture(
-        course_id=course.id,
-        platform_replay_id=f"manual_{course.id}",
-        video_url=body.video_url,
-    )
-    db.add(lecture)
-    db.commit()
-
-    return course
 
 
 def import_from_platform(db: Session, platform_course_id: str, meta: dict) -> Course:

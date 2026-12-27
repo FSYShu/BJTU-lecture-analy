@@ -177,7 +177,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
           {
             name: 'subtitle-size',
             position: 'right',
-            html: '<svg viewBox="0 0 24 24" width="28" height="28" style="fill:none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 13h6M15 13h3M6 16h2M11 16h7"/></svg>',
+            html: '<svg viewBox="0 0 24 24" width="28" height="28" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 13h6M15 13h3M6 16h2M11 16h7"/></svg>',
             tooltip: '字幕大小',
             selector: [
               { html: '小', value: 0 },
@@ -195,7 +195,8 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
                 const el = container.querySelector('.art-subtitle') as HTMLElement | null;
                 if (el) el.style.fontSize = px;
               }
-              return item.html;
+              // ArtPlayer 会用返回值替换 $value.innerHTML，返回原始 SVG 保持图标不变
+              return '<svg viewBox="0 0 24 24" width="28" height="28" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 13h6M15 13h3M6 16h2M11 16h7"/></svg>';
             },
           },
           {
@@ -238,6 +239,11 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
 
       artRef.current = art;
 
+      // 触摸设备添加 touch-mode 类（禁用 hover，启用 panel-show 控制）
+      if (!window.matchMedia('(hover: hover)').matches) {
+        container.classList.add('touch-mode');
+      }
+
       // 自动画中画：播放器滚出视口时自动进入 PiP，滚回时退出
       const pipObserver = new IntersectionObserver(
         ([entry]) => {
@@ -261,41 +267,53 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
         }
         setupSubtitles();
 
-        // 保存原始 tooltip 文本
-        container.querySelectorAll('.art-control-selector').forEach((sel) => {
-          const tip = sel.getAttribute('aria-label');
-          if (tip) sel.setAttribute('data-tooltip', tip);
-        });
-
         // 触摸端面板控制
         if (!window.matchMedia('(hover: hover)').matches) {
           const closeAllPanels = () => {
-            container.querySelector('.art-volume-panel')?.classList.remove('panel-show');
-            container.querySelectorAll('.art-control-selector').forEach((sel) => {
-              sel.querySelector('.art-selector-list')?.classList.remove('panel-show');
-              sel.setAttribute('aria-label', sel.getAttribute('data-tooltip') || '');
-              sel.classList.add('hint--rounded', 'hint--top');
+            const volPanel = container.querySelector('.art-volume-panel') as HTMLElement | null;
+            if (volPanel) {
+              volPanel.classList.remove('panel-show');
+              volPanel.style.setProperty('opacity', '0', 'important');
+              volPanel.style.setProperty('pointer-events', 'none', 'important');
+              volPanel.style.setProperty('transform', 'translateY(10px)', 'important');
+            }
+            container.querySelectorAll('.art-selector-list').forEach((list) => {
+              const el = list as HTMLElement;
+              el.classList.remove('panel-show');
+              el.style.setProperty('opacity', '0', 'important');
+              el.style.setProperty('pointer-events', 'none', 'important');
+              el.style.setProperty('transform', 'translateY(10px)', 'important');
             });
           };
+
+          const showPanel = (el: HTMLElement) => {
+            el.classList.add('panel-show');
+            el.style.setProperty('opacity', '1', 'important');
+            el.style.setProperty('pointer-events', 'auto', 'important');
+            el.style.setProperty('transform', 'translateY(0)', 'important');
+          };
+
+          // 保存音量状态，用于阻止 ArtPlayer 的 mute toggle
+          let savedMuted = art.muted;
+          let savedVolume = art.volume;
 
           container.addEventListener('click', (e) => {
             const target = e.target as HTMLElement;
 
+            // selector 列表项点击 — 先让 ArtPlayer 处理选中，再延迟关闭
+            if (target.closest('.art-selector-list')) {
+              setTimeout(closeAllPanels, 0);
+              return;
+            }
+
             // selector 按钮
             const sel = target.closest('.art-control-selector');
-            if (sel && !target.closest('.art-selector-list')) {
-              const list = sel.querySelector('.art-selector-list');
+            if (sel) {
+              const list = sel.querySelector('.art-selector-list') as HTMLElement | null;
               if (list) {
                 const isVisible = list.classList.contains('panel-show');
-                if (!isVisible) closeAllPanels();
-                list.classList.toggle('panel-show');
-                if (isVisible) {
-                  sel.removeAttribute('aria-label');
-                  sel.classList.remove('hint--rounded', 'hint--top');
-                } else {
-                  sel.setAttribute('aria-label', sel.getAttribute('data-tooltip') || '');
-                  sel.classList.add('hint--rounded', 'hint--top');
-                }
+                closeAllPanels();
+                if (!isVisible) showPanel(list);
                 return;
               }
             }
@@ -303,15 +321,40 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
             // 音量按钮（非面板区域）
             const vol = target.closest('.art-control-volume');
             if (vol && !target.closest('.art-volume-panel')) {
-              const panel = vol.querySelector('.art-volume-panel');
+              const panel = vol.querySelector('.art-volume-panel') as HTMLElement | null;
               if (panel) {
                 const isVisible = panel.classList.contains('panel-show');
-                if (!isVisible) closeAllPanels();
-                panel.classList.toggle('panel-show');
-                if (art.muted) setTimeout(() => { art.muted = false; }, 0);
+                closeAllPanels();
+                if (!isVisible) {
+                  showPanel(panel);
+                }
+                // 恢复 ArtPlayer 可能改变的音量状态
+                // ArtPlayer 的 $volume click handler 会 toggle mute
+                // 我们在下一帧恢复，确保用户不会听到静音
+                requestAnimationFrame(() => {
+                  if (art.muted !== savedMuted) {
+                    art.muted = savedMuted;
+                  }
+                  if (art.volume !== savedVolume) {
+                    art.volume = savedVolume;
+                  }
+                });
                 return;
               }
             }
+
+            // 音量面板内部点击 — 不关闭，但保存音量状态
+            if (target.closest('.art-volume-panel')) {
+              // 延迟保存，让 ArtPlayer 的 slider 事件先处理
+              setTimeout(() => {
+                savedMuted = art.muted;
+                savedVolume = art.volume;
+              }, 0);
+              return;
+            }
+
+            // 其他区域点击 — 关闭所有面板
+            closeAllPanels();
           });
         }
       });
@@ -427,7 +470,7 @@ export default function Player({ src, transcripts, loading, initialTime, onTimeU
 
   return (
     <SeekContext.Provider value={seek}>
-      <style>{`.art-video-player .art-selector-list{border-radius:10px!important;overflow:visible!important;max-height:none!important}.art-video-player .art-control-volume:hover .art-volume-panel{display:flex!important;opacity:1!important;transform:translateY(0)!important;pointer-events:auto!important}.art-video-player .art-control-selector[aria-label]::before,.art-video-player .art-control-selector[aria-label]::after{display:none!important}`}</style>
+      <style>{`.art-video-player .art-selector-list{border-radius:10px!important;overflow:visible!important;max-height:none!important}.art-video-player .art-control-volume:hover .art-volume-panel{display:flex!important;opacity:1!important;transform:translateY(0)!important;pointer-events:auto!important}.art-video-player.touch-mode .art-control-volume:hover .art-volume-panel{display:none!important;opacity:0!important}.art-video-player.touch-mode .art-control-selector:hover .art-selector-list{opacity:0!important;pointer-events:none!important}.art-video-player.touch-mode .art-control-selector .art-selector-list.panel-show{opacity:1!important;pointer-events:auto!important;transform:translateY(0)!important}.art-video-player.touch-mode .art-control-volume .art-volume-panel.panel-show{display:flex!important;opacity:1!important;transform:translateY(0)!important;pointer-events:auto!important}.art-video-player.touch-mode .art-control-selector::before,.art-video-player.touch-mode .art-control-selector::after{display:none!important}.art-video-player.touch-mode .art-selector-list{pointer-events:none!important}.art-video-player.touch-mode .art-selector-list.panel-show{pointer-events:auto!important}.art-video-player.touch-mode .art-volume-panel{pointer-events:none!important}.art-video-player.touch-mode .art-volume-panel.panel-show{pointer-events:auto!important}.art-video-player.touch-mode.art-mobile .art-control-selector:hover .art-selector-list{opacity:0!important;pointer-events:none!important}@media(max-width:420px){.art-video-player .art-control-subtitle-size,.art-video-player .art-control-playback-rate{display:none!important}}`}</style>
       <div className="relative w-full isolate" style={{ aspectRatio: '16 / 9' }}>
         <div key={src} ref={containerRef} className="absolute inset-0" />
         {loading && (

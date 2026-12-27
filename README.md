@@ -25,7 +25,7 @@
 | --- | --- |
 | **前端** | React 18 + TypeScript + Vite + Tailwind CSS + ArtPlayer + markmap |
 | **后端** | Python + FastAPI + BackgroundTasks（无重型消息队列）|
-| **AI 引擎** | 硅基流动 API — ASR: `SenseVoiceSmall` / LLM: `Qwen3-8B` |
+| **AI 引擎** | 硅基流动 API — ASR: `SenseVoiceSmall` / LLM: `Qwen3.5-4B` |
 | **VAD 分句** | 本地 ffmpeg 静音检测，无需 GPU，2c4g 服务器可用 |
 | **存储** | SQLite（业务库）+ 本地磁盘（视频/音频/课件缓存，可选阿里云 OSS）|
 | **依赖锁定** | 后端 `uv` + `pyproject.toml`；前端 `package-lock.json` |
@@ -149,7 +149,7 @@ BJTU-lecture-analy/
 │   └── app/
 │       ├── api/        # REST 路由 + 依赖注入
 │       ├── core/       # 日志/鉴权/异常/并发/清理
-│       ├── db/         # SQLAlchemy ORM（10 张表）
+│       ├── db/         # SQLAlchemy ORM（11 张表）
 │       ├── schemas/    # Pydantic 请求/响应模型
 │       ├── services/   # 业务编排 + SSE 推送 + 导出
 │       ├── pipeline/   # 解析流水线（7 步）
@@ -182,7 +182,7 @@ BJTU-lecture-analy/
 | [02-architecture](docs/02-architecture.md) | 系统分层整体架构（输入/处理/引擎/输出层）|
 | [03-directory-structure](docs/03-directory-structure.md) | 完整目录树 + 模块职责 |
 | [04-data-model](docs/04-data-model.md) | SQLite 表设计（10 张表）|
-| [05-data-flow](docs/05-data-flow.md) | 异步解析任务完整数据流（7 步流水线）|
+| [05-data-flow](docs/05-data-flow.md) | 异步解析任务完整数据流（六步流水线）|
 | [06-risk-handling](docs/06-risk-handling.md) | 风险对应的代码层面处理 |
 | [07-env-vars](docs/07-env-vars.md) | 环境变量清单说明 |
 | [08-dependencies](docs/08-dependencies.md) | pyproject.toml / package.json 依赖示例 |
@@ -190,6 +190,7 @@ BJTU-lecture-analy/
 | [10-mvp-implementation-plan](docs/10-mvp-implementation-plan.md) | MVP 实现计划与完成状态 |
 | [11-summary-and-detailed-design](docs/11-summary-and-detailed-design.md) | 概要与详细设计文档 |
 | [12-black-box-test-report](docs/12-black-box-test-report.md) | 核心功能黑盒测试报告 |
+| [13-llm-concurrency-optimization](docs/13-llm-concurrency-optimization.md) | LLM 并发优化 |
 
 ---
 
@@ -200,4 +201,4 @@ BJTU-lecture-analy/
 - **授权校验** — 课程级授权，未授权无法查看视频/转写/解析结果（NFR-07）
 - **AI 溯源** — 所有 AI 生成内容记录来源模型与时间戳，前端固定展示 AI 标识
 - **思维导图** — 首版仅两级结构，不做跨课程知识图谱
-- **音频格式** — FLAC 无损压缩，相比 WAV 减少 ~50% 体积
+- **音频格式** — Opus 24kbps 有损压缩，相比 WAV 减少 ~90% 体积

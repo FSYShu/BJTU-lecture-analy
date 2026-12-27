@@ -31,7 +31,7 @@ ENV_FILE=".env"
 ENV_EXAMPLE=".env.example"
 if [ -f "$ENV_FILE" ]; then
   # 提取需要保留的敏感值
-  PRESERVED_KEYS="SECRET_KEY SILICONFLOW_API_KEY OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET"
+  PRESERVED_KEYS="SECRET_KEY SILICONFLOW_API_KEY SILICONFLOW_API_KEYS OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET"
   TEMP_PRESERVE=$(mktemp)
   for key in $PRESERVED_KEYS; do
     old_val=$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2-)
@@ -162,8 +162,19 @@ if [ "$HEALTHY" = true ]; then
     echo "  ! sqlite-web 未安装，跳过（pipx install sqlite-web 可启用）"
   fi
 
-  # 清理悬空镜像（释放磁盘，保留缓存层）
-  docker image prune -f > /dev/null 2>&1 || true
+  # ---- Docker 清理（释放磁盘，保留运行中的容器和卷）----
+  echo ""
+  echo "[cleanup] Docker 资源清理..."
+  # 悬空镜像（<none> 标签的中间层）
+  docker image prune -f 2>/dev/null | tail -1 || true
+  # 未使用的卷（dangling，无容器引用）
+  docker volume prune -f 2>/dev/null | tail -1 || true
+  # 悬空网络
+  docker network prune -f 2>/dev/null | tail -1 || true
+  # 构建缓存（释放 BuildKit 缓存层）
+  docker builder prune -f --keep-storage=1g 2>/dev/null | tail -1 || true
+  echo "  ✓ Docker 清理完成"
+  echo "  磁盘可用: $(df -h / | tail -1 | awk '{print $4}')"
   exit 0
 else
   echo ""

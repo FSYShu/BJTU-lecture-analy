@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { syncCourses } from '@/api/courses';
 import { HomeSkeleton } from '@/components/Skeleton';
-import { ErrorBanner } from '@/components/StatusViews';
 import UploadVideoModal from '@/components/Modal/UploadVideoModal';
 import Sidebar from '@/components/Course/Sidebar';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
@@ -14,6 +13,7 @@ import { useCourseListStore } from '@/store/courseListData';
 import { useCourseCacheStore, loadCurrentSec } from '@/store/courseCache';
 import { useNowPlayingStore } from '@/store/nowPlaying';
 import { useCourseUIStore } from '@/store/courseUI';
+import { replaySortKey } from '@/utils/time';
 
 
 
@@ -57,19 +57,6 @@ const VISIBLE_COLS_WIDTH = 528;
 const BANNER_MIN_WIDTH = 358;
 
 
-function replaySortKey(r: { teach_time_str?: string | null; class_begin_time?: string | null; course_between?: string | null }): string {
-  // 日期部分：从 teach_time_str 提取数字，如 "20261223"
-  const dateDigits = (r.teach_time_str ?? '').replace(/\D/g, '');
-  // 时间部分：优先用 class_begin_time，其次从 course_between 提取开始时间
-  let timeDigits = '';
-  if (r.class_begin_time) {
-    timeDigits = r.class_begin_time.replace(/\D/g, '').slice(0, 4);
-  } else if (r.course_between) {
-    const m = r.course_between.match(/(\d{2}):(\d{2})/);
-    if (m) timeDigits = m[1] + m[2];
-  }
-  return dateDigits.padEnd(8, '0') + timeDigits.padEnd(4, '0');
-}
 
 function parseWeekday(teachTimeStr?: string | null): number | null {
   if (!teachTimeStr) return null;
@@ -109,13 +96,14 @@ interface ScheduleCell {
   teacherName: string;
   classRoom: string;
   hasResult: boolean | undefined;
+  replayId: number;
+  sortKey: string;
 }
 
 export default function Home() {
   const user = useAuthStore((s) => s.user);
-  const { courses, allReplays, replayCounts, parsedCounts, loaded, loading, load, refresh } = useCourseListStore();
+  const { courses, allReplays, replayCounts, parsedCounts, loaded, loading, loadError, load, refresh } = useCourseListStore();
   const nowPlaying = useNowPlayingStore();
-  const [error] = useState('');
   const isNarrow = useIsNarrowScreen();
 
   const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1024);
@@ -206,14 +194,19 @@ export default function Home() {
           teacherName: r.course.teacher_name || '',
           classRoom: r.class_room || '',
           hasResult: r.has_result,
+          replayId: r.id,
+          sortKey: replaySortKey(r),
         });
       }
     }
+    // 同一时间格子可能有多门课，保留时间最新的回放
     const seen = new Map<string, ScheduleCell>();
     for (const cell of cells) {
       const k = `${cell.weekday}-${cell.period}`;
       const existing = seen.get(k);
-      if (!existing) seen.set(k, cell);
+      if (!existing || cell.sortKey > existing.sortKey) {
+        seen.set(k, cell);
+      }
     }
     return Array.from(seen.values()).sort((a, b) => a.period - b.period || a.weekday - b.weekday);
   }, [allReplays]);
@@ -292,8 +285,20 @@ export default function Home() {
 
   if (!user) return <HomeSkeleton animated={false} isNarrow={isNarrow} />;
   if (loading && !loaded) return <HomeSkeleton isNarrow={isNarrow} />;
+  if (!loaded && loadError) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-4">
+        <p className="text-gray-500 dark:text-gray-400">加载失败，请重试</p>
+        <button
+          onClick={() => refresh()}
+          className="px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition-colors"
+        >
+          重试
+        </button>
+      </div>
+    );
+  }
   if (!loaded) return <HomeSkeleton isNarrow={isNarrow} />;
-  if (error) return <ErrorBanner message={error} />;
 
   const greeting = user?.user_id || '同学';
   const latestReplay = recentReplays[0];
@@ -587,7 +592,7 @@ export default function Home() {
                             items.push(
                               <Link
                                 key={`${row.label}-${wd}`}
-                                to={`/courses/${cell.key}`}
+                                to={`/courses/${cell.key}?replay=${cell.replayId}`}
                                 data-schedule-cell
                                 className={`group relative border-b border-gray-100 dark:border-gray-700/50 border-l border-gray-100 dark:border-gray-700/50 p-2 flex flex-col gap-1 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors overflow-hidden ${
                                   wd === todayWeekday ? 'bg-primary-50 dark:bg-primary-900/20' : ''
@@ -605,9 +610,6 @@ export default function Home() {
                                 <div className="text-sm text-gray-400 dark:text-gray-500">
                                   {cell.classRoom}
                                 </div>
-                                {cell.hasResult && (
-                                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-success-500" title="已解析" />
-                                )}
                               </Link>
                             );
                           }

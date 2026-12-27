@@ -14,7 +14,7 @@
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                        处理层 (Processing Layer)                     │
-│   音频提取(ffmpeg) → 16kHz 单声道 FLAC → 人声音频                    │
+│   音频提取(ffmpeg) → 16kHz 单声道 Opus 24kbps → 人声音频            │
 │   直接从 HLS/MP4 URL 提取音频，跳过完整视频下载                       │
 │   中间产物落 storage/audios，按保留天数自动清理                      │
 │                                                                      │
@@ -28,7 +28,7 @@
 ┌─────────────────────────────────────────────────────────────────────┐
 │                        引擎层 (Engine Layer)                         │
 │   ┌─────────────────┐    ┌──────────────────────────────────────┐   │
-│   │ 硅基流动 ASR API  │ →  │ 硅基流动大模型 API (Qwen/Qwen3-8B)   │   │
+│   │ 硅基流动 ASR API  │ →  │ 硅基流动大模型 API (Qwen3.5-4B)     │   │
 │   │ SenseVoiceSmall  │    │ 重点抽取 / 分层总结 / 两级思维导图   │   │
 │   │ 语音→带时间戳    │    │ 仅基于本节转写，记录来源时间戳        │   │
 │   │ 转写文本         │    │                                      │   │
@@ -77,7 +77,7 @@
 - **格式兼容（FR-19）**：MP4 / FLV / HLS（平台实际为 HLS），由 `pipeline/steps/download.py` 统一处理。
 
 ### 处理层
-- **音频提取**：`pipeline/steps/download.py`，直接从 HLS/MP4 URL 提取 16kHz 单声道 **FLAC**（无损压缩），跳过完整视频下载以大幅减少 I/O 和 CPU 占用。ffmpeg 添加 `rw_timeout`（30s 无数据退出）和自动重连，防止网络抖动卡死。产物落 `storage/audios/`，按 `replay_id` 命名以支持跨任务复用。
+- **音频提取**：`pipeline/steps/download.py`，直接从 HLS/MP4 URL 提取 16kHz 单声道 **Opus 24kbps**（有损压缩），跳过完整视频下载以大幅减少 I/O 和 CPU 占用。ffmpeg 添加 `rw_timeout`（30s 无数据退出）和自动重连，防止网络抖动卡死。产物落 `storage/audios/`，按 `replay_id` 命名以支持跨任务复用。
 - **VAD 分句**：`integrations/vad_asr.py`，本地 ffmpeg 静音检测分句，将长音频切分为短片段供 ASR 并行转写，无需 GPU。
 - **课件页提取（并行）**：`pipeline/steps/courseware.py`，在独立线程中与音频提取/ASR/LLM 并行运行，不阻塞主流程。从课件流视频按 `COURSEWARE_FRAME_INTERVAL`（默认 2 秒）抽帧，pHash 去重，OCR 提取文字，产物落 `storage/courseware/`。
 - **资源清理**：`core/cleanup.py` 按 `CACHE_RETENTION_DAYS` 清理过期缓存；任务完成且 `CLEANUP_AUDIO_AFTER_TASK=true` 时立即删除中间音频。
@@ -104,6 +104,6 @@
 | 思维导图 | 两级结构 | 首版仅"课程主题—知识模块—知识点"，不做跨课程知识图谱 |
 | 失败隔离 | 单任务独立 try/except + 状态机 | 单任务失败不阻塞其他课程（NFR-05/06）|
 | 音频提取 | 直接从 URL 提取音频 | 跳过完整视频下载，大幅减少 I/O 和 CPU 占用 |
-| 音频格式 | FLAC 无损压缩 | 相比 WAV 减少 ~50% 体积，ASR 识别质量不变 |
+| 音频格式 | Opus 24kbps 有损压缩 | 相比 WAV 减少 ~90% 体积，ASR 识别质量不变 |
 | VAD 分句 | 本地 ffmpeg 静音检测 | 无需 GPU，2c4g 服务器可用，分句后并行上传加速 ASR |
 | 课件页提取 | pHash 去重 + OCR + 并行线程 | 非阻塞降级策略，独立线程与主流程并行，失败不影响主解析流程 |

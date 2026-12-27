@@ -5,6 +5,7 @@ import { useCourseListStore } from '@/store/courseListData';
 import { useCourseUIStore } from '@/store/courseUI';
 import { useNowPlayingStore } from '@/store/nowPlaying';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
+import { replaySortKey } from '@/utils/time';
 import type { Replay } from '@/types';
 
 /** 文本溢出时 hover 或选中跑马灯滚动，左右遮罩独立控制 */
@@ -59,7 +60,7 @@ interface CourseSidebarProps {
   courseLoading?: boolean;
 }
 
-const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
+const ACTIVE_STATUSES = new Set(['queued', 'fetching_metadata', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
 
 export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, expanded, onExpandedChange, replays: replaysProp, showReplays = true, courseLoading = false }: CourseSidebarProps) {
   const isNarrow = useIsNarrowScreen();
@@ -71,7 +72,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
   const scrollRef = useRef<HTMLDivElement>(null);
 
 
-  const { courses, replayCounts, replayErrors, latestReplayDate, allReplays, loaded, loading, load, refresh } = useCourseListStore();
+  const { courses, replayCounts, parsedCounts, replayErrors, latestReplayDate, allReplays, loaded, loading, load, refresh } = useCourseListStore();
   const { searchQuery, sortKey, setSearchQuery, setSortKey } = useCourseUIStore();
   const nowPlaying = useNowPlayingStore();
   const justCollapsedRef = useRef(false);
@@ -261,7 +262,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
             <div ref={scrollRef} className="flex-1 overflow-y-auto pl-2 pr-2 pb-3 sidebar-scroll overlay-scroll">
               {!loaded ? (
                 <div className="h-full flex flex-col items-center justify-center gap-3">
-                  <div className="w-8 h-8 border-[3px] border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+                  <div className="w-12 h-12 border-[3px] border-primary-200 border-t-primary-600 rounded-full animate-spin" />
                   <span className="text-base text-gray-500 dark:text-gray-400">加载课程列表...</span>
                 </div>
               ) : filteredCourses.length === 0 ? (
@@ -279,7 +280,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                     const courseLabel = c.source === 'upload' ? '' : (c.course_num && c.fz_id ? `${c.course_num}[${c.fz_id}]` : c.course_num || '');
                     const allReplaysForCourse = allReplays.filter((r) => r.course.id === c.id);
                     const courseReplays = allReplaysForCourse.length > 0
-                      ? [...allReplaysForCourse].reverse()
+                      ? [...allReplaysForCourse].sort((a, b) => replaySortKey(b).localeCompare(replaySortKey(a)))
                       : (isCurrent ? replays : []);
                     const courseTitleMatched = isSearch && (
                       c.title.toLowerCase().includes(q) ||
@@ -341,7 +342,7 @@ export default function CourseSidebar({ selectedReplayId: selectedReplayIdProp, 
                                   ? 'text-primary-500 dark:text-primary-400'
                                   : 'text-gray-400 dark:text-gray-500'
                               }`}>
-                                {count}节
+                                {parsedCounts[c.id] ?? 0}/{count}节已解析
                               </span>
                             )}
                           </div>

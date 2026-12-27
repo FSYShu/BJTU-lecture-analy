@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
@@ -15,6 +16,34 @@ from app.api.v1.router import api_router
 from app.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
+from app.core.rate_limit import RateLimit401Middleware
+
+
+def _cleanup_incomplete_audio(db, task: "ParseTask") -> None:  # noqa: F821
+    """清理 extracting_audio 中断后可能残留的不完整音频文件。
+
+    ffmpeg 被 kill 时可能留下部分写入的 .flac/.opus 文件，
+    _validate_audio 只检查 ffprobe 能否读时长，部分文件可能通过校验。
+    删除这些文件并清除 audio_cache_path，强制 pipeline 重新提取。
+    """
+    from app.db.models import Lecture
+
+    cache_dir = Path(settings.audio_cache_dir)
+
+    # 确定 audio_id：与 pipeline 中一致，优先用 lecture.platform_replay_id
+    audio_id = str(task.id)
+    if task.lecture_id:
+        lecture = db.get(Lecture, task.lecture_id)
+        if lecture and lecture.platform_replay_id:
+            audio_id = lecture.platform_replay_id
+
+    for ext in (".opus", ".flac"):
+        candidate = cache_dir / f"{audio_id}{ext}"
+        if candidate.exists():
+            candidate.unlink(missing_ok=True)
+            logger.info("[app] 清理不完整音频缓存：{}", candidate)
+
+    task.audio_cache_path = None
 
 
 @asynccontextmanager
@@ -34,34 +63,61 @@ async def lifespan(app: FastAPI):
         for f in preview_dir.iterdir():
             f.unlink(missing_ok=True)
         logger.info("[app] 清理预览缓存目录")
+        
+    # 启动时检查音频目录大小，超过 10GB 则清理最旧文件
+    from app.core.cleanup import cleanup_audio_by_size
+
+    removed = cleanup_audio_by_size()
+    if removed:
+        logger.info("[app] 启动清理：删除 {} 个旧音频文件", removed)
+
 
     # 单测用 TestClient 也会触发 lifespan。若不跳过，跑一次测试就会把真实库里
     # 正在正常解析的任务误判成“后端重启，任务被中断”。
     if "pytest" in sys.modules:
-        logger.info("[app] 测试进程启动，跳过未完成任务清理")
+        logger.info("[app] 测试进程启动，跳过未完成任务恢复")
     else:
         from app.services.task_service import ACTIVE_TASK_STATUSES
 
         db = SessionLocal()
         try:
-            stale = db.query(ParseTask).filter(ParseTask.status.in_(ACTIVE_TASK_STATUSES)).all()
-            for t in stale:
-                t.status = "failed"
-                t.error_code = "INTERRUPTED"
-                t.error_message = "后端重启，任务被中断"
-            if stale:
-                db.commit()
-            logger.info("[app] 清理 {} 个未完成的解析任务", len(stale))
+            # 所有活跃任务（queued + 正在执行中的）统一恢复：
+            # pipeline 的 _load_existing_results 会自动跳过已落库的步骤，
+            # 从断点继续而非从头重来。
+            # 正在执行中的任务排在 queued 前面，保证恢复顺序与重启前一致：
+            # 先恢复此前已在执行的任务，再恢复排队中的任务。
+            from sqlalchemy import case
 
-            # 恢复 queued 状态的任务到内存队列（持久化队列恢复）
-            queued = db.query(ParseTask).filter(ParseTask.status == "queued").all()
-            if queued:
+            active = (
+                db.query(ParseTask)
+                .filter(ParseTask.status.in_(ACTIVE_TASK_STATUSES))
+                .order_by(
+                    case((ParseTask.status == "queued", 1), else_=0),
+                    ParseTask.id.asc(),
+                )
+                .all()
+            )
+            if active:
                 import threading
 
                 from app.workers.parse_worker import run as worker_run
 
-                for t in queued:
+                for t in active:
+                    prev_status = t.status
                     regenerate = t.current_step if t.current_step == "regenerate" else None
+
+                    # extracting_audio 中断后 ffmpeg 可能留下不完整的音频文件，
+                    # _validate_audio 只检查 ffprobe 能否读时长，部分写入的文件可能通过校验。
+                    # 清除缓存路径和残留文件，强制 pipeline 重新提取音频。
+                    if prev_status == "extracting_audio":
+                        _cleanup_incomplete_audio(db, t)
+
+                    # 重置为 queued，保留 audio_cache_path 等中间状态供 pipeline 复用
+                    t.status = "queued"
+                    t.progress = 0
+                    t.current_step = "queued"
+                    t.error_code = None
+                    t.error_message = None
                     threading.Thread(
                         target=worker_run,
                         args=(t.id,),
@@ -69,12 +125,15 @@ async def lifespan(app: FastAPI):
                         daemon=True,
                         name=f"recover-task-{t.id}",
                     ).start()
-                logger.info("[app] 恢复 {} 个排队任务到内存队列", len(queued))
+                db.commit()
+                logger.info("[app] 恢复 {} 个未完成任务到流水线（断点续传）", len(active))
+            else:
+                logger.info("[app] 无未完成任务需要恢复")
         finally:
             db.close()
 
     yield
-    # 关闭复用的硅基流动 HTTP 连接池（LLM / ASR 共享），避免进程退出时留下未释放连接
+
     from app.integrations import http_pool
 
     http_pool.close()
@@ -104,6 +163,9 @@ app.add_middleware(
     expose_headers=["Content-Disposition", "X-Filename"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(RateLimit401Middleware)
+if settings.is_prod:
+    app.add_middleware(HTTPSRedirectMiddleware)
 
 
 register_exception_handlers(app)

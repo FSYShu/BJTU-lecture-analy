@@ -8,16 +8,17 @@ import { courseKey } from '@/api/courses';
 import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
 import { useHoverSupported } from '@/hooks/useHoverSupported';
+import ApiKeyModal from '@/components/Modal/ApiKeyModal';
 import { useFitZoom } from '@/hooks/useFitZoom';
 import type { Task } from '@/types';
 
 const ACTIVE_STATUSES = new Set([
-  'queued', 'downloading', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting',
+  'queued', 'fetching_metadata', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting',
 ]);
 
 const STATUS_LABEL: Record<string, string> = {
   queued: '排队中',
-  downloading: '获取元数据',
+  fetching_metadata: '获取元数据',
   extracting_audio: '提取音频',
   asr_running: '语音识别',
   llm_running: 'AI 解析',
@@ -41,6 +42,7 @@ const LLM_STEP_LABEL: Record<string, string> = {
 };
 
 const COURSEWARE_STEP_LABEL: Record<string, string> = {
+  queued: '排队中',
   frame: '抽帧中',
   phash: '计算特征',
   detect: '检测页面',
@@ -52,7 +54,7 @@ function getStepLabel(status: string, currentStep?: string): string {
   if (currentStep) {
     const parts = currentStep.split('|');
     if (parts.length >= 3 && parts[1] === 'queued' && STEP_LABEL[parts[0]]) {
-      return `${STEP_LABEL[parts[0]]} · 排队中`;
+      return STEP_LABEL[parts[0]];
     }
   }
   if (status === 'llm_running' && currentStep) {
@@ -217,7 +219,15 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
         {cwVisible && (
           <>
             <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="text-gray-400 dark:text-gray-500">课件提取 · {cwStepLabel}</span>
+              <span className="text-gray-400 dark:text-gray-500">
+                课件提取
+                {cwSub!.status === 'queued' && (() => {
+                  const parts = (cwSub!.current_step || '').split('|');
+                  if (parts.length >= 3) return ` · 前面还有 ${parts[2]} 个任务`;
+                  return ` · 排队中`;
+                })()}
+                {cwSub!.status !== 'queued' && ` · ${cwStepLabel}`}
+              </span>
               <span className="text-gray-400 dark:text-gray-500 shrink-0">{cwSub!.progress}%</span>
             </div>
             <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
@@ -394,6 +404,7 @@ export default function TaskBadge() {
   const setAutoParse = useTaskStore((s) => s.setAutoParse);
 
   const [open, setOpen] = useState(false);
+  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -437,9 +448,19 @@ export default function TaskBadge() {
     };
     refresh();
     const timer = window.setInterval(refresh, 3000);
+    // 切回前台时立即刷新：后台 setInterval 被浏览器降频，数据可能已过期
+    // visibilitychange：切换标签页/最小化恢复；window.focus：Alt+Tab 切回窗口
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const handleFocus = () => { refresh(); };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [setActiveTasks]);
 
@@ -464,6 +485,16 @@ export default function TaskBadge() {
     }
     prevActiveIdsRef.current = currentIds;
   }, [activeTasks, refreshCourseList]);
+
+  // 重试后 task.status 停留在 "queued"，需用 activeTasks 轮询结果同步更新 task store，
+  // 否则 UI 一直显示"排队中"且 prevTaskRef 无法检测 task 从 active→terminal 的变化
+  useEffect(() => {
+    if (!task || !ACTIVE_STATUSES.has(task.status)) return;
+    const activeMatch = activeTasks.find((t) => t.id === task.id);
+    if (activeMatch && activeMatch.status !== task.status) {
+      setTask(activeMatch);
+    }
+  }, [activeTasks, task, setTask]);
 
   useEffect(() => {
     if (task?.status === 'succeeded') {
@@ -529,6 +560,8 @@ export default function TaskBadge() {
       const retried = await retryTask(id);
       removeCompletedTask(id);
       setTask(retried);
+      // 立即将重试任务加入 activeTasks，避免轮询间隙 UI 缺失该任务
+      setActiveTasks([...activeTasks.filter((t) => t.id !== id), retried]);
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 422 || status === 404) {
@@ -597,7 +630,18 @@ export default function TaskBadge() {
           style={{ zoom: isNarrow ? taskZoom : 1 }}
         >
           <div className="w-96 max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-lg p-4 space-y-3 overlay-scroll overlay-scroll-lg">
-            <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
+              <button
+                onClick={() => setShowApiKeyModal(true)}
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/30 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                </svg>
+                自定义API密钥
+              </button>
+            </div>
             <div className="text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-700/30 rounded-lg px-3 py-2">
               完整解析正常需要 30 分钟左右，任务并发执行时API请求流量有限，任务耗时可能更长，建议使用自定义API密钥。
             </div>
@@ -679,6 +723,7 @@ export default function TaskBadge() {
           </div>
         </div>
       )}
+      <ApiKeyModal open={showApiKeyModal} onClose={() => setShowApiKeyModal(false)} />
     </div>
   );
 }

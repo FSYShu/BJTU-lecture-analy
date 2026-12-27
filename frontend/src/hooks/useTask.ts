@@ -34,7 +34,8 @@ export function useTaskWatcher(taskId: number | null, options: TaskWatcherOption
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const controller = new AbortController();
+    let controller = new AbortController();
+    let streamEnded = false;
 
     const emit = (task: Task): boolean => {
       if (cancelled) return true;
@@ -75,15 +76,60 @@ export function useTaskWatcher(taskId: number | null, options: TaskWatcherOption
       void tick();
     };
 
-    streamTask(taskId, emit, controller.signal).catch(() => {
-      // 组件卸载 / 切换任务导致的中止不是故障，不再兜底轮询
-      if (!cancelled) startPolling();
-    });
+    const startStream = () => {
+      // 先 abort 旧连接，避免多个并发 fetch 流
+      controller.abort();
+      controller = new AbortController();
+      streamEnded = false;
+
+      streamTask(taskId, emit, controller.signal)
+        .then(() => {
+          // streamTask 正常 resolve（reader.read 返回 done）：
+          // 如果任务未进入终态，说明连接被中间层/浏览器断开，需要重连
+          if (!cancelled && !streamEnded) {
+            startStream();
+          }
+        })
+        .catch(() => {
+          if (!cancelled) startPolling();
+        });
+    };
+
+    startStream();
+
+    // 窗口重新获得焦点时重连 SSE + REST 补齐：
+    // - visibilitychange：切换标签页/最小化恢复时触发
+    // - window.focus：Alt+Tab 切换窗口时触发（此时 visibilityState 仍为 visible）
+    const reconnect = () => {
+      if (cancelled) return;
+      // 先用 REST 拉一次最新状态补齐（SSE 重连有延迟）
+      getTask(taskId).then((task) => {
+        if (cancelled) return;
+        emit(task);
+      }).catch(() => {});
+      // 重连 SSE（如果任务已终态，SSE 会立即推送终态帧并关闭）
+      startStream();
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      reconnect();
+    };
+
+    const handleFocus = () => {
+      reconnect();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
 
     return () => {
       cancelled = true;
+      streamEnded = true;
       controller.abort();
       if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [taskId]);
 }

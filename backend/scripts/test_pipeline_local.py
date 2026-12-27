@@ -29,7 +29,11 @@ from app.config import settings
 from app.pipeline.retry import with_retry
 
 logger.remove()
-logger.add(sys.stderr, level="INFO", format="<green>{time:HH:mm:ss}</green> | <level>{message}</level>")
+logger.add(
+    sys.stderr,
+    level="INFO",
+    format="<green>{time:HH:mm:ss}</green> | <level>{message}</level>",
+)
 
 
 def step(msg: str) -> None:
@@ -98,7 +102,11 @@ def run_asr(audio_path: str) -> list[dict]:
     return sentences
 
 
-def run_llm(transcripts: list[dict], course_title: str = "测试课程", out_dir: Path | None = None) -> None:
+def run_llm(
+    transcripts: list[dict],
+    course_title: str = "测试课程",
+    out_dir: Path | None = None,
+) -> None:
     """调用 LLM 生成重点/总结/导图。"""
     text = "\n".join(
         f"[{float(t.get('start_sec', 0)):.1f}] {t.get('text', '')}"

@@ -1,6 +1,6 @@
 """课程相关 schema。"""
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class CourseOut(BaseModel):
@@ -17,7 +17,4 @@ class CourseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class CourseImportIn(BaseModel):
-    title: str = Field(min_length=1)
-    video_url: str = Field(min_length=1)
-    teacher_name: str | None = None
+

@@ -35,12 +35,19 @@ def _probe_duration(source: str) -> float:
 
 
 def _ensure_free_space(out_dir: Path) -> None:
-    """下载前检查磁盘可用空间，不足则抛 OSError 触发重试/失败。"""
+    """下载前检查磁盘可用空间，不足则先清理旧音频再抛 OSError。"""
     import shutil
 
     free = shutil.disk_usage(out_dir).free
     if free < _MIN_FREE_BYTES:
-        raise OSError(f"磁盘可用空间不足：{free // 1024**3}GB < {_MIN_FREE_BYTES // 1024**3}GB")
+        # 空间不足时先尝试清理旧音频文件释放空间
+        from app.core.cleanup import cleanup_audio_by_size
+
+        logger.warning("[download] 磁盘空间不足 ({:.1f}GB)，尝试清理旧音频", free / 1024**3)
+        cleanup_audio_by_size()
+        free = shutil.disk_usage(out_dir).free
+        if free < _MIN_FREE_BYTES:
+            raise OSError(f"磁盘可用空间不足：{free // 1024**3}GB < {_MIN_FREE_BYTES // 1024**3}GB")
 
 
 @with_retry(max_attempts=2, exceptions=(TimeoutError, OSError), step_name="download")
@@ -84,7 +91,7 @@ def download_video(url: str, task_id: int) -> str:
 def extract_audio_from_local_file(
     video_path: str, task_id: int, audio_id: str | None = None, progress_callback=None
 ) -> str:
-    """从本地视频文件提取音频 → 16kHz 单声道 FLAC（无损压缩）。
+    """从本地视频文件提取音频 → 16kHz 单声道 Opus 24kbps。
 
     与 download_audio_from_url 类似，但输入是本地文件路径而非 URL，
     不需要网络重连参数。用于本地视频上传解析场景。
@@ -99,7 +106,7 @@ def extract_audio_from_local_file(
 
     out_dir = Path(settings.audio_cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{audio_id or task_id}.flac"
+    out_path = out_dir / f"{audio_id or task_id}.opus"
 
     cmd = [
         "ffmpeg",
@@ -110,16 +117,14 @@ def extract_audio_from_local_file(
         "-i",
         str(src),
         "-vn",
-        "-acodec",
-        "flac",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "24k",
         "-ar",
         "16000",
         "-ac",
         "1",
-        "-sample_fmt",
-        "s16",
-        "-compression_level",
-        "8",
         "-progress",
         "pipe:2",
         str(out_path),
@@ -195,7 +200,7 @@ def extract_audio_from_local_file(
 def download_audio_from_url(
     url: str, task_id: int, audio_id: str | None = None, progress_callback=None
 ) -> str:
-    """直接从 HLS/MP4 URL 提取音频 → 16kHz 单声道 FLAC（无损压缩）。
+    """直接从 HLS/MP4 URL 提取音频 → 16kHz 单声道 Opus 24kbps。
 
     跳过完整视频下载和降噪处理，大幅减少 I/O 和 CPU 占用。
     对 HLS 流添加 rw_timeout（30s 无数据即退出）和自动重连，防止网络抖动卡死。
@@ -208,7 +213,7 @@ def download_audio_from_url(
 
     out_dir = Path(settings.audio_cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{audio_id or task_id}.flac"
+    out_path = out_dir / f"{audio_id or task_id}.opus"
 
     cmd = [
         "ffmpeg",
@@ -233,16 +238,14 @@ def download_audio_from_url(
         "-i",
         url,
         "-vn",
-        "-acodec",
-        "flac",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "24k",
         "-ar",
         "16000",
         "-ac",
         "1",
-        "-sample_fmt",
-        "s16",
-        "-compression_level",
-        "8",
         "-progress",
         "pipe:2",
         str(out_path),
