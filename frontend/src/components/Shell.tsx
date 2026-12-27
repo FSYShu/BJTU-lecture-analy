@@ -390,15 +390,17 @@ export default function Shell() {
               {userMenuOpen && (
                 <div className={isNarrow ? 'fixed right-6 top-12 pt-1 z-[400]' : 'absolute right-0 top-full pt-1 z-[400]'}>
                   <div className="flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-xl overflow-hidden">
-                    <button
-                      onClick={() => { setShowApiKeyModal(true); setUserMenuOpen(false); }}
-                      className="flex items-center gap-2.5 px-4 py-2 text-sm whitespace-nowrap text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors"
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-                      </svg>
-                      自定义 API 密钥
-                    </button>
+                    {user?.role !== 'admin' && (
+                      <button
+                        onClick={() => { setShowApiKeyModal(true); setUserMenuOpen(false); }}
+                        className="flex items-center gap-2.5 px-4 py-2 text-sm whitespace-nowrap text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                        </svg>
+                        自定义 API 密钥
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -429,7 +431,7 @@ export default function Shell() {
             {loginMode === 'admin' ? '返回' : '管理员登录'}
           </button>
         )}
-        <span>AI 生成内容仅供参考 · v1.3.3</span>
+        <span>AI 生成内容仅供参考 · v1.3.4</span>
         <div
           ref={themeMenuRef}
           className="group absolute app-footer-right"

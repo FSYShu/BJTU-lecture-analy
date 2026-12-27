@@ -73,7 +73,7 @@
 | SSO Cookie 过期 | `platform.py` 缓存 Cookie 并记录获取时间，超过 `PLATFORM_COOKIE_TTL` 自动重新登录；API 返回 302 跳转登录页时触发重新登录；前端检测到登录失效弹窗提示用户重新登录 | integrations/platform.py + 前端 |
 | 平台 API 熔断 | `integrations/circuit_breaker.py` 熔断器，平台连续失败时进入熔断状态（30s 冷却），熔断期间静默拒绝不产生日志，网站依靠数据库缓存维持功能 | integrations/circuit_breaker.py |
 | 校外访问限制 | 视频流服务器仅校内可达；前端 `<video>` 直连学校服务器，校外用户无法播放——部署文档需注明"前端访问者需在校内网络或 VPN 环境下" | 前端 + 部署文档 |
-| 三路流磁盘占用 | 教师流音频提取后通常 50–150MB/节（FLAC）；`download.py` 下载前检查磁盘可用空间，不足时标记 `DISK_FULL`；`CACHE_RETENTION_DAYS` 定期清理 | pipeline/steps/download.py + core/cleanup.py |
+| 三路流磁盘占用 | 教师流音频提取后通常 5–15MB/节（Opus 24kbps）；`download.py` 下载前检查磁盘可用空间，不足时标记 `DISK_FULL`；`CACHE_RETENTION_DAYS` 定期清理 | pipeline/steps/download.py + core/cleanup.py |
 | 平台 IP 并发限制 | `platform.py` 串行调用平台 API（加 asyncio.Lock）；避免短时间大量请求触发平台限流/封禁 | integrations/platform.py |
 | 三路流地址失效 | API 2 返回的 HLS 地址可能有时效性；`download.py` 下载失败时重新调用 API 2 刷新地址后重试 | pipeline/steps/download.py |
 

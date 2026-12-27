@@ -6,8 +6,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
-from app.db.models import Course, Lecture, ParseTask, User
+from app.api.deps import get_authenticated_user, get_current_user
+from app.db.models import Admin, Course, Lecture, ParseTask, User
 from app.db.session import SessionLocal, get_db
 from app.pipeline import proc_registry
 from app.schemas.task import ActiveTaskOut, TaskOut
@@ -47,7 +47,7 @@ def get_latest_task(
 
 @router.get("/active", response_model=list[ActiveTaskOut])
 def list_active_tasks(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    user: User | Admin = Depends(get_authenticated_user), db: Session = Depends(get_db)
 ) -> list[ActiveTaskOut]:
     """列出当前用户发起的排队中/解析中的任务，供右上角进度弹窗展示。"""
     running_count = (

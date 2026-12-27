@@ -51,24 +51,26 @@
 | 变量 | 说明 |
 | --- | --- |
 | `SILICONFLOW_API_KEY` | API Key（ASR 与 LLM 共用）|
+| `SILICONFLOW_API_KEYS` | 多 Key 轮换池：逗号分隔的额外全局 Key（来自不同账号，各自独立 RPM 限额），不配则只用主 Key |
 | `SILICONFLOW_BASE_URL` | https://api.siliconflow.cn/v1 |
 | `SILICONFLOW_ASR_MODEL` | `FunAudioLLM/SenseVoiceSmall`（默认）|
 | `SILICONFLOW_ASR_TIMEOUT` | 单次请求超时（秒），默认 120 |
-| `SILICONFLOW_ASR_WORKERS` | 并行上传片段数，默认 4 |
-| `SILICONFLOW_ASR_MAX_CONCURRENCY` | ASR 按 api_key 隔离的并发上限，默认 2 |
+| `SILICONFLOW_ASR_WORKERS` | 并行上传片段数，默认 20 |
+| `SILICONFLOW_ASR_MAX_CONCURRENCY` | ASR 按 api_key 隔离的并发上限，默认 20 |
 | `SILICONFLOW_ASR_MAX_RETRY` | 429 限流时指数退避重试次数，默认 3 |
-| `SILICONFLOW_ASR_MIN_INTERVAL` | 请求最小间隔（秒），平滑速率防 429，默认 0.3 |
+| `SILICONFLOW_ASR_MIN_INTERVAL` | 请求最小间隔（秒），平滑速率防 429，默认 0 |
 
 ### 硅基流动大模型
 | 变量 | 说明 |
 | --- | --- |
-| `SILICONFLOW_LLM_MODEL` | `Qwen/Qwen3-8B`（默认）|
+| `SILICONFLOW_LLM_MODEL` | `Qwen/Qwen3.5-4B`（默认）|
 | `SILICONFLOW_LLM_TIMEOUT` | 单次请求超时（秒），默认 600 |
 | `SILICONFLOW_LLM_MAX_RETRY` | 重试次数，默认 3 |
 | `SILICONFLOW_LLM_MAX_INPUT_CHARS` | 单次投喂最大字符数，超出后按时间窗口分段做 map-reduce |
-| `SILICONFLOW_LLM_MAX_TOKENS` | 单次 LLM 输出最大 token 数，默认 16384 |
-| `SILICONFLOW_LLM_WORKERS` | 单个子任务内分段（map 阶段）并行度，默认 1 |
-| `SILICONFLOW_LLM_MAX_CONCURRENCY` | 全局在飞 LLM 请求上限，默认 1 |
+| `SILICONFLOW_LLM_MAX_TOKENS` | 单次 LLM 输出最大 token 数（含 thinking token），默认 32768 |
+| `SILICONFLOW_LLM_WORKERS` | 三个子任务（keypoints/summary/mindmap）并行度，3=全部并行，默认 3 |
+| `SILICONFLOW_LLM_MAX_CONCURRENCY` | LLM 步骤级并发上限：同时最多多少个 lecture 的 LLM 步骤并行，默认 3 |
+| `SILICONFLOW_LLM_THINKING_BUDGET` | Qwen3.5 thinking_budget：限制思考 token 数量（0=关闭思考），默认 2000 |
 | `SILICONFLOW_HTTP_MAX_CONNECTIONS` | LLM/ASR 共享连接池的最大连接数，默认 20 |
 | `SILICONFLOW_HTTP_MAX_KEEPALIVE` | 保持复用的 keep-alive 连接数，默认 10 |
 | `SILICONFLOW_HTTP_KEEPALIVE_EXPIRY` | keep-alive 空闲回收时间（秒），默认 30.0 |

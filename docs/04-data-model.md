@@ -97,7 +97,7 @@ admins（独立管理员账号，不与 users 关联）
 | valid_from | DATETIME | NOT NULL | 授权生效时间 |
 | created_at | DATETIME | DEFAULT now | |
 
-- 复合唯一索引：`(course_id, user_id)`。
+- 索引：`(course_id)`、`(user_id)`。
 - **鉴权查询**：用户访问课程时校验 `course_authorizations` 中存在匹配条目，否则 403（NFR-07）。
 - **授权撤回**：通过删除 `course_authorizations` 条目实现，撤回后学生立即失去访问权限。
 
