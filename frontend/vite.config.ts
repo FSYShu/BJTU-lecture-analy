@@ -7,6 +7,10 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
   server: {
     port: 5173,
+    watch: {
+      usePolling: true,
+      interval: 500,
+    },
     proxy: {
       '/api': { target: 'http://localhost:8001', changeOrigin: true, timeout: 300000 },
       '/storage': { target: 'http://localhost:8001', changeOrigin: true },

@@ -392,19 +392,27 @@ export default function Replay() {
   }, [setTask, enrichTask]);
 
   // 标签页切回前台时：SSE 在后台可能已静默断开，useTaskWatcher 的 visibilitychange
-  // 重连会补齐任务状态，但课件卡片刷新依赖 onTask/onTerminal 回调中的 sub_progress
-  // 变化检测。如果课件在后台完成，sub_progress 已被后端清除，回调中检测不到变化。
-  // 此处主动检查：切回前台时如果当前 lecture 有任务且课件数据可能已更新，直接刷新课件页。
+  // 重连会补齐任务状态，但卡片数据刷新依赖 onTask/onTerminal 回调中的步骤变化检测。
+  // 如果任务在后台完成或推进了步骤，回调可能未触发或 sub_progress 已被清除检测不到变化。
+  // 此处主动刷新所有 AI 解析结果，确保切回后卡片数据是最新的。
+  // visibilitychange：切换标签页/最小化恢复；window.focus：Alt+Tab 切回窗口
   useEffect(() => {
     const handleVisible = () => {
       if (document.visibilityState !== 'visible') return;
       if (!activeLectureId) return;
-      // 切回前台时刷新课件页数据（如果课件在后台完成，这里会拿到最新结果）
-      listCoursewarePages(activeLectureId).then(setCoursewarePages).catch(() => {});
+      refreshAll(activeLectureId);
+    };
+    const handleFocus = () => {
+      if (!activeLectureId) return;
+      refreshAll(activeLectureId);
     };
     document.addEventListener('visibilitychange', handleVisible);
-    return () => document.removeEventListener('visibilitychange', handleVisible);
-  }, [activeLectureId]);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [activeLectureId, refreshAll]);
 
   // 进入详情：加载课程 + 回放列表，自动选中第一个回放并加载播放器与对应 AI 解析
   useEffect(() => {
@@ -806,6 +814,19 @@ export default function Replay() {
 
   // 解析已完成（不在进行中）且至少有部分结果（如转写），说明该回放确实解析过
   const parseDone = !isCurrentReplayParsing && hasSomeResult;
+
+  // 动态设置浏览器标签页标题：课程名 · 日期
+  useEffect(() => {
+    if (!course) {
+      document.title = '课程详情 - 交大课录智析';
+      return;
+    }
+    const isPlatform = course.source === 'platform';
+    const main = isPlatform
+      ? course.title
+      : (selectedReplay?.teach_time_str || course.title);
+    document.title = `${main} - 交大课录智析`;
+  }, [course, selectedReplay]);
 
   return (
     <SeekContext.Provider value={seek}>

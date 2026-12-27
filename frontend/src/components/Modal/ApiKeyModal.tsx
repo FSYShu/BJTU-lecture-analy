@@ -13,7 +13,7 @@
   import { useHoverSupported } from '@/hooks/useHoverSupported';
 
   const ASR_MODEL_URL = 'https://www.siliconflow.cn/models/FunAudioLLM%2FSenseVoiceSmall';
-  const LLM_MODEL_URL = 'https://www.siliconflow.cn/models/Qwen%2FQwen3-8B';
+  const LLM_MODEL_URL = 'https://www.siliconflow.cn/models/Qwen%2FQwen3.5-4B';
 
   type VerifyState = 'idle' | 'verifying' | 'valid' | 'invalid';
 
@@ -259,7 +259,7 @@
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-gray-700 dark:text-gray-300">语义解析 LLM</span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">Qwen/Qwen3-8B</span>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">Qwen/Qwen3.5-4B</span>
                     <span className="text-xs px-1.5 py-0.5 rounded bg-accent-50 dark:bg-accent-700/30 text-accent-600 dark:text-accent-300 font-medium">免费</span>
                   </div>
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-600 dark:text-primary-400">

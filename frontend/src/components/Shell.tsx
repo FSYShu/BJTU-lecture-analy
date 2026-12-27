@@ -37,6 +37,22 @@ export default function Shell() {
   const isHomePage = location.pathname === '/';
   const isPlayingPage = location.pathname.startsWith('/courses/');
 
+  // 根据路由动态设置浏览器标签页标题
+  useEffect(() => {
+    const path = location.pathname;
+    if (path.startsWith('/courses/')) return; // Replay 组件自行设置动态标题
+    const ADMIN_TITLES: Record<string, string> = {
+      '/admin/auth': '课程授权',
+      '/admin/aigc': 'AIGC 管理',
+      '/admin/storage': '存储管理',
+      '/admin/users': '用户管理',
+      '/admin/tasks': '任务监控',
+      '/admin/ops': '网站运营',
+    };
+    const sub = ADMIN_TITLES[path];
+    document.title = sub ? `${sub} - 交大课录智析` : '主页 - 交大课录智析';
+  }, [location.pathname]);
+
   // 启动时健康检查：后端不可达则跳转维护页面（连续 3 次失败才判定不可达）
   useEffect(() => {
     let attempts = 0;
@@ -117,8 +133,13 @@ export default function Shell() {
         useCourseListStore.getState().refresh();
       }, 1500);
     };
+    // visibilitychange：切换标签页/最小化恢复；window.focus：Alt+Tab 切回窗口
     document.addEventListener('visibilitychange', handleVisible);
-    return () => document.removeEventListener('visibilitychange', handleVisible);
+    window.addEventListener('focus', handleVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('focus', handleVisible);
+    };
   }, []);
 
   // overlay 滚动条：隐藏原生滚动条，用 fixed 指示器代替（侧栏+页面级滚动）

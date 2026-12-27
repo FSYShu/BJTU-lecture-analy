@@ -53,7 +53,7 @@ function getStepLabel(status: string, currentStep?: string): string {
   if (currentStep) {
     const parts = currentStep.split('|');
     if (parts.length >= 3 && parts[1] === 'queued' && STEP_LABEL[parts[0]]) {
-      return `${STEP_LABEL[parts[0]]} · 排队中`;
+      return STEP_LABEL[parts[0]];
     }
   }
   if (status === 'llm_running' && currentStep) {
@@ -219,12 +219,13 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
           <>
             <div className="flex items-center justify-between gap-2 text-sm">
               <span className="text-gray-400 dark:text-gray-500">
-                课件提取 · {cwStepLabel}
+                课件提取
                 {cwSub!.status === 'queued' && (() => {
                   const parts = (cwSub!.current_step || '').split('|');
                   if (parts.length >= 3) return ` · 前面还有 ${parts[2]} 个任务`;
-                  return '';
+                  return ` · 排队中`;
                 })()}
+                {cwSub!.status !== 'queued' && ` · ${cwStepLabel}`}
               </span>
               <span className="text-gray-400 dark:text-gray-500 shrink-0">{cwSub!.progress}%</span>
             </div>
@@ -445,9 +446,19 @@ export default function TaskBadge() {
     };
     refresh();
     const timer = window.setInterval(refresh, 3000);
+    // 切回前台时立即刷新：后台 setInterval 被浏览器降频，数据可能已过期
+    // visibilitychange：切换标签页/最小化恢复；window.focus：Alt+Tab 切回窗口
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const handleFocus = () => { refresh(); };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [setActiveTasks]);
 
@@ -472,6 +483,16 @@ export default function TaskBadge() {
     }
     prevActiveIdsRef.current = currentIds;
   }, [activeTasks, refreshCourseList]);
+
+  // 重试后 task.status 停留在 "queued"，需用 activeTasks 轮询结果同步更新 task store，
+  // 否则 UI 一直显示"排队中"且 prevTaskRef 无法检测 task 从 active→terminal 的变化
+  useEffect(() => {
+    if (!task || !ACTIVE_STATUSES.has(task.status)) return;
+    const activeMatch = activeTasks.find((t) => t.id === task.id);
+    if (activeMatch && activeMatch.status !== task.status) {
+      setTask(activeMatch);
+    }
+  }, [activeTasks, task, setTask]);
 
   useEffect(() => {
     if (task?.status === 'succeeded') {
@@ -537,6 +558,8 @@ export default function TaskBadge() {
       const retried = await retryTask(id);
       removeCompletedTask(id);
       setTask(retried);
+      // 立即将重试任务加入 activeTasks，避免轮询间隙 UI 缺失该任务
+      setActiveTasks([...activeTasks.filter((t) => t.id !== id), retried]);
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 422 || status === 404) {

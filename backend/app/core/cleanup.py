@@ -92,7 +92,10 @@ def cleanup_audio_by_size(max_bytes: int = _AUDIO_MAX_BYTES) -> int:
         except OSError as e:
             logger.warning("[cleanup] 清理音频失败 {}: {}", f, e)
 
-    logger.info("[cleanup] 音频清理完成：删除 {} 个文件，剩余 {:.2f}GB", removed, total_size / 1024**3)
+    logger.info(
+        "[cleanup] 音频清理完成：删除 {} 个文件，剩余 {:.2f}GB",
+        removed, total_size / 1024**3,
+    )
     return removed
 
 
