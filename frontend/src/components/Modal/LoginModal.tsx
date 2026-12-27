@@ -150,7 +150,7 @@ export default function LoginModal({ variant = 'login' }: LoginModalProps) {
         {error && <div className="text-sm text-danger-600 dark:text-danger-500">{error}</div>}
 
         <button
-          className={`w-full bg-primary-600 text-white rounded-md py-2.5 font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${submitting ? 'animate-pulse' : ''}`}
+          className={`w-full bg-primary-600 text-white rounded-md py-2.5 font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 ${submitting ? 'animate-pulse' : ''}`}
           disabled={submitting || !username || !password}
           onClick={submit}
         >

@@ -5,6 +5,7 @@
 
 FROM python:3.12-slim AS base
 
+
 # 系统依赖：ffmpeg（音视频处理）+ Playwright Chromium 运行时依赖
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -32,6 +33,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
+
+# 清华源：PyPI
+ENV UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
 # 依赖层（利用 Docker 缓存：仅 pyproject.toml/uv.lock 变化时重建）
 COPY pyproject.toml uv.lock ./
