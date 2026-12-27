@@ -317,6 +317,7 @@ def run_pipeline(task_id: int) -> None:
                             task.id,
                             cancel_check=lambda: _check_cancelled(task_id),
                             api_key=user_api_key,
+                            lecture=lecture,
                         )
                         _step_dequeue("llm")
                         db, task = _reacquire_db(task_id)
@@ -385,6 +386,7 @@ def run_pipeline(task_id: int) -> None:
                         llm_done_event,
                         lambda: _check_cancelled(task_id),
                         llm_start_pct,
+                        lecture,
                     ),
                     daemon=True,
                 )
@@ -512,6 +514,7 @@ def _run_llm_async(
     done: threading.Event,
     cancel_check: Callable[[], None] | None,
     llm_start_pct: int,
+    lecture: Lecture | None = None,
 ) -> None:
     """LLM 异步执行（独立线程，只做 API 调用，不做 db 操作）。
 
@@ -552,6 +555,7 @@ def _run_llm_async(
                 cancel_check=cancel_check,
                 on_result=_on_result,
                 api_key=api_key,
+                lecture=lecture,
             )
         _step_dequeue("llm")
         failures.extend(fails)
@@ -1428,6 +1432,7 @@ def _regenerate_llm_item(
             task_id,
             cancel_check=lambda: _check_cancelled(task_id),
             api_key=api_key,
+            lecture=lecture,
         )
     except BaseException:
         _step_dequeue("llm")

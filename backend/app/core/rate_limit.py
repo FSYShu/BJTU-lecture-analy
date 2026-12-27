@@ -73,23 +73,26 @@ class RateLimit401Middleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        # 记录 401 响应
+        # 记录 401 响应：只对无 token 的请求计数，避免 token 过期的正常用户触发封禁
         if response.status_code == 401:
-            self._hits[ip].append(now)
-            count = len(self._hits[ip])
-            if count >= _THRESHOLD:
-                self._banned[ip] = now + _BAN_SEC
-                logger.warning(
-                    "[rate-limit] IP {} 在 {} 秒内产生 {} 次 401，封禁 {} 秒",
-                    ip,
-                    _WINDOW_SEC,
-                    count,
-                    _BAN_SEC,
-                )
-                # 封禁后立即返回 429（而非本次的 401）
-                return JSONResponse(
-                    status_code=429,
-                    content={"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试"},
-                )
+            auth_header = request.headers.get("Authorization", "")
+            has_token = bool(auth_header and auth_header.startswith("Bearer "))
+            if not has_token:
+                self._hits[ip].append(now)
+                count = len(self._hits[ip])
+                if count >= _THRESHOLD:
+                    self._banned[ip] = now + _BAN_SEC
+                    logger.warning(
+                        "[rate-limit] IP {} 在 {} 秒内产生 {} 次 401，封禁 {} 秒",
+                        ip,
+                        _WINDOW_SEC,
+                        count,
+                        _BAN_SEC,
+                    )
+                    # 封禁后立即返回 429（而非本次的 401）
+                    return JSONResponse(
+                        status_code=429,
+                        content={"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试"},
+                    )
 
         return response

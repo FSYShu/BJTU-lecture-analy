@@ -18,7 +18,7 @@ from typing import Any
 from loguru import logger
 
 from app.config import settings
-from app.db.models import Course
+from app.db.models import Course, Lecture
 from app.integrations import siliconflow_llm
 from app.pipeline.errors import StepError
 from app.pipeline.retry import with_retry
@@ -87,6 +87,13 @@ def _generate_mindmap(
     )
 
 
+def _resolve_course_title(course: Course, lecture: Lecture | None) -> str:
+    """上传课程无课程名，用回放日期代替；平台课程用 course.title。"""
+    if getattr(course, "source", "platform") != "platform" and lecture and lecture.teach_time_str:
+        return lecture.teach_time_str
+    return course.title
+
+
 def run_llm(
     transcripts: list[dict],
     course: Course,
@@ -94,6 +101,7 @@ def run_llm(
     cancel_check: Callable[[], None] | None = None,
     on_result: Callable[[str, Any], None] | None = None,
     api_key: str | None = None,
+    lecture: Lecture | None = None,
 ) -> tuple[list[dict], dict, dict, list[str]]:
     """生成 ``(重点, 分层总结, 两级导图, 失败项列表)``。
 
@@ -130,7 +138,8 @@ def run_llm(
         thread_name_prefix="llm-step",
     ) as executor:
         futures = {
-            executor.submit(func, text, course.title, api_key, cancel_check): key
+            executor.submit(func, text, _resolve_course_title(course, lecture),
+                             api_key, cancel_check): key
             for _, key, func in jobs
         }
         try:
@@ -226,6 +235,7 @@ def run_single_llm(
     task_id: int,
     cancel_check: Callable[[], None] | None = None,
     api_key: str | None = None,
+    lecture: Lecture | None = None,
 ) -> Any:
     """单独运行某一个 LLM 子任务（重点/总结/导图），用于"重新生成"功能。
 
@@ -245,7 +255,8 @@ def run_single_llm(
 
     started = time.monotonic()
     logger.info("[llm] 单项重新生成：{}，转写 {} 字", label, len(text))
-    result = func(text, course.title, api_key=api_key, cancel_check=cancel_check)
+    result = func(text, _resolve_course_title(course, lecture),
+                  api_key=api_key, cancel_check=cancel_check)
     logger.info("[llm] {} 重新生成完成，耗时 {:.1f}s", label, time.monotonic() - started)
 
     if target == "keypoints":

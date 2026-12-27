@@ -26,7 +26,7 @@ dependencies = [
     "bcrypt>=4,<6",
     "python-jose[cryptography]>=3.3,<4",
     # HTTP 客户端（调用硅基流动 ASR/LLM/课程平台）
-    "httpx>=0.27,<0.28",
+    "httpx2>=0.27",
     # 视频/音频处理
     "ffmpeg-python>=0.2,<0.3",
     # 日志
@@ -82,6 +82,7 @@ testpaths = ["tests"]
 - Python 版本约束 `>=3.11` → `>=3.11,<3.15`
 - 新增 `Pillow` / `imagehash` / `python-pptx` / `img2pdf`（M4 课件模块依赖）
 - `fastapi` 版本从 `>=0.115` 升级到 `>=0.168`
+- `httpx` → `httpx2`（HTTP/2 支持，兼容原有 API）
 - 新增 `[tool.ruff.lint]` 配置（select = E/F/I/UP/B，ignore = B008，per-file-ignores）
 - 前端新增 `@tailwindcss/container-queries`、`@tanstack/react-table`
 

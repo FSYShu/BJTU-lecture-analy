@@ -93,9 +93,9 @@ BJTU-lecture-analy/
 │   │   │       ├── courseware.py            # 课件页查询（P0）
 │   │   │       ├── platform.py              # 平台对接：SSO登录/课程同步/视频流/解析/上传
 │   │   │       ├── admin.py                 # 教师/管理员：授权管理/异常处理（P0）
-│   │   │   ├── health.py                # 健康检查/最小运维页（P0）
-│   │   │   ├── settings.py               # 用户自定义 API Key 设置（P0）
-│   │   │   └── p1/                      # 【P1 占位，MVP 不编码】
+│   │   │       ├── health.py                 # 健康检查/最小运维页（P0）
+│   │   │       ├── settings.py               # 用户自定义 API Key 设置（P0）
+│   │   │       └── p1/                       # 【P1 占位，MVP 不编码】
 │   │   │           ├── __init__.py
 │   │   │           ├── terms.py             # 术语库维护（P1-01）
 │   │   │           ├── review.py            # 结果校审（P1-01）
@@ -222,7 +222,11 @@ BJTU-lecture-analy/
 │       │   ├── Course/                      # 课程相关页面
 │       │   │   └── Replay.tsx               # 课程详情：播放+字幕+重点+总结+导图+课件（P0）
 │       │   ├── Admin/                       # 管理员页面
-│       │   │   └── Placeholder.tsx          # 管理员授权管理占位（P0）
+│       │   │   ├── Auth.tsx                 # 管理员登录（P0）
+│       │   │   ├── Placeholder.tsx          # 管理员授权管理占位（P0）
+│       │   │   ├── Aigc.tsx                 # AIGC 内容审核（P0）
+│       │   │   ├── Tasks.tsx                # 任务监控（P0）
+│       │   │   └── Storage.tsx              # 存储管理（P0）
 │       │   └── p1/                          # 【P1 占位】
 │       │       ├── ExportPage.tsx / SearchPage.tsx
 │       │       └── NotePage.tsx / QuizPage.tsx

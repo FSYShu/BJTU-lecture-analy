@@ -8,6 +8,7 @@ import { courseKey } from '@/api/courses';
 import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
 import { useHoverSupported } from '@/hooks/useHoverSupported';
+import ApiKeyModal from '@/components/Modal/ApiKeyModal';
 import { useFitZoom } from '@/hooks/useFitZoom';
 import type { Task } from '@/types';
 
@@ -403,6 +404,7 @@ export default function TaskBadge() {
   const setAutoParse = useTaskStore((s) => s.setAutoParse);
 
   const [open, setOpen] = useState(false);
+  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -628,7 +630,18 @@ export default function TaskBadge() {
           style={{ zoom: isNarrow ? taskZoom : 1 }}
         >
           <div className="w-96 max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-25/95 dark:bg-gray-800/95 backdrop-blur-md shadow-lg p-4 space-y-3 overlay-scroll overlay-scroll-lg">
-            <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">任务列表</h2>
+              <button
+                onClick={() => setShowApiKeyModal(true)}
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/30 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                </svg>
+                自定义API密钥
+              </button>
+            </div>
             <div className="text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-700/30 rounded-lg px-3 py-2">
               完整解析正常需要 30 分钟左右，任务并发执行时API请求流量有限，任务耗时可能更长，建议使用自定义API密钥。
             </div>
@@ -710,6 +723,7 @@ export default function TaskBadge() {
           </div>
         </div>
       )}
+      <ApiKeyModal open={showApiKeyModal} onClose={() => setShowApiKeyModal(false)} />
     </div>
   );
 }
