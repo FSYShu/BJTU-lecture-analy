@@ -44,10 +44,15 @@ def test_save_results_writes_all_tables(db_session):
     }
     mindmap = {
         "root_topic": "信号与系统",
-        "nodes": [{"module": "傅里叶", "knowledge_points": [{"name": "定义", "timestamp_sec": 3.0}]}],
+        "nodes": [{"module": "傅里叶",
+                   "knowledge_points": [{"name": "定义", "timestamp_sec": 3.0}]}],
     }
 
-    persist.save_results(db_session, task.id, course.id, transcripts, keypoints, summary, mindmap, duration_sec=duration)
+    persist.save_results(
+        db_session, task.id, course.id,
+        transcripts, keypoints, summary, mindmap,
+        duration_sec=duration,
+    )
 
     rows = db_session.query(Transcript).order_by(Transcript.seq_index).all()
     assert [row.seq_index for row in rows] == [0, 1]
@@ -71,7 +76,11 @@ def test_save_results_keeps_platform_keypoints_source_model(db_session):
         "title": "平台打点", "category": "exam_point", "summary": None, "timestamp_sec": 30.0,
         "source_model": "platform-zsd",
     }]
-    persist.save_results(db_session, task.id, course.id, [], keypoints, {}, {}, duration_sec=duration)
+    persist.save_results(
+        db_session, task.id, course.id,
+        [], keypoints, {}, {},
+        duration_sec=duration,
+    )
 
     saved = db_session.query(Keypoint).one()
     assert saved.source_model == "platform-zsd"
@@ -82,7 +91,11 @@ def test_save_results_skips_empty_summary_and_mindmap(db_session):
     course, task, duration = _fixtures(db_session)
     transcripts = [{"text": "只有字幕", "start_sec": 0.0, "end_sec": 1.0}]
 
-    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {}, duration_sec=duration)
+    persist.save_results(
+        db_session, task.id, course.id,
+        transcripts, [], {}, {},
+        duration_sec=duration,
+    )
 
     assert db_session.query(Transcript).count() == 1
     assert db_session.query(Summary).count() == 0
@@ -93,7 +106,11 @@ def test_save_results_clamps_transcript_end_to_duration(db_session):
     course, task, duration = _fixtures(db_session, duration=600)
     transcripts = [{"text": "越界字幕", "start_sec": 599.0, "end_sec": 900.0}]
 
-    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {}, duration_sec=duration)
+    persist.save_results(
+        db_session, task.id, course.id,
+        transcripts, [], {}, {},
+        duration_sec=duration,
+    )
 
     row = db_session.query(Transcript).one()
     assert row.start_sec == 599.0
@@ -107,7 +124,11 @@ def test_save_results_drops_transcript_starting_past_duration(db_session):
         {"text": "完全越界", "start_sec": 700.0, "end_sec": 800.0},
     ]
 
-    persist.save_results(db_session, task.id, course.id, transcripts, [], {}, {}, duration_sec=duration)
+    persist.save_results(
+        db_session, task.id, course.id,
+        transcripts, [], {}, {},
+        duration_sec=duration,
+    )
 
     rows = db_session.query(Transcript).all()
     assert [row.text for row in rows] == ["正常"]

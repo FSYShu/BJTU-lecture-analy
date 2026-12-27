@@ -21,12 +21,22 @@ def seed() -> None:
     try:
         admin = db.query(User).filter(User.username == "admin").first()
         if not admin:
-            admin = User(username="admin", hashed_password=hash_password("admin123"), role="admin", display_name="管理员")
+            admin = User(
+                username="admin",
+                hashed_password=hash_password("admin123"),
+                role="admin",
+                display_name="管理员",
+            )
             db.add(admin)
             db.flush()
         student = db.query(User).filter(User.username == "student").first()
         if not student:
-            student = User(username="student", hashed_password=hash_password("student123"), role="student", display_name="测试学生")
+            student = User(
+                username="student",
+                hashed_password=hash_password("student123"),
+                role="student",
+                display_name="测试学生",
+            )
             db.add(student)
             db.flush()
 
@@ -53,7 +63,13 @@ def seed() -> None:
 
         target = courses[0]
         if not db.query(ParseTask).filter(ParseTask.course_id == target.id).first():
-            task = ParseTask(course_id=target.id, initiated_by=admin.id, status="succeeded", progress=100, current_step="persisting")
+            task = ParseTask(
+                course_id=target.id,
+                initiated_by=admin.id,
+                status="succeeded",
+                progress=100,
+                current_step="persisting",
+            )
             db.add(task)
             db.flush()
 
@@ -79,21 +95,66 @@ def seed() -> None:
                 ("Parseval 定理", "exam_point", 45.5, "能量守恒：时域平方积分等于频域系数平方和。"),
             ]
             for i, (title, cat, ts, summ) in enumerate(kps):
-                db.add(Keypoint(task_id=task.id, course_id=target.id, seq_index=i, title=title,
-                                category=cat, summary=summ, timestamp_sec=ts, source_model="deepseek-v3"))
+                db.add(Keypoint(
+                    task_id=task.id,
+                    course_id=target.id,
+                    seq_index=i,
+                    title=title,
+                    category=cat,
+                    summary=summ,
+                    timestamp_sec=ts,
+                    source_model="deepseek-v3",
+                ))
 
+            summary_overview = (
+                "本节课系统讲解傅里叶变换：从傅里叶级数推广到变换，"
+                "重点推导系数公式，并通过方波例题演示展开过程，"
+                "最后介绍 Parseval 定理与频谱的物理意义。"
+            )
+            summary_chapter_points = (
+                '[{"chapter": "傅里叶级数回顾"},'
+                '{"chapter": "傅里叶变换定义"},'
+                '{"chapter": "傅里叶系数求解"},'
+                '{"chapter": "奇偶函数简化"},'
+                '{"chapter": "Parseval 定理"}]'
+            )
+            summary_key_details = (
+                '["傅里叶系数 an、bn 的积分表达式",'
+                '"奇函数只有正弦项，偶函数只有余弦项",'
+                '"方波展开系数按 1/n 衰减",'
+                '"Parseval 定理的能量守恒"]'
+            )
+            summary_review_hints = (
+                '["重点掌握傅里叶系数求解",'
+                '"理解频谱的物理意义",'
+                '"熟练奇偶函数的简化技巧"]'
+            )
             db.add(Summary(
-                task_id=task.id, course_id=target.id,
-                overview="本节课系统讲解傅里叶变换：从傅里叶级数推广到变换，重点推导系数公式，并通过方波例题演示展开过程，最后介绍 Parseval 定理与频谱的物理意义。",
-                chapter_points='[{"chapter": "傅里叶级数回顾"},{"chapter": "傅里叶变换定义"},{"chapter": "傅里叶系数求解"},{"chapter": "奇偶函数简化"},{"chapter": "Parseval 定理"}]',
-                key_details='["傅里叶系数 an、bn 的积分表达式", "奇函数只有正弦项，偶函数只有余弦项", "方波展开系数按 1/n 衰减", "Parseval 定理的能量守恒"]',
-                review_hints='["重点掌握傅里叶系数求解", "理解频谱的物理意义", "熟练奇偶函数的简化技巧"]',
+                task_id=task.id,
+                course_id=target.id,
+                overview=summary_overview,
+                chapter_points=summary_chapter_points,
+                key_details=summary_key_details,
+                review_hints=summary_review_hints,
                 source_model="deepseek-v3",
             ))
 
+            mindmap_nodes = (
+                '[{"module": "基本概念", "knowledge_points": '
+                '[{"name": "傅里叶变换定义", "timestamp_sec": 13.0}, '
+                '{"name": "频谱", "timestamp_sec": 54.3}]}, '
+                '{"module": "系数求解", "knowledge_points": '
+                '[{"name": "傅里叶系数公式", "timestamp_sec": 21.0}, '
+                '{"name": "奇偶函数简化", "timestamp_sec": 29.0}]}, '
+                '{"module": "应用", "knowledge_points": '
+                '[{"name": "方波展开", "timestamp_sec": 37.2}, '
+                '{"name": "Parseval 定理", "timestamp_sec": 45.5}]}]'
+            )
             db.add(Mindmap(
-                task_id=task.id, course_id=target.id, root_topic="傅里叶变换",
-                nodes='[{"module": "基本概念", "knowledge_points": [{"name": "傅里叶变换定义", "timestamp_sec": 13.0}, {"name": "频谱", "timestamp_sec": 54.3}]}, {"module": "系数求解", "knowledge_points": [{"name": "傅里叶系数公式", "timestamp_sec": 21.0}, {"name": "奇偶函数简化", "timestamp_sec": 29.0}]}, {"module": "应用", "knowledge_points": [{"name": "方波展开", "timestamp_sec": 37.2}, {"name": "Parseval 定理", "timestamp_sec": 45.5}]}]',
+                task_id=task.id,
+                course_id=target.id,
+                root_topic="傅里叶变换",
+                nodes=mindmap_nodes,
                 source_model="deepseek-v3",
             ))
 

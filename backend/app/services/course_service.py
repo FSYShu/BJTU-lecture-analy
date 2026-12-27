@@ -6,8 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
-from app.db.models import Course, CourseAuthorization, Lecture, User
-from app.schemas.course import CourseOut
+from app.db.models import Course, CourseAuthorization, User
 
 
 def list_accessible_courses(db: Session, user: User) -> list[Course]:

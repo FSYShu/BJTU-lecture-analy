@@ -143,6 +143,12 @@ def retry_task(db: Session, failed_task_id: int, user_id: str) -> ParseTask:
     task.finished_at = None
     db.commit()
     db.refresh(task)
+
+    # 同步刷新内存快照，避免 SSE 在 init_snapshot 之前读到旧的 failed 状态
+    from app.schemas.task import TaskOut
+    task_progress_store.init_snapshot(
+        task.id, TaskOut.model_validate(task).model_dump(mode="json")
+    )
     return task
 
 

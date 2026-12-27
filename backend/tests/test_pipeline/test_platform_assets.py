@@ -91,7 +91,8 @@ def test_align_keypoints_prefers_platform_within_tolerance():
     }]
     ai = [
         {"title": "傅里叶系数", "category": "formula", "summary": "重复", "timestamp_sec": 21.5},
-        {"title": "Parseval 定理", "category": "exam_point", "summary": "补充", "timestamp_sec": 45.5},
+        {"title": "Parseval 定理", "category": "exam_point",
+         "summary": "补充", "timestamp_sec": 45.5},
     ]
 
     merged = platform_assets.align_keypoints(ai, platform, tolerance_sec=2)

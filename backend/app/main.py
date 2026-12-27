@@ -19,7 +19,7 @@ from app.core.logging import setup_logging
 from app.core.rate_limit import RateLimit401Middleware
 
 
-def _cleanup_incomplete_audio(db, task: "ParseTask") -> None:
+def _cleanup_incomplete_audio(db, task: "ParseTask") -> None:  # noqa: F821
     """清理 extracting_audio 中断后可能残留的不完整音频文件。
 
     ffmpeg 被 kill 时可能留下部分写入的 .flac/.opus 文件，

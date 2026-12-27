@@ -314,7 +314,7 @@ def read_log(
     if not target.is_file():
         raise HTTPException(status_code=404, detail="日志文件不存在")
     try:
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
+        with open(target, encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
         total = len(lines)
         tail_lines = lines[-tail:] if tail > 0 else lines
@@ -325,7 +325,7 @@ def read_log(
             "returned": len(tail_lines),
         }
     except OSError as e:
-        raise HTTPException(status_code=500, detail=f"读取日志失败: {e}")
+        raise HTTPException(status_code=500, detail=f"读取日志失败: {e}") from e
 
 # ---------- 远程日志代理（绕过 CORS） ----------
 
@@ -365,9 +365,9 @@ def list_remote_logs(
         files.sort(key=lambda x: x["mtime"], reverse=True)
         return files
     except httpx.TimeoutException:
-        raise HTTPException(status_code=504, detail="远程服务器请求超时")
+        raise HTTPException(status_code=504, detail="远程服务器请求超时") from None
     except httpx.ConnectError:
-        raise HTTPException(status_code=502, detail="无法连接远程服务器")
+        raise HTTPException(status_code=502, detail="无法连接远程服务器") from None
 
 
 @router.get("/remote-logs/{filename}")
@@ -400,6 +400,6 @@ def read_remote_log(
             "returned": len(tail_lines),
         }
     except httpx.TimeoutException:
-        raise HTTPException(status_code=504, detail="远程服务器请求超时")
+        raise HTTPException(status_code=504, detail="远程服务器请求超时") from None
     except httpx.ConnectError:
-        raise HTTPException(status_code=502, detail="无法连接远程服务器")
+        raise HTTPException(status_code=502, detail="无法连接远程服务器") from None

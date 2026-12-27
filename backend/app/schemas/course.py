@@ -1,6 +1,6 @@
 """课程相关 schema。"""
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class CourseOut(BaseModel):

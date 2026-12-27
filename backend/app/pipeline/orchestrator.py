@@ -26,7 +26,8 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core.audio_lock import acquire as audio_acquire, release as audio_release
+from app.core.audio_lock import acquire as audio_acquire
+from app.core.audio_lock import release as audio_release
 from app.db.models import (
     Course,
     CoursewarePage,
