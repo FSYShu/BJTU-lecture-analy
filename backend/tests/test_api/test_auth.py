@@ -3,7 +3,7 @@
 登录入口已切换为 SSO（/api/v1/platform/sso-login），密码登录端点已移除。
 本文件测试 /me 端点与 JWT 鉴权链路，token 通过 create_access_token 直接生成。
 """
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from jose import jwt as jose_jwt
 from sqlalchemy.orm import Session
@@ -63,8 +63,8 @@ def test_me_expired_token(client, db: Session) -> None:
         {
             "sub": user.user_id,
             "role": user.role,
-            "iat": datetime.now(timezone.utc) - timedelta(hours=9),
-            "exp": datetime.now(timezone.utc) - timedelta(seconds=1),
+            "iat": datetime.now(UTC) - timedelta(hours=9),
+            "exp": datetime.now(UTC) - timedelta(seconds=1),
         },
         settings.secret_key,
         algorithm=settings.jwt_algorithm,
@@ -91,7 +91,7 @@ def test_me_token_of_deleted_user(client, db: Session) -> None:
     create_user(db, "ghost", role="teacher")
     token = jose_jwt.encode(
         {"sub": "nonexistent", "role": "teacher",
-         "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+         "exp": datetime.now(UTC) + timedelta(minutes=5)},
         settings.secret_key,
         algorithm=settings.jwt_algorithm,
     )

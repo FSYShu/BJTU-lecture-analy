@@ -11,7 +11,6 @@
 import json
 import time
 
-import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.api.v1 import courses as courses_api
@@ -93,12 +92,17 @@ def _stub_worker_success(monkeypatch):
                 Transcript(task_id=task_id, course_id=course_id, lecture_id=lecture_id, seq_index=1,
                            text="进程是程序的一次执行", start_sec=5.0, end_sec=10.0),
             ])
-            s.add(Keypoint(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
-                           seq_index=0, title="进程与线程", category="concept", timestamp_sec=120.0))
-            s.add(Summary(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
+            s.add(Keypoint(task_id=task_id, course_id=course_id,
+                           lecture_id=lecture_id, user_id=user_id,
+                           seq_index=0, title="进程与线程",
+                           category="concept", timestamp_sec=120.0))
+            s.add(Summary(task_id=task_id, course_id=course_id,
+                          lecture_id=lecture_id, user_id=user_id,
                           overview="本讲介绍进程管理"))
-            s.add(Mindmap(task_id=task_id, course_id=course_id, lecture_id=lecture_id, user_id=user_id,
-                          root_topic="进程管理", nodes='[{"module":"进程","knowledge_points":[{"name":"进程概念"}]}]'))
+            s.add(Mindmap(task_id=task_id, course_id=course_id,
+                          lecture_id=lecture_id, user_id=user_id,
+                          root_topic="进程管理",
+                          nodes='[{"module":"进程","knowledge_points":[{"name":"进程概念"}]}]'))
             s.commit()
             task_service.update_status(s, task_id, "succeeded", 100, "done")
             from datetime import datetime
@@ -181,7 +185,10 @@ class TestE2E01StudentFullJourney:
         resp = client.get(f"{BASE}/platform/courses/OS101-01/replays", headers=_headers(token))
         assert resp.status_code == 200
 
-        resp = client.post(f"{BASE}/platform/courses/OS101-01/replays/9001/parse", headers=_headers(token))
+        resp = client.post(
+            f"{BASE}/platform/courses/OS101-01/replays/9001/parse",
+            headers=_headers(token),
+        )
         assert resp.status_code == 201
         task_id = resp.json()["id"]
 
@@ -234,7 +241,7 @@ class TestE2E02FailureAndRecovery:
         _enable_ai(monkeypatch)
         _patch_session_local(monkeypatch, engine)
 
-        teacher = create_user(db, "teacher1", role="teacher")
+        create_user(db, "teacher1", role="teacher")
 
         course = Course(title="数据结构", source="manual",
                         teacher_name="李老师")
@@ -290,7 +297,7 @@ class TestE2E03UnauthorizedAccess:
 
         teacher = create_user(db, "teacher1", role="teacher")
         student_a = create_user(db, "student_a", role="student")
-        student_b = create_user(db, "student_b", role="student")
+        create_user(db, "student_b", role="student")
 
         course_a = Course(title="课程A", source="manual",
                           course_num="CA101", fz_id="01", teacher_name="王老师")

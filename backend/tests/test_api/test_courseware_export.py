@@ -10,11 +10,11 @@ from unittest.mock import patch
 from PIL import Image
 
 from app.api.v1.lectures import export_courseware
-from app.db.models import Course, CoursewarePage, Lecture, ParseTask, User
+from app.db.models import Course, CoursewarePage, Lecture, ParseTask
 from app.services.auth_service import create_user
 from app.services.courseware_export_service import (
-    export_courseware_to_pptx,
     export_courseware_to_pdf,
+    export_courseware_to_pptx,
 )
 
 
@@ -100,7 +100,9 @@ def test_export_courseware_pptx_endpoint(db, tmp_path):
 
         resp = export_courseware(lecture.id, format="pptx", _lecture=lecture, db=db)
 
-    assert resp.media_type == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    assert resp.media_type == (
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    )
     assert "attachment" in resp.headers["content-disposition"]
     # PPTX 内容应为 zip 格式
     import zipfile
@@ -179,7 +181,7 @@ def test_export_courseware_pdf_content_disposition(db, tmp_path):
 
 def test_export_courseware_no_pages_returns_404(db):
     """无课件页的课次应返回 404。"""
-    user = create_user(db, "teacher1", role="teacher")
+    create_user(db, "teacher1", role="teacher")
     course = Course(title="空课次", source="manual")
     db.add(course)
     db.flush()
@@ -192,7 +194,7 @@ def test_export_courseware_no_pages_returns_404(db):
 
     try:
         export_courseware(lecture.id, format="pdf", _lecture=lecture, db=db)
-        assert False, "应抛出 404"
+        raise AssertionError("应抛出 404")
     except Exception as exc:
         assert getattr(exc, "status_code", None) == 404
 
@@ -203,7 +205,7 @@ def test_export_courseware_invalid_format_returns_422(db, tmp_path):
 
     try:
         export_courseware(lecture.id, format="docx", _lecture=lecture, db=db)
-        assert False, "应抛出 422"
+        raise AssertionError("应抛出 422")
     except Exception as exc:
         assert getattr(exc, "status_code", None) == 422
 

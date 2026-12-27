@@ -157,13 +157,16 @@ def test_save_courseware_pages_replaces_old_records(db):
     db.add(task)
     db.flush()
 
-    pages_v1 = [{"page_no": 1, "image_path": "courseware/1/page_1.png", "start_sec": 0.0, "end_sec": 100.0}]
+    pages_v1 = [
+        {"page_no": 1, "image_path": "courseware/1/page_1.png", "start_sec": 0.0, "end_sec": 100.0}
+    ]
     persist.save_courseware_pages(db, task.id, course.id, lecture.id, pages_v1)
     assert db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lecture.id).count() == 1
 
     pages_v2 = [
         {"page_no": 1, "image_path": "courseware/1/page_1.png", "start_sec": 0.0, "end_sec": 50.0},
-        {"page_no": 2, "image_path": "courseware/1/page_2.png", "start_sec": 50.0, "end_sec": 100.0},
+        {"page_no": 2, "image_path": "courseware/1/page_2.png",
+         "start_sec": 50.0, "end_sec": 100.0},
     ]
     persist.save_courseware_pages(db, task.id, course.id, lecture.id, pages_v2)
     rows = db.query(CoursewarePage).filter(CoursewarePage.lecture_id == lecture.id).all()

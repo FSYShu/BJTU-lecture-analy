@@ -10,7 +10,6 @@ from pathlib import Path
 from sqlalchemy import inspect, text
 
 from app.config import settings
-from app.db.base import Base
 from app.db.init_db import init_db
 from app.db.models import *  # noqa: F401,F403
 from app.db.session import engine

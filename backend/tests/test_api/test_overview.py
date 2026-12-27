@@ -4,7 +4,7 @@
 缺结果时怎么返回），鉴权与 HTTP 语义由 deps 与 FastAPI 本身保证。
 """
 from app.api.v1.lectures import get_overview
-from app.db.models import Course, Keypoint, Lecture, ParseTask, Summary, Transcript, User
+from app.db.models import Course, Keypoint, Lecture, ParseTask, Summary, Transcript
 from app.services.auth_service import create_user
 
 

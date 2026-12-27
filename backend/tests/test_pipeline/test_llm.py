@@ -35,7 +35,8 @@ def test_chat_json_repairs_once(monkeypatch):
     outputs = iter(["不是 JSON", json.dumps({"keypoints": []})])
     prompts: list[str] = []
 
-    def fake_chat(prompt: str, api_key: str | None = None, sub_task: str = "default", cancel_check=None) -> str:
+    def fake_chat(prompt: str, api_key: str | None = None,
+                  sub_task: str = "default", cancel_check=None) -> str:
         prompts.append(prompt)
         return next(outputs)
 
@@ -101,7 +102,10 @@ def test_normalize_summary_accepts_strings_and_dicts():
 
 def test_normalize_summary_with_none_returns_empty_structure():
     summary = siliconflow_llm._normalize_summary(None)
-    assert summary == {"overview": None, "chapter_points": [], "key_details": [], "review_hints": []}
+    assert summary == {
+        "overview": None, "chapter_points": [],
+        "key_details": [], "review_hints": [],
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -134,13 +138,16 @@ def test_extract_keypoints_merges_duplicates_across_chunks(monkeypatch):
     text = "\n".join(f"[{i * 10}.0] 第 {i} 句课程内容，用于触发分段。" for i in range(60))
     calls: list[str] = []
 
-    def fake_chat(prompt: str, api_key: str | None = None, sub_task: str = "default", cancel_check=None) -> str:
+    def fake_chat(prompt: str, api_key: str | None = None,
+                  sub_task: str = "default", cancel_check=None) -> str:
         # 分段是并行调用的，返回值不能依赖调用顺序：按提示内容判断是不是第一段
         calls.append(prompt)
         timestamp = 10.0 if "[0.0] 第 0 句" in prompt else 500.0
         return json.dumps({"keypoints": [
-            {"title": "傅里叶变换", "category": "概念", "summary": "定义", "timestamp_sec": timestamp},
-            {"title": "傅里叶变换", "category": "概念", "summary": "重复项", "timestamp_sec": timestamp + 5},
+            {"title": "傅里叶变换", "category": "概念",
+             "summary": "定义", "timestamp_sec": timestamp},
+            {"title": "傅里叶变换", "category": "概念",
+             "summary": "重复项", "timestamp_sec": timestamp + 5},
         ]}, ensure_ascii=False)
 
     monkeypatch.setattr(siliconflow_llm, "_chat", fake_chat)
@@ -171,18 +178,26 @@ def test_link_source_transcripts_matches_window_or_nearest():
 
 
 def test_run_llm_partial_failure_keeps_successes(monkeypatch):
-    monkeypatch.setattr(llm_step, "_extract_keypoints", lambda text, title, api_key=None, cancel_check=None: [
-        {"title": "定义", "category": "concept", "summary": "", "timestamp_sec": 5.0},
-    ])
+    monkeypatch.setattr(
+        llm_step, "_extract_keypoints",
+        lambda text, title, api_key=None, cancel_check=None: [
+            {"title": "定义", "category": "concept",
+             "summary": "", "timestamp_sec": 5.0},
+        ],
+    )
 
     def boom(text, title, api_key=None, cancel_check=None):
         raise RuntimeError("summary failed")
 
     monkeypatch.setattr(llm_step, "_generate_summary", boom)
-    monkeypatch.setattr(llm_step, "_generate_mindmap", lambda text, title, api_key=None, cancel_check=None: {
-        "root_topic": "主题",
-        "nodes": [{"module": "M", "knowledge_points": [{"name": "定义", "timestamp_sec": 5.0}]}],
-    })
+    monkeypatch.setattr(
+        llm_step, "_generate_mindmap",
+        lambda text, title, api_key=None, cancel_check=None: {
+            "root_topic": "主题",
+            "nodes": [{"module": "M",
+                       "knowledge_points": [{"name": "定义", "timestamp_sec": 5.0}]}],
+        },
+    )
 
     transcripts = [{"text": "定义在开头。", "start_sec": 5.0, "end_sec": 9.0}]
     keypoints, summary, mindmap, failures = llm_step.run_llm(transcripts, _Course(), 1)
