@@ -82,6 +82,17 @@ else
   echo "  - 数据库不存在（首次部署），跳过备份"
 fi
 
+# ---- 1.5 清理3天前音频缓存 ----
+echo ""
+echo "[1.5/6] 清理3天前音频缓存..."
+AUDIO_DIR="backend/storage/audios"
+if [ -d "$AUDIO_DIR" ]; then
+  REMOVED=$(find "$AUDIO_DIR" -type f -not -name ".gitkeep" -mtime +2 -print -delete 2>/dev/null | wc -l)
+  echo "  ✓ 已清理 $REMOVED 个过期音频文件"
+else
+  echo "  - 音频目录不存在，跳过"
+fi
+
 # ---- 2. 记录当前容器状态（用于回滚诊断）----
 echo ""
 echo "[2/5] 记录当前容器状态..."
@@ -171,7 +182,7 @@ if [ "$HEALTHY" = true ]; then
   docker volume prune -f 2>/dev/null | tail -1 || true
   # 悬空网络
   docker network prune -f 2>/dev/null | tail -1 || true
-  # 构建缓存（释放 BuildKit 缓存层）
+  # 构建缓存（保留最近一次，清理更早的缓存层）
   docker builder prune -f --keep-storage=1g 2>/dev/null | tail -1 || true
   echo "  ✓ Docker 清理完成"
   echo "  磁盘可用: $(df -h / | tail -1 | awk '{print $4}')"

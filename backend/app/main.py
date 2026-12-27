@@ -8,7 +8,6 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
@@ -164,8 +163,6 @@ app.add_middleware(
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(RateLimit401Middleware)
-if settings.is_prod:
-    app.add_middleware(HTTPSRedirectMiddleware)
 
 
 register_exception_handlers(app)
