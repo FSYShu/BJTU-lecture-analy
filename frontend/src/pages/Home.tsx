@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { syncCourses } from '@/api/courses';
 import { HomeSkeleton } from '@/components/Skeleton';
 import UploadVideoModal from '@/components/Modal/UploadVideoModal';
+import { BookOpenIcon, VideoIcon, CheckIcon, PlayIcon } from '@/components/Icons';
 import Sidebar from '@/components/Course/Sidebar';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
 
@@ -341,10 +342,7 @@ export default function Home() {
                 {statsCarousel ? (
                   <>
                     <span className="flex items-center gap-2 text-base shrink-0">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-                        <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-                      </svg>
+                      <BookOpenIcon size={18} />
                       {courses.length} 门课程
                     </span>
                     {Object.keys(replayCounts).length > 0 && totalParsed > 0 && (
@@ -353,18 +351,13 @@ export default function Home() {
                         <span key={statsIndex} style={{ animation: 'statsFadeIn 0.4s ease-out' }} className="flex items-center gap-2 text-base shrink-0">
                           {statsIndex === 0 && (
                             <>
-                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <rect x="2" y="4" width="20" height="16" rx="2" />
-                                <path d="M10 9l5 3-5 3z" />
-                              </svg>
+                              <VideoIcon size={18} />
                               {totalReplays} 节回放
                             </>
                           )}
                           {statsIndex === 1 && (
                             <>
-                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points="20 6 9 17 4 12" />
-                              </svg>
+                              <CheckIcon size={18} />
                               {totalParsed} 节已解析
                             </>
                           )}
@@ -375,10 +368,7 @@ export default function Home() {
                       <>
                         <span className="text-white/30 shrink-0">|</span>
                         <span className="flex items-center gap-2 text-base shrink-0">
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="2" y="4" width="20" height="16" rx="2" />
-                            <path d="M10 9l5 3-5 3z" />
-                          </svg>
+                          <VideoIcon size={18} />
                           {totalReplays} 节回放
                         </span>
                       </>
@@ -387,9 +377,7 @@ export default function Home() {
                       <>
                         <span className="text-white/30 shrink-0">|</span>
                         <span className="flex items-center gap-2 text-base shrink-0">
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
+                          <CheckIcon size={18} />
                           {totalParsed} 节已解析
                         </span>
                       </>
@@ -398,20 +386,14 @@ export default function Home() {
                 ) : (
                   <>
                     <span className="flex items-center gap-2 text-base shrink-0">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-                        <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-                      </svg>
+                      <BookOpenIcon size={18} />
                       {courses.length} 门课程
                     </span>
                     {Object.keys(replayCounts).length > 0 && (
                       <>
                         <span className="text-white/30 shrink-0">|</span>
                         <span className="flex items-center gap-2 text-base shrink-0">
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="2" y="4" width="20" height="16" rx="2" />
-                            <path d="M10 9l5 3-5 3z" />
-                          </svg>
+                          <VideoIcon size={18} />
                           {totalReplays} 节回放
                         </span>
                       </>
@@ -420,9 +402,7 @@ export default function Home() {
                       <>
                         <span className="text-white/30 shrink-0">|</span>
                         <span className="flex items-center gap-2 text-base shrink-0">
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
+                          <CheckIcon size={18} />
                           {totalParsed} 节已解析
                         </span>
                       </>
@@ -439,9 +419,7 @@ export default function Home() {
                   to={`/courses/${nowPlaying.courseKey}${nowPlaying.replayId ? `?replay=${nowPlaying.replayId}` : ''}`}
                   className="flex items-center gap-2 px-5 py-3 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-base font-medium transition-all hover:scale-105"
                 >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
+                  <PlayIcon size={20} />
                   继续学习
                 </Link>
               ) : recentCourseCache.length > 0 ? (
@@ -449,9 +427,7 @@ export default function Home() {
                   to={`/courses/${recentCourseCache[0].key}${recentCourseCache[0].replayId ? `?replay=${recentCourseCache[0].replayId}` : ''}`}
                   className="flex items-center gap-2 px-5 py-3 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-base font-medium transition-all hover:scale-105"
                 >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
+                  <PlayIcon size={20} />
                   继续学习
                 </Link>
               ) : latestReplay ? (
@@ -459,9 +435,7 @@ export default function Home() {
                   to={`/courses/${latestReplay.key}`}
                   className="flex items-center gap-2 px-5 py-3 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-base font-medium transition-all hover:scale-105"
                 >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                   <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
+                  <PlayIcon size={20} />
                   开始学习
                 </Link>
               ) : null}

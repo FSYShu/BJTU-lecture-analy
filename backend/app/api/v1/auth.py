@@ -43,3 +43,18 @@ def login(body: LoginIn, db: Session = Depends(get_db)) -> dict:
 @router.get("/me", response_model=UserOut)
 def me(user: User | Admin = Depends(get_authenticated_user)) -> User | Admin:
     return user
+
+@router.post("/refresh", response_model=LoginOut)
+def refresh_token(user: User | Admin = Depends(get_authenticated_user)) -> dict:
+    """用当前有效 token 换取新 token，延长会话有效期。"""
+    if isinstance(user, Admin):
+        token = create_access_token(f"admin:{user.id}")
+        return {
+            "access_token": token,
+            "user": {"user_id": user.username, "role": "admin"},
+        }
+    token = create_access_token(user.user_id)
+    return {
+        "access_token": token,
+        "user": {"user_id": user.user_id, "role": user.role},
+    }

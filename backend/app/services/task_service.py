@@ -61,11 +61,19 @@ def ensure_parse_ready(
 
 
 def create_task(
-    db: Session, course_id: int, user_id: str, lecture_id: int | None = None
+    db: Session,
+    course_id: int,
+    user_id: str,
+    lecture_id: int | None = None,
+    regenerate_target: str | None = None,
 ) -> ParseTask:
     cleanup_failed_tasks(db, lecture_id=lecture_id, course_id=course_id)
     task = ParseTask(
-        course_id=course_id, lecture_id=lecture_id, initiated_by=user_id, status="queued"
+        course_id=course_id,
+        lecture_id=lecture_id,
+        initiated_by=user_id,
+        status="queued",
+        regenerate_target=regenerate_target,
     )
     db.add(task)
     db.commit()

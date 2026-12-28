@@ -183,7 +183,7 @@ def _extract_frames(
 
             threading.Thread(target=_monitor, daemon=True).start()
 
-        stdout, stderr = proc.communicate(timeout=600)
+        stdout, stderr = proc.communicate(timeout=settings.courseware_frame_timeout)
         if proc.returncode != 0:
             if task_id is not None and proc_registry.was_killed(task_id):
                 raise StepError("CANCELLED", "用户取消", step="courseware")
@@ -193,7 +193,7 @@ def _extract_frames(
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
-        logger.warning("[courseware] ffmpeg 抽帧超时（600s）")
+        logger.warning("[courseware] ffmpeg 抽帧超时（{}s）", settings.courseware_frame_timeout)
     except FileNotFoundError:
         raise OSError("ffmpeg 未安装") from None
     finally:

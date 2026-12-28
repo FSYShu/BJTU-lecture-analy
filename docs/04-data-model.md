@@ -115,6 +115,7 @@ admins（独立管理员账号，不与 users 关联）
 | error_code | TEXT | | 失败错误码（如 `ASR_TIMEOUT`、`LLM_ERROR`、`DOWNLOAD_FAIL`、`CANCELLED`）|
 | error_message | TEXT | | 失败原因（前端展示）|
 | retry_count | INTEGER | DEFAULT 0 | 已重试次数 |
+| regenerate_target | TEXT | | 单项重试目标（transcript/keypoints/summary/mindmap/courseware），完整解析为 NULL |
 | audio_cache_path | TEXT | | 提取音频本地路径（storage/audios）|
 | started_at | DATETIME | | 开始执行时间 |
 | finished_at | DATETIME | | 完成/失败时间 |

@@ -7,6 +7,7 @@ import { useReLoginStore } from '@/store/relogin';
 import { useCourseListStore } from '@/store/courseListData';
 import { toast } from '@/store/toast';
 import type { User } from '@/types';
+import { CloseIcon } from '@/components/Icons';
 
 interface SsoLoginOut {
   user_id: number;
@@ -28,6 +29,7 @@ export default function LoginModal({ variant = 'login' }: LoginModalProps) {
   const loginMode = useLoginModalStore((s) => s.mode);
   const reloginVisible = useReLoginStore((s) => s.visible);
   const drainRetries = useReLoginStore((s) => s.drainRetries);
+  const dismiss = useReLoginStore((s) => s.dismiss);
   const setAuth = useAuthStore((s) => s.setAuth);
   const user = useAuthStore((s) => s.user);
 
@@ -71,7 +73,7 @@ export default function LoginModal({ variant = 'login' }: LoginModalProps) {
         useLoginModalStore.getState().hide();
         // 触发课程平台同步（非主页登录时 CourseList 未挂载，需在此主动同步）
         if (!isAdmin) {
-          syncCourses()
+          syncCourses(true)
             .then(() => {
               sessionStorage.setItem('coursesSynced', '1');
               useCourseListStore.getState().refresh();
@@ -107,25 +109,41 @@ export default function LoginModal({ variant = 'login' }: LoginModalProps) {
       ? '您好，请先登录'
       : isAdmin
         ? '管理员登录已过期'
-        : '平台登录已过期';
+        : '课程平台登录已过期';
 
-  const subtitle =
-    variant === 'login'
-      ? isAdmin
-        ? '网站管理后台'
-        : '北交大统一身份认证'
-      : '请重新输入账号密码以继续使用';
+  const subtitle = isAdmin ? '网站管理后台' : '北交大统一身份认证';
 
   const usernamePlaceholder = isAdmin ? '账号' : '学号 / 教工号';
 
   const buttonText = variant === 'login' ? '登录' : '重新登录';
 
-  const footerText = isAdmin ? '请联系管理员获取账号' : '本站不会保存您的密码';
+  const footerText =
+    variant === 'login'
+      ? isAdmin
+        ? '请联系管理员获取账号'
+        : '本站不会保存您的密码'
+      : isAdmin
+        ? '请重新登录以继续使用'
+        : '不重新登录仅影响课程同步，已有内容不受影响';
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/10 backdrop-blur-sm">
       <div className="bg-gray-25 dark:bg-gray-800 rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4 space-y-4">
-        <h3 className="text-lg font-bold text-center">{title}</h3>
+        <div className="flex items-center justify-between">
+          <div className="w-5" />
+          <h3 className="text-lg font-bold text-center">{title}</h3>
+          {variant === 'relogin' && !isAdmin ? (
+            <button
+              className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+              onClick={dismiss}
+              aria-label="关闭"
+            >
+              <CloseIcon size={20} />
+            </button>
+          ) : (
+            <div className="w-5" />
+          )}
+        </div>
         <p className="text-sm text-gray-500 dark:text-gray-400 text-center -mt-2">{subtitle}</p>
 
         <div className="space-y-2">

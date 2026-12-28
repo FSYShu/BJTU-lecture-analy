@@ -41,8 +41,15 @@ export function useTaskWatcher(taskId: number | null, options: TaskWatcherOption
       if (cancelled) return true;
       handlers.current.onTask?.(task);
       if (TERMINAL_STATUSES.has(task.status)) {
-        handlers.current.onTerminal?.(task);
-        return true;
+        // 主任务终态，但课件子任务可能仍在后台运行
+        const sub = task.sub_progress || {};
+        const hasActiveSub = Object.values(sub).some(
+          (v) => v.status === 'courseware_running',
+        );
+        if (!hasActiveSub) {
+          handlers.current.onTerminal?.(task);
+          return true;
+        }
       }
       return false;
     };

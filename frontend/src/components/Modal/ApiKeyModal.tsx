@@ -11,6 +11,7 @@
   import { toast } from '@/store/toast';
   import { useFitZoom } from '@/hooks/useFitZoom';
   import { useHoverSupported } from '@/hooks/useHoverSupported';
+  import { CloseIcon, BookOpenIcon, CheckIcon, ExternalLinkIcon } from '@/components/Icons';
 
   const ASR_MODEL_URL = 'https://www.siliconflow.cn/models/FunAudioLLM%2FSenseVoiceSmall';
   const LLM_MODEL_URL = 'https://www.siliconflow.cn/models/Qwen%2FQwen3.5-4B';
@@ -114,9 +115,7 @@
               className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
               title="关闭"
             >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 6L6 18M6 6l12 12" />
-              </svg>
+              <CloseIcon size={20} />
             </button>
           </div>
 
@@ -202,20 +201,14 @@
                   title="获取 API 密钥教程"
                   className="shrink-0 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-                  </svg>
+                  <BookOpenIcon size={16} />
                   获取教程
                 </button>
               </div>
               {/* 验证结果 */}
               {verifyState === 'valid' && (
                 <p className="text-xs text-accent-600 dark:text-accent-300 flex items-center gap-1">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <path d="M22 4L12 14.01l-3-3" />
-                  </svg>
+                  <CheckIcon size={14} />
                   {verifyMsg}
                 </p>
               )}
@@ -246,10 +239,7 @@
                     <span className="text-xs text-gray-500 dark:text-gray-400">FunAudioLLM/SenseVoiceSmall</span>
                     <span className="text-xs px-1.5 py-0.5 rounded bg-accent-50 dark:bg-accent-700/30 text-accent-600 dark:text-accent-300 font-medium">免费</span>
                   </div>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-600 dark:text-primary-400">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                    <path d="M15 3h6v6M10 14L21 3" />
-                  </svg>
+                  <ExternalLinkIcon size={12} className="text-primary-600 dark:text-primary-400" />
                 </a>
                 <a
                   href={LLM_MODEL_URL}
@@ -262,10 +252,7 @@
                     <span className="text-xs text-gray-500 dark:text-gray-400">Qwen/Qwen3.5-4B</span>
                     <span className="text-xs px-1.5 py-0.5 rounded bg-accent-50 dark:bg-accent-700/30 text-accent-600 dark:text-accent-300 font-medium">免费</span>
                   </div>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary-600 dark:text-primary-400">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                    <path d="M15 3h6v6M10 14L21 3" />
-                  </svg>
+                  <ExternalLinkIcon size={12} className="text-primary-600 dark:text-primary-400" />
                 </a>
               </div>
               <p className="text-xs text-gray-400 dark:text-gray-500">
@@ -277,11 +264,8 @@
           {/* 底部操作栏 */}
           <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200 dark:border-gray-700">
             {status?.has_key ? (
-              <div className="flex items-center gap-3 text-sm text-accent-600 dark:text-accent-300">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                  <path d="M22 4L12 14.01l-3-3" />
-                </svg>
+                <div className="flex items-center gap-3 text-sm text-accent-600 dark:text-accent-300">
+                  <CheckIcon size={16} />
                 <span>更新于 {status.updated_at}</span>
               </div>
             ) : (
@@ -317,7 +301,7 @@
                   <p className="text-xs text-gray-500 dark:text-gray-400">访问下方网站，使用微信、手机号或邮箱完成注册。</p>
                   <a href="https://www.siliconflow.cn" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-primary-600 dark:text-primary-400 hover:underline">
                     https://www.siliconflow.cn
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><path d="M15 3h6v6M10 14L21 3" /></svg>
+                    <ExternalLinkIcon size={10} />
                   </a>
                 </div>
               </div>
@@ -329,7 +313,7 @@
                   <p className="text-xs text-gray-500 dark:text-gray-400">登录后在左侧菜单找到「API 密钥」。</p>
                   <a href="https://cloud.siliconflow.cn/account/ak" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-primary-600 dark:text-primary-400 hover:underline">
                     直接进入 API 密钥页面
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><path d="M15 3h6v6M10 14L21 3" /></svg>
+                    <ExternalLinkIcon size={10} />
                   </a>
                 </div>
               </div>

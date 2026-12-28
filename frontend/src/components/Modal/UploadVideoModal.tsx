@@ -4,6 +4,7 @@ import { uploadVideo } from '@/api/courses';
 import { toast } from '@/store/toast';
 import { useCourseListStore } from '@/store/courseListData';
 import { useFitZoom } from '@/hooks/useFitZoom';
+import { UploadIcon, CloseIcon, CheckIcon } from '@/components/Icons';
 
 const ALLOWED_EXTENSIONS = ['.mp4', '.flv', '.avi', '.mov', '.mkv', '.webm'];
 
@@ -74,11 +75,7 @@ export default function UploadVideoModal() {
         onClick={() => setOpen(true)}
         className="flex items-center gap-2 px-5 py-3 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-base font-medium transition-all hover:scale-105"
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="17 8 12 3 7 8" />
-          <line x1="12" y1="3" x2="12" y2="15" />
-        </svg>
+        <UploadIcon size={18} />
         上传视频
       </button>
 
@@ -103,9 +100,7 @@ export default function UploadVideoModal() {
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-50"
                 title="关闭"
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
+                <CloseIcon size={20} />
               </button>
             </div>
 
@@ -136,20 +131,13 @@ export default function UploadVideoModal() {
                   />
                   {file ? (
                     <div className="flex flex-col items-center gap-2">
-                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-success-500">
-                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                        <polyline points="22 4 12 14.01 9 11.01" />
-                      </svg>
+                      <CheckIcon size={32} className="text-success-500" />
                       <span className="text-sm text-gray-700 dark:text-gray-300 font-medium">{file.name}</span>
                       <span className="text-xs text-gray-400 dark:text-gray-500">{(file.size / 1024 / 1024).toFixed(1)} MB</span>
                     </div>
                   ) : (
                     <div className="flex flex-col items-center gap-2">
-                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400 dark:text-gray-500">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
+                      <UploadIcon size={32} className="text-gray-400 dark:text-gray-500" />
                       <span className="text-sm text-gray-500 dark:text-gray-400">点击或拖拽视频文件到此处</span>
                       <span className="text-xs text-gray-400 dark:text-gray-500">支持 {ALLOWED_EXTENSIONS.join(', ')}</span>
                     </div>

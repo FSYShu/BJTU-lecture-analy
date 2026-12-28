@@ -103,6 +103,9 @@ async def task_events(
                 if isinstance(v, dict)
             )
             if not has_active_sub:
+                # SSE 流关闭前清理内存条目（含保留的课件终态），避免内存泄漏
+                from app.services import task_progress_store
+                task_progress_store.clear(task_id)
                 return
 
         if time.monotonic() - started > max_seconds:
