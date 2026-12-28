@@ -22,6 +22,9 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
         "siliconflow_api_key": "VARCHAR(256)",
         "siliconflow_api_key_updated_at": "DATETIME",
     },
+    "parse_tasks": {
+        "regenerate_target": "VARCHAR(24)",
+    },
 }
 
 

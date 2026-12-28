@@ -1,8 +1,27 @@
+# ruff: noqa: E402
+
 """pytest 公共夹具。
 
 FastAPI 相关依赖在 ``client`` 夹具内部延迟导入：流水线单测
 （``tests/test_pipeline``）因此只需要 pydantic / sqlalchemy / httpx 等轻量依赖。
 """
+import sys
+
+# pytest 插件可能在 conftest 加载前已导入 httpx，需先清除再 alias
+for _mod in list(sys.modules):
+    if (
+        _mod == "httpx"
+        or _mod.startswith("httpx.")
+        or _mod == "httpcore"
+        or _mod.startswith("httpcore.")
+    ):
+        del sys.modules[_mod]
+
+import httpx2
+
+# 让 `import httpx` 重定向到 httpx2，使 TestClient 等依赖 httpx 的库正常工作
+httpx2.alias_httpx()
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker

@@ -20,8 +20,6 @@ from app.db.models import Course, CoursewarePage, Keypoint, Mindmap, Summary, Tr
 from app.db.models.keypoint import KEYPOINT_CATEGORIES
 from app.pipeline.errors import StepError
 
-_GAP_WARN_SEC = 10.0
-
 
 def save_results(
     db: Session,
@@ -228,16 +226,20 @@ def _save_transcripts(
         rows.append(row)
 
     db.flush()  # 取得自增主键，供重点时间点溯源
-    _warn_gaps(rows)
+    _log_gaps(rows)
     return {index: row.id for index, row in enumerate(rows)}
 
 
-def _warn_gaps(rows: list[Transcript]) -> None:
+_GAP_INFO_SEC = 30.0
+
+
+def _log_gaps(rows: list[Transcript]) -> None:
+    """记录字幕空洞（INFO 级别）：课间休息、课堂写题等正常沉默会产生空洞。"""
     for prev, cur in zip(rows, rows[1:], strict=False):
         gap = float(cur.start_sec) - float(prev.end_sec)
-        if gap > _GAP_WARN_SEC:
-            logger.warning(
-                "[persist] 发现字幕空洞 {:.1f}s（{:.1f}s → {:.1f}s）",
+        if gap > _GAP_INFO_SEC:
+            logger.info(
+                "[persist] 字幕空洞 {:.1f}s（{:.1f}s → {:.1f}s）",
                 gap,
                 prev.end_sec,
                 cur.start_sec,

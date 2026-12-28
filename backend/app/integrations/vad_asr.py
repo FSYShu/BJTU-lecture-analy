@@ -297,26 +297,33 @@ def _parallel_transcribe(
 def _cut_segment(
     audio_path: Path, chunk_path: Path, start: float, end: float, task_id: int | None = None
 ) -> None:
-    """用 ffmpeg 切分音频片段（-c copy 无损快速）。"""
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-ss",
-        f"{start:.3f}",
-        "-i",
-        str(audio_path),
-        "-t",
-        f"{end - start:.3f}",
-        "-c",
-        "copy",
+    """用 ffmpeg 切分音频片段。优先 -c copy（无损快速），失败则回退重编码。
+
+    -c copy 从中间切分 Opus 时可能产生 OGG 容器时间戳损坏（invalid pts），
+    导致 ASR API 返回 500。回退到 -c:a libopus 重编码可修正时间戳。
+    """
+    cmd_copy = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", f"{start:.3f}", "-i", str(audio_path),
+        "-t", f"{end - start:.3f}", "-c", "copy",
         str(chunk_path),
     ]
-    result = _run_subprocess(cmd, timeout=120, task_id=task_id)
+    result = _run_subprocess(cmd_copy, timeout=120, task_id=task_id)
+    if result.returncode == 0:
+        return
+
+    # -c copy 失败：回退到重编码
+    logger.warning("[asr] -c copy 切分失败，回退重编码：{}", result.stderr[-200:])
+    cmd_reenc = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", f"{start:.3f}", "-i", str(audio_path),
+        "-t", f"{end - start:.3f}",
+        "-c:a", "libopus", "-b:a", "16k", "-ar", "16000", "-ac", "1",
+        str(chunk_path),
+    ]
+    result = _run_subprocess(cmd_reenc, timeout=120, task_id=task_id)
     if result.returncode != 0:
-        raise RuntimeError(f"ffmpeg 切分片段失败：{result.stderr[-300:]}")
+        raise RuntimeError(f"ffmpeg 切分片段失败（copy + reenc 均失败）：{result.stderr[-300:]}")
 
 
 # --------------------------------------------------------------------------- #

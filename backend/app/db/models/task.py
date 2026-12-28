@@ -33,6 +33,7 @@ class ParseTask(Base):
     error_code: Mapped[str | None] = mapped_column(String(48))
     error_message: Mapped[str | None] = mapped_column(String(512))
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    regenerate_target: Mapped[str | None] = mapped_column(String(24))
 
     audio_cache_path: Mapped[str | None] = mapped_column(String(512))
     started_at: Mapped[datetime | None] = mapped_column(DateTime)

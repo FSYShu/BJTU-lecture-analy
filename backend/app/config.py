@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     audio_cache_dir: str
     log_dir: str
     export_dir: str
+    db_backup_dir: str
     cache_retention_days: int
     cleanup_audio_after_task: bool
 
@@ -95,6 +96,7 @@ class Settings(BaseSettings):
 
     # ---------- M4 课件页提取 ----------
     courseware_frame_interval: float
+    courseware_frame_timeout: int  # ffmpeg 抽帧超时（秒）
     courseware_similarity_threshold: float
     courseware_min_consecutive_frames: int
     courseware_image_dir: str
@@ -139,6 +141,7 @@ class Settings(BaseSettings):
             "log_dir",
             "export_dir",
             "courseware_image_dir",
+            "db_backup_dir",
         ):
             v = getattr(self, attr)
             if v.startswith("./"):

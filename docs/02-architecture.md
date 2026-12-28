@@ -61,7 +61,7 @@
 │  (SenseVoiceSmall)│   │  services/ 业务编排          │    │  users/courses/  │
 │                  │   │  pipeline/ 解析流水线        │    │  tasks/...       │
 │ 硅基流动 LLM     │   │  workers/ BackgroundTasks    │    │                  │
-│  (Qwen3-8B)      │   │  integrations/ API 客户端    │    │ 本地磁盘         │
+│  (Qwen3.5-4B)    │   │  integrations/ API 客户端    │    │ 本地磁盘         │
 │                  │   │  core/ 日志/鉴权/异常/清理    │    │  videos/audios/  │
 │ 课程平台 API     │   │                              │    │  logs/exports/   │
 │  (回放列表)      │   │  无 Redis / 无 RabbitMQ      │    │  (可选阿里云OSS) │

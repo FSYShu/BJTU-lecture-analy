@@ -22,7 +22,8 @@ BJTU-lecture-analy/
 │   ├── 10-mvp-implementation-plan.md        # MVP 实现计划与完成状态
 │   ├── 11-summary-and-detailed-design.md    # 概要与详细设计文档
 │   ├── 12-black-box-test-report.md          # 黑盒测试报告
-│   └── 13-llm-concurrency-optimization.md   # LLM 并发优化
+│   ├── 13-llm-concurrency-optimization.md   # LLM 并发优化
+│   └── 14-sso-qrcode-capture.md             # SSO 二维码登录方案
 │
 ├── backend/                                 # 【后端目录】Python FastAPI
 │   ├── pyproject.toml                       # uv 依赖定义（锁定版本）
@@ -41,6 +42,7 @@ BJTU-lecture-analy/
 │   │   │   ├── security.py                  # JWT 签发/校验、密码哈希
 │   │   │   ├── exceptions.py                # 业务异常定义 + 全局异常处理器
 │   │   │   ├── concurrency.py               # 并发控制（任务级互斥锁）
+│   │   │   ├── audio_lock.py                # 音频提取全局锁（同一回放不重复提取）
 │   │   │   └── cleanup.py                   # 视频/音频缓存自动清理策略
 │   │   │
 │   │   ├── security/                        # 【安全模块】API Key 加密存储
@@ -144,7 +146,7 @@ BJTU-lecture-analy/
 │   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（Qwen3-8B）
 │   │   │   ├── vad_asr.py                   # 本地 ffmpeg VAD 分句 + ASR 编排
 │   │   │   ├── platform.py                  # 课程平台对接（SSO登录 + API 1/2/3/6）
-│   │   │   ├── cas_login.py                 # CAS/SSO 登录辅助（Playwright）
+│   │   │   ├── cas_login.py                 # CAS 登录辅助（已弃用，保留备查）
 │   │   │   ├── circuit_breaker.py           # 熔断器（平台 API 不可达时保护）
 │   │   │   └── http_pool.py                 # HTTP 连接池（ASR/LLM 共享 keep-alive）
 │   │   │
@@ -258,6 +260,8 @@ BJTU-lecture-analy/
 │
 ├── storage/                                 # 【缓存/运行时目录】整体 gitignore
 │   ├── db/                                  # SQLite 数据库文件（*.db 排除）
+│   │   ├── backups/                         # 数据库备份目录
+│   │   │   └── .gitkeep
 │   │   └── .gitkeep
 │   ├── videos/                              # 下载的视频缓存（排除）
 │   │   └── .gitkeep

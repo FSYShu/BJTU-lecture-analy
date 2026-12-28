@@ -376,13 +376,11 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
 
                 # VE session 过期检测：页面被重定向到 Timeout.jsp
                 if "Timeout.jsp" in page.url:
-                    if _attempt < _MAX_NAV_RETRIES:
-                        logger.warning(
-                            "[platform] VE session 过期（第 {} 次），重新获取 session", _attempt + 1
-                        )
-                        continue
-                    logger.warning("[platform] VE session 过期，重试已耗尽，课程列表可能为空")
-                    break
+                    raise AppError(
+                        code="COOKIES_EXPIRED",
+                        message="平台登录已过期，请重新登录",
+                        status_code=401,
+                    )
 
                 # 等待课程列表渲染
                 try:
