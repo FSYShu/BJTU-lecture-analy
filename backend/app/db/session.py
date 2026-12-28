@@ -37,7 +37,8 @@ if settings.database_url.startswith("sqlite"):
     def _set_sqlite_pragma(dbapi_conn, _):  # noqa: ANN001
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA busy_timeout=5000")  # 5秒等待锁释放，避免 "database is locked"
+        cursor.execute("PRAGMA synchronous=NORMAL")  # WAL 模式下 NORMAL 足够安全，减少 fsync 开销
+        cursor.execute("PRAGMA busy_timeout=30000")  # 30s 等待锁释放
         cursor.close()
 
 

@@ -1,6 +1,7 @@
 import { useContext, useMemo, useState } from 'react';
 import type { Keypoint } from '@/types';
 import { formatTime } from '@/utils/time';
+import { SpinnerIcon, RegenerateIcon, ChevronDownIcon } from '@/components/Icons';
 
 import { SeekContext } from '@/components/Course/Player';
 
@@ -76,16 +77,9 @@ export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate,
               title="重新生成重点列表"
             >
               {regenerating ? (
-                <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                </svg>
+                <SpinnerIcon size={14} className="animate-spin" />
               ) : (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 2v6h-6" />
-                  <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                  <path d="M3 22v-6h6" />
-                  <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                </svg>
+                <RegenerateIcon size={14} />
               )}
             </button>
           )}
@@ -94,13 +88,7 @@ export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate,
               onClick={toggleCollapsed}
               className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
             >
-              <svg
-                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                strokeLinecap="round" strokeLinejoin="round"
-                className={`transition-transform ${collapsed ? '' : 'rotate-180'}`}
-              >
-                <path d="M6 9l6 6 6-6" />
-              </svg>
+              <ChevronDownIcon size={16} className={`transition-transform ${collapsed ? '' : 'rotate-180'}`} />
             </button>
           )}
         </div>

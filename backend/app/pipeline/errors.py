@@ -29,16 +29,21 @@ _FALLBACK_CODES: dict[str, str] = {
 
 _LEGAL_BLOCK_CODE = "LLM_SERVICE_UNAVAILABLE"
 _LEGAL_BLOCK_KEYWORDS = ("451", "Unavailable For Legal Reasons")
-_LEGAL_BLOCK_MESSAGE = "AI 服务暂时受限，请稍后重试"
+_LEGAL_BLOCK_MESSAGE = "AI 服务暂时受限（451 Unavailable For Legal Reasons）"
+
+_PAYMENT_REQUIRED_CODE = "PAYMENT_REQUIRED"
+_PAYMENT_REQUIRED_MESSAGE = "API 余额不足（402 Payment Required）"
 
 _RATE_LIMITED_CODE = "RATE_LIMITED"
-_RATE_LIMITED_MESSAGE = "请求频率超限（429），建议在用户菜单中配置自定义 API 密钥后重试"
+_RATE_LIMITED_MESSAGE = "请求频率超限（429 Too Many Requests）"
 
 
 def error_code_for(exc: BaseException, default: str = "PIPELINE_ERROR") -> str:
     """把任意异常翻译成错误码：优先用 StepError.code，其余按异常类名映射。"""
     if isinstance(exc, StepError):
         return exc.code
+    if _is_payment_required(exc):
+        return _PAYMENT_REQUIRED_CODE
     if _is_rate_limited(exc):
         return _RATE_LIMITED_CODE
     if _is_legal_block(exc):
@@ -47,11 +52,19 @@ def error_code_for(exc: BaseException, default: str = "PIPELINE_ERROR") -> str:
 
 
 def error_message_for(exc: BaseException) -> str:
+    if _is_payment_required(exc):
+        return _PAYMENT_REQUIRED_MESSAGE
     if _is_rate_limited(exc):
         return _RATE_LIMITED_MESSAGE
     if _is_legal_block(exc):
         return _LEGAL_BLOCK_MESSAGE
     return str(exc)[:500]
+
+
+def _is_payment_required(exc: BaseException) -> bool:
+    """检测 HTTP 402 Payment Required（API 余额不足）。"""
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) == 402
 
 
 def _is_rate_limited(exc: BaseException) -> bool:

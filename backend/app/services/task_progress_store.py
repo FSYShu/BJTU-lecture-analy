@@ -117,6 +117,13 @@ def clear_sub_progress(task_id: int, sub_key: str) -> None:
                 _progress.pop(task_id, None)
 
 
+def clear(task_id: int) -> None:
+    """完全清除内存条目（含 sub_progress），用于 SSE 流关闭后清理。"""
+    with _lock:
+        _progress.pop(task_id, None)
+        _cancelled.discard(task_id)
+
+
 def cleanup(task_id: int) -> None:
     """任务完成后清理内存条目。
 

@@ -451,14 +451,26 @@ def regenerate(
             422, f"无效的 target：{target}，允许值：transcript/keypoints/summary/mindmap/courseware"
         )
 
-    # 防止并发：同一 lecture 下已有活跃任务时不允许重新生成
+    # 防止并发：同一 lecture 下已有同组活跃任务时不允许重新生成。
+    # 课件重试（courseware）与 LLM/字幕重试可以并发，同组内互斥。
     active = task_service.find_active_task(db, lecture_id=lecture_id, user_id=user.user_id)
     if active:
-        raise HTTPException(
-            409, f"该课次已有进行中的任务（状态 {active.status}），请等待完成后再重新生成"
-        )
+        active_target = active.regenerate_target
+        # 完整解析任务（regenerate_target 为 None）与所有重试互斥
+        if active_target is None:
+            raise HTTPException(
+                409, f"该课次已有进行中的任务（状态 {active.status}），请等待完成后再重新生成"
+            )
+        # 同组互斥：courseware 为一组，其余为另一组
+        same_group = (target == "courseware") == (active_target == "courseware")
+        if same_group:
+            raise HTTPException(
+                409, f"该课次已有同类型的重试任务（{active_target}），请等待完成后再重新生成"
+            )
 
-    task = task_service.create_task(db, _lecture.course_id, user.user_id, lecture_id=lecture_id)
+    task = task_service.create_task(
+        db, _lecture.course_id, user.user_id, lecture_id=lecture_id, regenerate_target=target
+    )
 
     import threading
 

@@ -79,24 +79,27 @@ def list_active_tasks(
         .order_by(ParseTask.id.asc())
         .all()
     )
-    return [
-        ActiveTaskOut(
-            id=task.id,
-            course_id=task.course_id,
-            lecture_id=task.lecture_id,
-            status=task.status,
-            progress=task.progress,
-            current_step=task.current_step,
-            error_code=task.error_code,
-            error_message=task.error_message,
-            retry_count=task.retry_count,
-            course_title=course_title,
-            teach_time_str=teach_time_str,
-            queue_position=queued_index.get(task.id) if task.status == "queued" else None,
-            sub_progress=(task_progress_store.get_snapshot(task.id) or {}).get("sub_progress"),
+    result: list[ActiveTaskOut] = []
+    for task, course_title, teach_time_str in rows:
+        snap = task_progress_store.get_snapshot(task.id)
+        result.append(
+            ActiveTaskOut(
+                id=task.id,
+                course_id=task.course_id,
+                lecture_id=task.lecture_id,
+                status=snap["status"] if snap else task.status,
+                progress=snap["progress"] if snap else task.progress,
+                current_step=snap["current_step"] if snap else task.current_step,
+                error_code=task.error_code,
+                error_message=task.error_message,
+                retry_count=task.retry_count,
+                course_title=course_title,
+                teach_time_str=teach_time_str,
+                queue_position=queued_index.get(task.id) if task.status == "queued" else None,
+                sub_progress=snap.get("sub_progress") if snap else None,
+            )
         )
-        for task, course_title, teach_time_str in rows
-    ]
+    return result
 
 
 @router.get("/{task_id}", response_model=TaskOut)
@@ -115,9 +118,9 @@ def get_task(
         id=task.id,
         course_id=task.course_id,
         lecture_id=task.lecture_id,
-        status=task.status,
-        progress=task.progress,
-        current_step=task.current_step,
+        status=snap["status"] if snap else task.status,
+        progress=snap["progress"] if snap else task.progress,
+        current_step=snap["current_step"] if snap else task.current_step,
         error_code=task.error_code,
         error_message=task.error_message,
         retry_count=task.retry_count,

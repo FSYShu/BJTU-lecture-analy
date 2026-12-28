@@ -48,7 +48,7 @@ dev = [
     "pytest>=8.3,<9",
     "pytest-asyncio>=0.24,<0.25",
     "pytest-cov>=5,<6",
-    "respx>=0.21,<0.22",         # mock httpx
+
     "ruff>=0.7,<0.8",
     "mypy>=1.13,<2",
 ]

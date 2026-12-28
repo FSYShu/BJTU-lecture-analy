@@ -1,11 +1,17 @@
 import { create } from 'zustand';
 
+interface PendingRequest {
+  fn: () => void;
+  reject: (e: unknown) => void;
+}
+
 interface ReLoginState {
   visible: boolean;
-  pendingRequests: Array<() => void>;
+  pendingRequests: PendingRequest[];
   show: () => void;
   hide: () => void;
-  enqueueRetry: (fn: () => void) => void;
+  dismiss: () => void;
+  enqueueRetry: (fn: () => void, reject: (e: unknown) => void) => void;
   drainRetries: () => void;
 }
 
@@ -14,10 +20,16 @@ export const useReLoginStore = create<ReLoginState>((set, get) => ({
   pendingRequests: [],
   show: () => set({ visible: true }),
   hide: () => set({ visible: false }),
-  enqueueRetry: (fn) => set((s) => ({ pendingRequests: [...s.pendingRequests, fn] })),
+  dismiss: () => {
+    const reqs = get().pendingRequests;
+    set({ visible: false, pendingRequests: [] });
+    reqs.forEach((r) => r.reject(new Error('用户取消重新登录')));
+  },
+  enqueueRetry: (fn, reject) =>
+    set((s) => ({ pendingRequests: [...s.pendingRequests, { fn, reject }] })),
   drainRetries: () => {
-    const fns = get().pendingRequests;
+    const reqs = get().pendingRequests;
     set({ pendingRequests: [], visible: false });
-    fns.forEach((fn) => fn());
+    reqs.forEach((r) => r.fn());
   },
 }));

@@ -25,6 +25,7 @@ import { useCourseListStore } from '@/store/courseListData';
 import { useNowPlayingStore } from '@/store/nowPlaying';
 import { Skeleton, PlayerSkeleton } from '@/components/Skeleton';
 import ApiKeyModal from '@/components/Modal/ApiKeyModal';
+import { SpinnerIcon, RegenerateIcon, CheckIcon, ChevronDownIcon } from '@/components/Icons';
 import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview, CoursewarePage } from '@/types';
 
 const ACTIVE_STATUSES = new Set(['queued', 'fetching_metadata', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
@@ -79,6 +80,8 @@ export default function Replay() {
   const pendingParseRef = useRef<{ r: Replay; force: boolean } | null>(null);
   const isPlaying = usePlayerStore((s) => s.playing);
   const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
+  const [coursewareTaskId, setCoursewareTaskId] = useState<number | null>(null);
+  const [coursewareRegenerating, setCoursewareRegenerating] = useState(false);
   const [narrowTab, setNarrowTab] = useState<NarrowTabKey>('courseware');
   const [cardCollapsed, setCardCollapsed] = useState<{ keypoints: boolean; mindmap: boolean; summary: boolean }>(
     hasCache ? (initCache!.cardCollapsed ?? { keypoints: false, mindmap: false, summary: false }) : { keypoints: false, mindmap: false, summary: false },
@@ -266,10 +269,15 @@ export default function Replay() {
     if (!activeLectureId) return;
     try {
       const res: Task = await regenerateLecture(activeLectureId, target);
-      setTask(enrichTask(res));
-      lastStepRef.current = res.current_step ?? null;
-      setActiveTaskId(res.id);
-      setRegeneratingTarget(target);
+      if (target === 'courseware') {
+        setCoursewareTaskId(res.id);
+        setCoursewareRegenerating(true);
+      } else {
+        setTask(enrichTask(res));
+        lastStepRef.current = res.current_step ?? null;
+        setActiveTaskId(res.id);
+        setRegeneratingTarget(target);
+      }
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.response?.data?.message || '重新生成失败';
       toast.error(typeof msg === 'string' ? msg : '重新生成失败');
@@ -330,14 +338,6 @@ export default function Replay() {
         }
       }
 
-      // 课件子进度变化时刷新课件页
-      const cwStatus = t.sub_progress?.courseware?.status;
-      if (cwStatus && cwStatus !== lastCoursewareStatusRef.current) {
-        lastCoursewareStatusRef.current = cwStatus;
-        if (cwStatus === 'succeeded' && t.lecture_id && t.lecture_id === activeLectureId) {
-          listCoursewarePages(t.lecture_id).then(setCoursewarePages).catch(() => {});
-        }
-      }
     },
     onTerminal: (t) => {
       setActiveTaskId(null);
@@ -373,6 +373,29 @@ export default function Replay() {
             }
           })
           .catch(() => {});
+      }
+      if (t.status !== 'succeeded' && t.error_code !== 'CANCELLED') {
+        toast.error(getFriendlyErrorMessage(t));
+      }
+    },
+  });
+
+  // 课件重试独立 watcher：与 LLM 重试互不干扰，可同时进行
+  useTaskWatcher(coursewareTaskId, {
+    onTask: (t) => {
+      const cwStatus = t.sub_progress?.courseware?.status;
+      if (cwStatus && cwStatus !== lastCoursewareStatusRef.current) {
+        lastCoursewareStatusRef.current = cwStatus;
+        if (cwStatus === 'succeeded' && t.lecture_id && t.lecture_id === activeLectureId) {
+          listCoursewarePages(t.lecture_id).then(setCoursewarePages).catch(() => {});
+        }
+      }
+    },
+    onTerminal: (t) => {
+      setCoursewareTaskId(null);
+      setCoursewareRegenerating(false);
+      if (t.lecture_id && t.lecture_id === activeLectureId) {
+        listCoursewarePages(t.lecture_id).then(setCoursewarePages).catch(() => {});
       }
       if (t.status !== 'succeeded' && t.error_code !== 'CANCELLED') {
         toast.error(getFriendlyErrorMessage(t));
@@ -881,17 +904,13 @@ export default function Replay() {
                   title={isCurrentReplayParsing ? "取消解析" : allParsed ? "已解析" : hasSomeResult ? "继续解析" : "解析"}
                 >
                   {parseStarting ? (
-                    <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                    </svg>
+                    <SpinnerIcon size={16} className="animate-spin" />
                   ) : isCurrentReplayParsing ? (
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="6" y="6" width="12" height="12" rx="2" />
                     </svg>
                   ) : allParsed ? (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M20 6 9 17l-5-5" />
-                    </svg>
+                    <CheckIcon size={16} />
                   ) : null}
                   {parseStarting ? '任务创建中...' : isCurrentReplayParsing ? '取消解析' : allParsed ? '已解析' : hasSomeResult ? '继续解析' : '解析'}
                 </button>
@@ -984,7 +1003,7 @@ export default function Replay() {
                           currentSec={currentSec}
                           lectureId={selectedReplay?.lecture_id}
                           onRegenerate={() => handleRegenerate('courseware')}
-                          regenerating={regeneratingTarget === 'courseware'}
+                          regenerating={coursewareRegenerating}
                     style={{ flex: '1 1 0', minHeight: `${coursewareMinHeight}px` }}
                           isFullscreen={coursewareFullscreen}
                           onFullscreenChange={setCoursewareFullscreen}
@@ -1000,21 +1019,14 @@ export default function Replay() {
                             {parseDone && (
                               <button
                                 onClick={() => handleRegenerate('courseware')}
-                                disabled={regeneratingTarget === 'courseware'}
+                                disabled={coursewareRegenerating}
                                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-40"
                                 title="重新提取课件页"
                               >
-                                {regeneratingTarget === 'courseware' ? (
-                                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                                  </svg>
+                                {coursewareRegenerating ? (
+                                  <SpinnerIcon size={14} className="animate-spin" />
                                 ) : (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 2v6h-6" />
-                                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                                    <path d="M3 22v-6h6" />
-                                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                                  </svg>
+                                  <RegenerateIcon size={14} />
                                 )}
                               </button>
                             )}
@@ -1061,16 +1073,9 @@ export default function Replay() {
                                 title="重新生成思维导图"
                               >
                                 {regeneratingTarget === 'mindmap' ? (
-                                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                                  </svg>
+                                  <SpinnerIcon size={14} className="animate-spin" />
                                 ) : (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 2v6h-6" />
-                                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                                    <path d="M3 22v-6h6" />
-                                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                                  </svg>
+                                  <RegenerateIcon size={14} />
                                 )}
                               </button>
                             )}
@@ -1104,16 +1109,9 @@ export default function Replay() {
                                 title="重新生成课程总结"
                               >
                                 {regeneratingTarget === 'summary' ? (
-                                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                                  </svg>
+                                  <SpinnerIcon size={14} className="animate-spin" />
                                 ) : (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 2v6h-6" />
-                                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                                    <path d="M3 22v-6h6" />
-                                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                                  </svg>
+                                  <RegenerateIcon size={14} />
                                 )}
                               </button>
                             )}
@@ -1151,7 +1149,7 @@ export default function Replay() {
                     currentSec={currentSec}
                     lectureId={selectedReplay?.lecture_id}
                     onRegenerate={() => handleRegenerate('courseware')}
-                    regenerating={regeneratingTarget === 'courseware'}
+                    regenerating={coursewareRegenerating}
                     style={{ flex: '1 1 0', minHeight: `${coursewareMinHeight}px` }}
                     isFullscreen={coursewareFullscreen}
                     onFullscreenChange={setCoursewareFullscreen}
@@ -1169,21 +1167,14 @@ export default function Replay() {
                       {parseDone && (
                         <button
                           onClick={() => handleRegenerate('courseware')}
-                          disabled={regeneratingTarget === 'courseware'}
+                          disabled={coursewareRegenerating}
                           className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors disabled:opacity-40"
                           title="重新提取课件页"
                         >
-                          {regeneratingTarget === 'courseware' ? (
-                            <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                            </svg>
+                          {coursewareRegenerating ? (
+                            <SpinnerIcon size={14} className="animate-spin" />
                           ) : (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M21 2v6h-6" />
-                              <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                              <path d="M3 22v-6h6" />
-                              <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                            </svg>
+                            <RegenerateIcon size={14} />
                           )}
                         </button>
                       )}
@@ -1294,16 +1285,9 @@ export default function Replay() {
                                 title="重新生成思维导图"
                               >
                                 {regeneratingTarget === 'mindmap' ? (
-                                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                                  </svg>
+                                  <SpinnerIcon size={14} className="animate-spin" />
                                 ) : (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 2v6h-6" />
-                                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                                    <path d="M3 22v-6h6" />
-                                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                                  </svg>
+                                  <RegenerateIcon size={14} />
                                 )}
                               </button>
                             )}
@@ -1311,13 +1295,7 @@ export default function Replay() {
                               onClick={() => toggleCardCollapsed('mindmap')}
                               className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
                             >
-                              <svg
-                                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                                strokeLinecap="round" strokeLinejoin="round"
-                                className={`transition-transform ${cardCollapsed.mindmap ? '' : 'rotate-180'}`}
-                              >
-                                <path d="M6 9l6 6 6-6" />
-                              </svg>
+                              <ChevronDownIcon size={16} className={`transition-transform ${cardCollapsed.mindmap ? '' : 'rotate-180'}`} />
                             </button>
                           </div>
                         </div>
@@ -1361,16 +1339,9 @@ export default function Replay() {
                                 title="重新生成课程总结"
                               >
                                 {regeneratingTarget === 'summary' ? (
-                                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                                  </svg>
+                                  <SpinnerIcon size={14} className="animate-spin" />
                                 ) : (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M21 2v6h-6" />
-                                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                                    <path d="M3 22v-6h6" />
-                                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                                  </svg>
+                                  <RegenerateIcon size={14} />
                                 )}
                               </button>
                             )}
@@ -1378,13 +1349,7 @@ export default function Replay() {
                               onClick={() => toggleCardCollapsed('summary')}
                               className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
                             >
-                              <svg
-                                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                                strokeLinecap="round" strokeLinejoin="round"
-                                className={`transition-transform ${cardCollapsed.summary ? '' : 'rotate-180'}`}
-                              >
-                                <path d="M6 9l6 6 6-6" />
-                              </svg>
+                              <ChevronDownIcon size={16} className={`transition-transform ${cardCollapsed.summary ? '' : 'rotate-180'}`} />
                             </button>
                           </div>
                         </div>
@@ -1428,7 +1393,7 @@ export default function Replay() {
             </div>
             <div className="p-4 space-y-3">
               <p className="text-sm text-gray-600 dark:text-gray-300">
-                您当前使用的是系统共享凭证，解析将以串行模式运行，速度较慢。
+                您当前使用的是系统共享凭证，解析速度较慢。
               </p>
               <p className="text-sm text-gray-600 dark:text-gray-300">
                 配置 API 密钥后，解析请求不与其它用户抢占，可显著提升速度。网站仅调用免费模型，不会产生费用。

@@ -17,6 +17,7 @@ import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
 import FeedbackModal from '@/components/Modal/FeedbackModal';
 import ApiKeyModal from '@/components/Modal/ApiKeyModal';
 import GlobalPlayer from '@/components/GlobalPlayer';
+import { HomeIcon, PlayIcon, KeyIcon } from '@/components/Icons';
 
 export default function Shell() {
   const user = useAuthStore((s) => s.user);
@@ -334,19 +335,15 @@ export default function Shell() {
             user?.role !== 'admin' ? (
               <>
                 <Link to="/" className={`text-sm transition-colors flex items-center gap-1 ${isHomePage ? 'text-primary-600 dark:text-primary-400' : 'text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400'}`}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 10L12 3L21 10V21a2 2 0 0 1-2 2H15V14H9V23H5a2 2 0 0 1-2-2Z" />
-                  </svg>
-                  主页
+                  <HomeIcon size={16} className="shrink-0" />
+                  <span className="leading-none">主页</span>
                 </Link>
                 {nowPlaying.courseKey && (
                   <Link
                     to={`/courses/${nowPlaying.courseKey}${nowPlaying.replayId ? `?replay=${nowPlaying.replayId}` : ''}`}
                     className={`text-sm transition-colors flex items-center gap-1 max-w-[12rem] truncate ${isPlayingPage ? 'text-primary-600 dark:text-primary-400' : 'text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400'}`}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polygon points="5 3 19 12 5 21 5 3" />
-                    </svg>
+                    <PlayIcon size={16} />
                     正在播放
                   </Link>
                 )}
@@ -395,9 +392,7 @@ export default function Shell() {
                         onClick={() => { setShowApiKeyModal(true); setUserMenuOpen(false); }}
                         className="flex items-center gap-2.5 px-4 py-2 text-sm whitespace-nowrap text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors"
                       >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-                        </svg>
+                        <KeyIcon size={16} />
                         自定义 API 密钥
                       </button>
                     )}

@@ -34,6 +34,7 @@
 | `LOG_DIR` | 日志目录 |
 | `EXPORT_DIR` | 导出目录 |
 | `COURSEWARE_IMAGE_DIR` | 课件页图片缓存目录 |
+| `DB_BACKUP_DIR` | 数据库备份目录 |
 | `CACHE_RETENTION_DAYS` | 缓存保留天数 |
 | `CLEANUP_AUDIO_AFTER_TASK` | 任务成功后是否立即删音频 |
 
@@ -101,6 +102,7 @@
 | 变量 | 说明 |
 | --- | --- |
 | `COURSEWARE_FRAME_INTERVAL` | 抽帧间隔（秒），默认 2.0 |
+| `COURSEWARE_FRAME_TIMEOUT` | ffmpeg 抽帧超时（秒），默认 1200 |
 | `COURSEWARE_SIMILARITY_THRESHOLD` | 相邻帧相似度阈值，超过则跳过，默认 0.85 |
 | `COURSEWARE_MIN_CONSECUTIVE_FRAMES` | 最少连续相同帧数才保留，默认 2 |
 

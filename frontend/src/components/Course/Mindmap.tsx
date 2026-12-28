@@ -4,6 +4,7 @@ import { Transformer } from 'markmap-lib';
 import { Markmap } from 'markmap-view';
 import type { Mindmap } from '@/types';
 import { SeekContext } from '@/components/Course/Player';
+import { SpinnerIcon, RegenerateIcon, ExpandIcon, ChevronDownIcon, CloseIcon } from '@/components/Icons';
 
 interface MindmapProps {
   mindmap: Mindmap;
@@ -129,16 +130,9 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
                 title="重新生成思维导图"
               >
                 {regenerating ? (
-                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                  </svg>
+                  <SpinnerIcon size={14} className="animate-spin" />
                 ) : (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 2v6h-6" />
-                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                    <path d="M3 22v-6h6" />
-                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                  </svg>
+                  <RegenerateIcon size={14} />
                 )}
               </button>
             )}
@@ -147,22 +141,14 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
                 title="扩展显示"
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
-                </svg>
+                <ExpandIcon size={16} />
             </button>
             {!hideCollapse && (
               <button
                 onClick={toggleCollapsed}
                 className="text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
               >
-                <svg
-                  width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                  strokeLinecap="round" strokeLinejoin="round"
-                  className={`transition-transform ${collapsed ? '' : 'rotate-180'}`}
-                >
-                  <path d="M6 9l6 6 6-6" />
-                </svg>
+                <ChevronDownIcon size={16} className={`transition-transform ${collapsed ? '' : 'rotate-180'}`} />
               </button>
             )}
           </div>
@@ -187,9 +173,7 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
                 title="关闭"
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
+                <CloseIcon size={20} />
               </button>
             </div>
             <div className="flex-1 overflow-hidden">

@@ -9,6 +9,7 @@ import { getFriendlyErrorMessage } from '@/utils/errorMessage';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
 import { useHoverSupported } from '@/hooks/useHoverSupported';
 import ApiKeyModal from '@/components/Modal/ApiKeyModal';
+import { SpinnerIcon, CloseIcon, RegenerateIcon, KeyIcon } from '@/components/Icons';
 import { useFitZoom } from '@/hooks/useFitZoom';
 import type { Task } from '@/types';
 
@@ -43,7 +44,7 @@ const LLM_STEP_LABEL: Record<string, string> = {
 
 const COURSEWARE_STEP_LABEL: Record<string, string> = {
   queued: '排队中',
-  frame: '抽帧中',
+  frame: '抽取视频帧',
   phash: '计算特征',
   detect: '检测页面',
   dedup: '去重页面',
@@ -61,6 +62,12 @@ function getStepLabel(status: string, currentStep?: string): string {
     const parts = currentStep.split('|');
     if (parts[0] === 'llm') {
       if (parts[1] === 'running') {
+        if (parts.length >= 4) {
+          return `${STATUS_LABEL[status]} · ${parts[2]}/${parts[3]} 已完成`;
+        }
+        if (parts.length === 3 && parts[2].includes('/')) {
+          return `${STATUS_LABEL[status]} · ${parts[2]} 已完成`;
+        }
         return `${STATUS_LABEL[status]} · 0/3 已完成`;
       }
       if (parts.length >= 4 && parts[2] === 'running' && LLM_STEP_LABEL[parts[1]]) {
@@ -68,6 +75,10 @@ function getStepLabel(status: string, currentStep?: string): string {
       }
       if (parts.length >= 4 && parts[2] === 'done' && LLM_STEP_LABEL[parts[1]]) {
         return `${STATUS_LABEL[status]} · ${parts[3]} 已完成`;
+      }
+      // 异步线程格式: llm|{key}|{done}/{total}
+      if (parts.length >= 3 && LLM_STEP_LABEL[parts[1]]) {
+        return `${STATUS_LABEL[status]} · ${parts[2]} 已完成`;
       }
       if (parts[1] === 'done') {
         return `${STATUS_LABEL[status]} · 3/3 已完成`;
@@ -96,14 +107,19 @@ function parseStepDetail(currentStep?: string): string | null {
   const parts = currentStep.split('|');
   const type = parts[0];
   if (parts.length >= 3 && parts[1] === 'queued') {
-    return `前面还有 ${parts[2]} 个任务`;
+    const pos = parseInt(parts[2], 10);
+    if (pos > 0) return `前面还有 ${pos} 个任务`;
+    return `即将开始`;
   }
   if (type === 'audio' && parts.length >= 2) return `已处理 ${formatTime(parts[1])}`;
   if (type === 'asr' && parts.length >= 2) return `分片 ${parts[1]}`;
 
   if (type === 'courseware') {
-    if (parts[1] === 'queued' && parts.length >= 3) return `前面还有 ${parts[2]} 个任务`;
-    if (parts.length >= 3) return parts[2];
+    if (parts[1] === 'queued' && parts.length >= 3) {
+      const pos = parseInt(parts[2], 10);
+      if (pos > 0) return `前面还有 ${pos} 个任务`;
+      return `即将开始`;
+    }
   }
   return null;
 }
@@ -167,7 +183,7 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
   const cwRunning = cwSub?.status === 'courseware_running';
   const cwDone = cwSub?.status === 'succeeded';
   const isRetry = item.retry_count > 0;
-  const cwVisible = !!cwSub && (!cwDone || !isRetry);
+  const cwVisible = !!cwSub;
   const mainDone = isRetry && (item.status === 'succeeded' || item.progress >= 100);
   const isStepQueued = !!item.current_step && item.current_step.includes('|queued|');
   const isQueued = item.status === 'queued' || isStepQueued;
@@ -223,7 +239,11 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
                 课件提取
                 {cwSub!.status === 'queued' && (() => {
                   const parts = (cwSub!.current_step || '').split('|');
-                  if (parts.length >= 3) return ` · 前面还有 ${parts[2]} 个任务`;
+                  if (parts.length >= 3) {
+                    const pos = parseInt(parts[2], 10);
+                    if (pos > 0) return ` · 前面还有 ${pos} 个任务`;
+                    return ` · 即将开始`;
+                  }
                   return ` · 排队中`;
                 })()}
                 {cwSub!.status !== 'queued' && ` · ${cwStepLabel}`}
@@ -251,13 +271,9 @@ function TaskItem({ item, url, onCancel, cancellingId }: {
           title="取消任务"
         >
           {cancellingId === item.id ? (
-            <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-            </svg>
+            <SpinnerIcon size={14} className="animate-spin" />
           ) : (
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
+            <CloseIcon size={14} />
           )}
         </button>
       </div>
@@ -309,16 +325,9 @@ function FailedTaskItem({ item, url, onRemove, onRetry, retryingId }: {
           title="重试"
         >
           {retryingId === item.id ? (
-            <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-            </svg>
+            <SpinnerIcon size={14} className="animate-spin" />
           ) : (
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 2v6h-6" />
-              <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-              <path d="M3 22v-6h6" />
-              <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-            </svg>
+            <RegenerateIcon size={14} />
           )}
         </button>
         <button
@@ -326,9 +335,7 @@ function FailedTaskItem({ item, url, onRemove, onRetry, retryingId }: {
           className="z-10 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-gray-700/40 text-gray-500 dark:text-gray-400 hover:bg-danger-50 dark:hover:bg-danger-900/30 hover:text-danger-600 dark:hover:text-danger-400 transition-colors"
           title="移除记录"
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
+          <CloseIcon size={14} />
         </button>
       </div>
     </div>
@@ -497,7 +504,11 @@ export default function TaskBadge() {
   }, [activeTasks, task, setTask]);
 
   useEffect(() => {
-    if (task?.status === 'succeeded') {
+    // 课件子进度活跃（running/queued）时不自动清除 task，保持进度显示
+    // 课件已完成/失败时正常启动 dismissTimer，任务从队列移到已完成
+    const cw = task?.sub_progress?.courseware;
+    const cwActive = !!cw && (cw.status === 'courseware_running' || cw.status === 'queued');
+    if (task?.status === 'succeeded' && !cwActive) {
       dismissTimer.current = window.setTimeout(() => setTask(null), 3000);
     }
     return () => {
@@ -509,9 +520,12 @@ export default function TaskBadge() {
 
   const merged = new Map<number, Task>();
   for (const t of activeTasks) merged.set(t.id, t);
-  if (task && ACTIVE_STATUSES.has(task.status)) {
+  const cwSubActive = !!task?.sub_progress?.courseware
+    && (task.sub_progress.courseware.status === 'courseware_running'
+      || task.sub_progress.courseware.status === 'queued');
+  if (task && (ACTIVE_STATUSES.has(task.status) || cwSubActive)) {
     const existing = merged.get(task.id);
-    merged.set(task.id, existing ? { ...task, ...existing, sub_progress: existing.sub_progress ?? task.sub_progress } : task);
+    merged.set(task.id, existing ? { ...existing, ...task, sub_progress: existing.sub_progress ?? task.sub_progress } : task);
   }
   const allActives = Array.from(merged.values()).sort((a, b) => a.id - b.id);
   const failedTasks = completedTasks.filter((t) => t.status === 'failed');
@@ -636,9 +650,7 @@ export default function TaskBadge() {
                 onClick={() => setShowApiKeyModal(true)}
                 className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/30 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-                </svg>
+                <KeyIcon size={14} />
                 自定义API密钥
               </button>
             </div>

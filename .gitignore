@@ -37,6 +37,7 @@ yarn-error.log*
 .env.*.local
 *.pem
 *.key
+.htpasswd
 
 # ===== SQLite 数据库文件 =====
 *.sqlite

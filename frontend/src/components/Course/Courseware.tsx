@@ -4,6 +4,7 @@ import type { CoursewarePage } from '@/types';
 import { formatTime } from '@/utils/time';
 import { Empty } from '@/components/StatusViews';
 import { SeekContext } from '@/components/Course/Player';
+import { SpinnerIcon, RegenerateIcon, ExportIcon, ExpandIcon, CloseIcon } from '@/components/Icons';
 
 
 
@@ -387,16 +388,9 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 title="重新生成课件页"
               >
                 {regenerating ? (
-                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                  </svg>
+                  <SpinnerIcon size={14} className="animate-spin" />
                 ) : (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 2v6h-6" />
-                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                    <path d="M3 22v-6h6" />
-                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                  </svg>
+                  <RegenerateIcon size={14} />
                 )}
               </button>
             )}
@@ -407,11 +401,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
                 title="预览和导出课件"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 3h7v7" />
-                  <path d="M10 14L21 3" />
-                  <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" />
-                </svg>
+                <ExportIcon size={14} />
               </button>
             )}
             <button
@@ -420,9 +410,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
               className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
               title="扩展显示"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
-              </svg>
+              <ExpandIcon size={16} />
             </button>
           </div>
         </div>
@@ -508,9 +496,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                   className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
                   title="关闭"
                 >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
+                  <CloseIcon size={20} />
                 </button>
               </div>
               <div className="courseware-card relative flex-1 min-h-0 flex flex-col @3xl:flex-row overflow-hidden">
@@ -601,9 +587,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
                 title="关闭"
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
+                <CloseIcon size={20} />
               </button>
             </div>
 

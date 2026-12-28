@@ -148,7 +148,7 @@ BJTU-lecture-analy/
 ├── backend/            # FastAPI 后端（pyproject.toml + uv 锁定）
 │   └── app/
 │       ├── api/        # REST 路由 + 依赖注入
-│       ├── core/       # 日志/鉴权/异常/并发/清理
+│       ├── core/       # 日志/鉴权/异常/并发/音频锁/清理
 │       ├── db/         # SQLAlchemy ORM（11 张表）
 │       ├── schemas/    # Pydantic 请求/响应模型
 │       ├── services/   # 业务编排 + SSE 推送 + 导出
@@ -181,7 +181,7 @@ BJTU-lecture-analy/
 | [01-platform-feasibility-analysis](docs/01-platform-feasibility-analysis.md) | 北交大课程平台抓取可行性分析 |
 | [02-architecture](docs/02-architecture.md) | 系统分层整体架构（输入/处理/引擎/输出层）|
 | [03-directory-structure](docs/03-directory-structure.md) | 完整目录树 + 模块职责 |
-| [04-data-model](docs/04-data-model.md) | SQLite 表设计（10 张表）|
+| [04-data-model](docs/04-data-model.md) | SQLite 表设计（11 张表）|
 | [05-data-flow](docs/05-data-flow.md) | 异步解析任务完整数据流（六步流水线）|
 | [06-risk-handling](docs/06-risk-handling.md) | 风险对应的代码层面处理 |
 | [07-env-vars](docs/07-env-vars.md) | 环境变量清单说明 |
@@ -191,6 +191,7 @@ BJTU-lecture-analy/
 | [11-summary-and-detailed-design](docs/11-summary-and-detailed-design.md) | 概要与详细设计文档 |
 | [12-black-box-test-report](docs/12-black-box-test-report.md) | 核心功能黑盒测试报告 |
 | [13-llm-concurrency-optimization](docs/13-llm-concurrency-optimization.md) | LLM 并发优化 |
+| [14-sso-qrcode-capture](docs/14-sso-qrcode-capture.md) | SSO 二维码登录方案 |
 
 ---
 
