@@ -36,17 +36,19 @@ function shouldRefreshToken(token: string): boolean {
 
 async function refreshToken(): Promise<string | null> {
   if (_refreshing) return _refreshing;
-  const currentToken = localStorage.getItem('token');
-  if (!currentToken) return null;
+  const currentRefreshToken = localStorage.getItem('refreshToken');
+  if (!currentRefreshToken) return null;
   _refreshing = (async () => {
     try {
       const res = await axios.post(
         `${API_BASE_URL}/auth/refresh`,
-        {},
-        { headers: { Authorization: `Bearer ${currentToken}` }, timeout: 10000 },
+        { refresh_token: currentRefreshToken },
+        { timeout: 10000 },
       );
       const newToken = res.data.access_token;
+      const newRefreshToken = res.data.refresh_token;
       localStorage.setItem('token', newToken);
+      localStorage.setItem('refreshToken', newRefreshToken);
       return newToken;
     } catch {
       return null;

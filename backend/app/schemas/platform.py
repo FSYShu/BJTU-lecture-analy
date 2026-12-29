@@ -13,6 +13,7 @@ class SsoLoginIn(BaseModel):
 class SsoLoginOut(BaseModel):
     user_id: str
     access_token: str
+    refresh_token: str
     user: UserOut
 
 

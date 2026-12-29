@@ -63,7 +63,7 @@ def find_course_by_key(db: Session, course_key: str) -> Course | None:
     支持的 course_key（按优先级）：
     1. 纯数字：本地课程主键 ``Course.id``（唯一）。
     2. 完整平台标识：``platform_course_id``（即 xkhId，唯一）。
-    3. ``{course_num}-{fz_id}``（课序号，即 platform_course_id 最后两位）
+    3. ``{course_num}-{fz_id}``（课序号，即 xkhId 最后一个字母后的数字部分）
        或 ``{course_num}-{platform_course_id}``（完整标识）。
     4. 旧版 ``{course_num}-{课序号}``：在 course_num 相同的课程中做完整后缀匹配，
        命中多门时抛 ``COURSE_KEY_AMBIGUOUS``。

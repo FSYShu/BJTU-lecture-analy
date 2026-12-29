@@ -16,7 +16,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.core.security import create_access_token
+from app.core.security import create_access_token, create_refresh_token
 from app.db.models import (
     Course,
     CourseAuthorization,
@@ -151,6 +151,19 @@ def _upsert_lecture(db: Session, course_id: int, replay_id: int, **fields) -> Le
     return lecture
 
 
+def _extract_fz_id(xkh_id: str) -> str:
+    """从 xkhId 中提取分班号（fz_id）。
+
+    xkhId 格式如 ``2026-2027-1-2A202033B101``，其中 ``A202033B`` 是课程编号，
+    ``101`` 是分班号。截取最后一个字母后的所有数字位，避免三位课序号（如 101）
+    被截成 01 与另一位分班冲突。
+    """
+    import re
+
+    m = re.search(r"[A-Za-z](\d+)$", xkh_id)
+    return m.group(1) if m else xkh_id[-2:]
+
+
 def _normalize_cookies(raw: list | dict) -> list[dict]:
     """将旧格式 cookie dict 规范化为完整 cookie 对象 list。"""
     if isinstance(raw, list):
@@ -233,10 +246,12 @@ async def sso_login(body: SsoLoginIn, db: Session = Depends(get_db)) -> SsoLogin
     db.commit()
     db.refresh(user)
 
-    token = create_access_token(user.user_id, {"role": user.role})
+    access = create_access_token(user.user_id, {"role": user.role})
+    refresh = create_refresh_token(user.user_id, {"role": user.role})
     return SsoLoginOut(
         user_id=uid,
-        access_token=token,
+        access_token=access,
+        refresh_token=refresh,
         user=UserOut.model_validate(user),
     )
 
@@ -276,7 +291,7 @@ async def sync_courses(
             {
                 "title": c.get("courseName") or c.get("courseId") or str(c["cId"]),
                 "course_num": c.get("courseId"),
-                "fz_id": (c.get("xkhId") or "")[-2:],
+                "fz_id": _extract_fz_id(c.get("xkhId") or ""),
                 "platform_c_id": c.get("cId") or None,
                 "teacher_name": c.get("teacher_name"),
             },
