@@ -8,13 +8,15 @@ import { useNowPlayingStore } from '@/store/nowPlaying';
 interface AuthState {
   user: User | null;
   token: string | null;
+  refreshToken: string | null;
   apiKeyChecked: boolean;
-  setAuth: (user: User, token: string) => void;
+  setAuth: (user: User, token: string, refreshToken: string) => void;
   logout: () => void;
   markApiKeyChecked: () => void;
 }
 
 const storedToken = localStorage.getItem('token');
+const storedRefreshToken = localStorage.getItem('refreshToken');
 const storedUser = (() => {
   try {
     const raw = localStorage.getItem('user');
@@ -32,14 +34,17 @@ if (!storedToken && storedUser) {
 export const useAuthStore = create<AuthState>((set) => ({
   user: (!storedToken && storedUser) ? null : storedUser,
   token: storedToken,
+  refreshToken: storedRefreshToken,
   apiKeyChecked: false,
-  setAuth: (user, token) => {
+  setAuth: (user, token, refreshToken) => {
     localStorage.setItem('token', token);
+    localStorage.setItem('refreshToken', refreshToken);
     localStorage.setItem('user', JSON.stringify(user));
-    set({ user, token, apiKeyChecked: false });
+    set({ user, token, refreshToken, apiKeyChecked: false });
   },
   logout: () => {
     localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
     localStorage.removeItem('user');
     localStorage.removeItem('task-store');
     sessionStorage.removeItem('course-detail-cache');
@@ -54,7 +59,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       parsedCounts: {}, latestReplayDate: {}, allReplays: [],
       loaded: false, loading: false, loadError: false,
     });
-    set({ user: null, token: null, apiKeyChecked: false });
+    set({ user: null, token: null, refreshToken: null, apiKeyChecked: false });
   },
   markApiKeyChecked: () => set({ apiKeyChecked: true }),
 }));

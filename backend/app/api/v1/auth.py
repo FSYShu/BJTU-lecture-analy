@@ -7,7 +7,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_authenticated_user
 from app.core.exceptions import AuthError
-from app.core.security import create_access_token, verify_password
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_refresh_token,
+    verify_password,
+)
 from app.db.models import Admin, User
 from app.db.session import get_db
 from app.schemas.user import UserOut
@@ -22,6 +27,7 @@ class LoginIn(BaseModel):
 
 class LoginOut(BaseModel):
     access_token: str
+    refresh_token: str
     user: UserOut
 
 
@@ -33,9 +39,11 @@ def login(body: LoginIn, db: Session = Depends(get_db)) -> dict:
         raise AuthError("账号或密码错误")
     if not admin.is_active:
         raise AuthError("账号已禁用")
-    token = create_access_token(f"admin:{admin.id}")
+    access = create_access_token(f"admin:{admin.id}")
+    refresh = create_refresh_token(f"admin:{admin.id}")
     return {
-        "access_token": token,
+        "access_token": access,
+        "refresh_token": refresh,
         "user": {"user_id": admin.username, "role": "admin"},
     }
 
@@ -44,17 +52,41 @@ def login(body: LoginIn, db: Session = Depends(get_db)) -> dict:
 def me(user: User | Admin = Depends(get_authenticated_user)) -> User | Admin:
     return user
 
+
+class RefreshIn(BaseModel):
+    refresh_token: str
+
+
 @router.post("/refresh", response_model=LoginOut)
-def refresh_token(user: User | Admin = Depends(get_authenticated_user)) -> dict:
-    """用当前有效 token 换取新 token，延长会话有效期。"""
-    if isinstance(user, Admin):
-        token = create_access_token(f"admin:{user.id}")
+def refresh_token(body: RefreshIn, db: Session = Depends(get_db)) -> dict:
+    """用 refresh token 换取新的 access token + refresh token，延长会话有效期。"""
+    from jose import JWTError
+
+    try:
+        payload = decode_refresh_token(body.refresh_token)
+    except JWTError as exc:
+        raise AuthError("无效或过期的 refresh token") from exc
+
+    sub = payload["sub"]
+    if sub.startswith("admin:"):
+        admin = db.get(Admin, int(sub.removeprefix("admin:")))
+        if not admin or not admin.is_active:
+            raise AuthError("用户不存在或已禁用")
+        access = create_access_token(f"admin:{admin.id}")
+        refresh = create_refresh_token(f"admin:{admin.id}")
         return {
-            "access_token": token,
-            "user": {"user_id": user.username, "role": "admin"},
+            "access_token": access,
+            "refresh_token": refresh,
+            "user": {"user_id": admin.username, "role": "admin"},
         }
-    token = create_access_token(user.user_id)
+
+    user = db.get(User, sub)
+    if not user or not user.is_active:
+        raise AuthError("用户不存在或已禁用")
+    access = create_access_token(user.user_id, {"role": user.role})
+    refresh = create_refresh_token(user.user_id, {"role": user.role})
     return {
-        "access_token": token,
+        "access_token": access,
+        "refresh_token": refresh,
         "user": {"user_id": user.user_id, "role": user.role},
     }

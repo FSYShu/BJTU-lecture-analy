@@ -39,6 +39,11 @@ function isPlatformUnreachable(err: unknown): boolean {
   return code === 'PLATFORM_UNREACHABLE';
 }
 
+function isForbidden(err: unknown): boolean {
+  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+  return code === 'FORBIDDEN';
+}
+
 async function fetchReplaysWithRetry(
   course: Course,
   attempt = 0,
@@ -48,6 +53,10 @@ async function fetchReplaysWithRetry(
   } catch (err) {
     // 平台不可达（熔断中）时不重试，后端会返回 DB 缓存数据
     if (isPlatformUnreachable(err)) {
+      throw err;
+    }
+    // FORBIDDEN 是权限问题，重试不会改变结果，直接抛出
+    if (isForbidden(err)) {
       throw err;
     }
     if (attempt < MAX_RETRY) {
@@ -201,8 +210,16 @@ function _silentRetryFailed(
             allReplays: newAllReplays,
           };
         });
-      } catch {
-        // 仍然失败，保持 replayErrors 标记，下次 load/refresh 时会再次尝试
+      } catch (err) {
+        // FORBIDDEN 是权限问题，重试不会改变结果，清除标记避免无限重试
+        if (isForbidden(err)) {
+          set((s) => {
+            const newReplayErrors = { ...s.replayErrors };
+            delete newReplayErrors[courseId];
+            return { replayErrors: newReplayErrors };
+          });
+        }
+        // 其他错误保持 replayErrors 标记，下次 load/refresh 时会再次尝试
       }
     }, RETRY_DELAY);
   }
