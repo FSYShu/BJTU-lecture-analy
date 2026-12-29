@@ -148,6 +148,19 @@ def run_pipeline(task_id: int) -> None:
         audio_id = lecture.platform_replay_id if lecture else str(task.id)
         reused = _load_existing_results(db, task)
 
+        # 用 ffprobe 获取实际视频时长，修正课程表时长不准确的问题
+        # 必须在课件线程启动前执行，否则课件会用旧的 duration_sec
+        if ctx.video_url:
+            probed = download._probe_duration(ctx.video_url)
+            if probed > 0:
+                ctx.duration_sec = int(probed)
+                if lecture:
+                    lecture.duration_sec = int(probed)
+                logger.info(
+                    "[task={}] ffprobe 视频实际时长：{:.0f}s（覆盖课程表时长）",
+                    task_id, probed,
+                )
+
         # ---------- 启动课件异步提取线程（与音频提取/LLM 并行） ----------
         db.commit()  # 释放连接，确保课件线程能读到已提交的数据
         courseware_thread = _start_courseware_thread(db, task, ctx)
@@ -216,6 +229,22 @@ def run_pipeline(task_id: int) -> None:
                 db.commit()
                 audio_mb = Path(audio_path).stat().st_size / 1024 / 1024
                 logger.info("[task={}] 音频提取完成：{} ({:.1f}MB)", task_id, audio_path, audio_mb)
+
+            # 用 ffprobe 从音频文件获取时长（作为视频 URL ffprobe 失败时的后备）
+            if not ctx.duration_sec or ctx.duration_sec <= 7200:
+                probed = download._probe_duration(audio_path)
+                if probed > 0:
+                    ctx.duration_sec = int(probed)
+                    if task.lecture_id:
+                        lec = db.get(Lecture, task.lecture_id)
+                        if lec:
+                            lec.duration_sec = int(probed)
+                            db.commit()
+                    logger.info(
+                        "[task={}] ffprobe 音频实际时长：{:.0f}s",
+                        task_id, probed,
+                    )
+
             audio_acquire(audio_path)
             _update_status_fresh(task_id, "extracting_audio", 35, "audio")
 
@@ -255,6 +284,21 @@ def run_pipeline(task_id: int) -> None:
             )
             logger.info("[task={}] 转写已落库：{} 句", task_id, len(transcripts))
             transcripts_saved = True
+
+        # 转写为空时跳过 LLM，任务直接完成（前端展示空状态）
+        if not transcripts:
+            logger.warning("[task={}] 转写为空，跳过 LLM 解析", task_id)
+            task_service.update_status(db, task_id, "succeeded", 100, "done|empty_transcript")
+            task.finished_at = datetime.now().replace(microsecond=0)
+            db.commit()
+            # 等待课件异步线程完成
+            if courseware_thread:
+                cw_wait = max(120, settings.courseware_frame_timeout + 300)
+                courseware_thread.join(timeout=cw_wait)
+                if courseware_thread.is_alive():
+                    logger.warning("[task={}] 课件提取超时，终止线程", task_id)
+                    _courseware_cancelled.add(task_id)
+            return
 
         _release_db(db)
         _update_status_fresh(task_id, "llm_running", llm_start_pct, "llm|running|0|3")

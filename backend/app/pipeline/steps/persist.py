@@ -200,7 +200,7 @@ def _save_transcripts(
         if end <= start:
             end = start + 0.5
         if duration and end > duration:
-            logger.warning(
+            logger.info(
                 "[persist] 字幕越界已截断：{:.1f}s → {:.1f}s（时长 {:.0f}s）",
                 end,
                 duration,
@@ -208,7 +208,7 @@ def _save_transcripts(
             )
             end = duration
             if end <= start:
-                logger.warning("[persist] 字幕起点越界，已丢弃：{:.1f}s", start)
+                logger.info("[persist] 字幕起点越界，已丢弃：{:.1f}s", start)
                 continue
 
         row = Transcript(

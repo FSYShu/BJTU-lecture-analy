@@ -12,11 +12,13 @@ import { CloseIcon } from '@/components/Icons';
 interface SsoLoginOut {
   user_id: number;
   access_token: string;
+  refresh_token: string;
   user: User;
 }
 
 interface AdminLoginOut {
   access_token: string;
+  refresh_token: string;
   user: User;
 }
 
@@ -59,13 +61,13 @@ export default function LoginModal({ variant = 'login' }: LoginModalProps) {
           username,
           password,
         });
-        setAuth(data.user, data.access_token);
+        setAuth(data.user, data.access_token, data.refresh_token);
       } else {
         const { data } = await client.post<SsoLoginOut>('/platform/sso-login', {
           username,
           password,
         });
-        setAuth(data.user, data.access_token);
+        setAuth(data.user, data.access_token, data.refresh_token);
       }
       if (variant === 'login') {
         sessionStorage.removeItem('coursesSynced');

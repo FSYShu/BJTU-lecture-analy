@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     secret_key: str
     jwt_algorithm: str
     jwt_access_token_expire_minutes: int
+    jwt_refresh_token_expire_days: int = 3
     cors_origins: str
 
     storage_root: str
