@@ -68,6 +68,9 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
 
   const STORAGE_BASE = import.meta.env.VITE_STORAGE_BASE || '/storage';
 
+const thumbSrc = (p: CoursewarePage) =>
+  `${STORAGE_BASE}/${p.thumbnail_path ?? p.image_path}`;
+
   const currentPageNo = selectedPage ?? activePageNo ?? pages[0]?.page_no;
   const currentIdx = pages.findIndex((p) => p.page_no === currentPageNo);
 
@@ -456,7 +459,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 title={`第 ${p.page_no} 页 · ${formatTime(p.start_sec)}`}
               >
                 <img
-                  src={`${STORAGE_BASE}/${p.image_path}`}
+                  src={thumbSrc(p)}
                   alt={`第 ${p.page_no} 页`}
                   className="w-full aspect-[16/9] @2xl:aspect-auto @2xl:max-h-none @2xl:h-auto object-contain bg-gray-100 dark:bg-gray-900"
                   loading="lazy"
@@ -536,7 +539,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                       title={`第 ${p.page_no} 页 · ${formatTime(p.start_sec)}`}
                     >
                       <img
-                        src={`${STORAGE_BASE}/${p.image_path}`}
+                        src={thumbSrc(p)}
                         alt={`第 ${p.page_no} 页`}
                         className="w-full aspect-[16/9] @3xl:h-auto @3xl:aspect-auto object-contain bg-gray-100 dark:bg-gray-900"
                         loading="lazy"
@@ -610,7 +613,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                       className="absolute top-1.5 left-1.5 z-10 w-4 h-4 accent-primary-600 dark:accent-primary-400 cursor-pointer"
                     />
                     <img
-                      src={`${STORAGE_BASE}/${p.image_path}`}
+                      src={thumbSrc(p)}
                       alt={`第 ${p.page_no} 页`}
                       className="w-full aspect-[16/10] object-contain bg-gray-100 dark:bg-gray-900"
                       loading="lazy"

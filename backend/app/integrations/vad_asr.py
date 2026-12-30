@@ -270,10 +270,10 @@ def _parallel_transcribe(
     for idx, start, end in failed:
         if cancel_check:
             cancel_check()
-        logger.warning("[asr] 片段 {} 重试中...", idx + 1)
+        logger.warning("[asr] 片段 {} 重试中（强制重编码）...", idx + 1)
         try:
             chunk_path = tmpdir / f"chunk_{idx:04d}.opus"
-            _cut_segment(audio_path, chunk_path, start, end, task_id=task_id)
+            _cut_segment(audio_path, chunk_path, start, end, task_id=task_id, force_reencode=True)
             text = siliconflow_asr.transcribe_chunk(
                 chunk_path, api_key=api_key, cancel_check=cancel_check
             )
@@ -295,25 +295,35 @@ def _parallel_transcribe(
 
 
 def _cut_segment(
-    audio_path: Path, chunk_path: Path, start: float, end: float, task_id: int | None = None
+    audio_path: Path, chunk_path: Path, start: float, end: float, task_id: int | None = None,
+    force_reencode: bool = False,
 ) -> None:
     """用 ffmpeg 切分音频片段。优先 -c copy（无损快速），失败则回退重编码。
 
     -c copy 从中间切分 Opus 时可能产生 OGG 容器时间戳损坏（invalid pts），
     导致 ASR API 返回 500。回退到 -c:a libopus 重编码可修正时间戳。
-    """
-    cmd_copy = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", f"{start:.3f}", "-i", str(audio_path),
-        "-t", f"{end - start:.3f}", "-c", "copy",
-        str(chunk_path),
-    ]
-    result = _run_subprocess(cmd_copy, timeout=120, task_id=task_id)
-    if result.returncode == 0:
-        return
 
-    # -c copy 失败：回退到重编码
-    logger.warning("[asr] -c copy 切分失败，回退重编码：{}", result.stderr[-200:])
+    force_reencode=True 时跳过 -c copy，直接重编码（用于 ASR 500 重试）。
+    """
+    if not force_reencode:
+        cmd_copy = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", f"{start:.3f}", "-i", str(audio_path),
+            "-t", f"{end - start:.3f}", "-c", "copy",
+            str(chunk_path),
+        ]
+        result = _run_subprocess(cmd_copy, timeout=120, task_id=task_id)
+        if result.returncode == 0:
+            return
+
+        # -c copy 失败：回退到重编码
+        logger.warning("[asr] -c copy 切分失败，回退重编码：{}", result.stderr[-200:])
+    else:
+        logger.info(
+            "[asr] 重试切分，直接使用重编码：{} {:.1f}s-{:.1f}s",
+            chunk_path.name, start, end,
+        )
+
     cmd_reenc = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-ss", f"{start:.3f}", "-i", str(audio_path),
@@ -435,7 +445,7 @@ def _validate(sentences: list[dict]) -> list[dict]:
         if end <= start:
             end = start + 0.5
         if cleaned and start < cleaned[-1]["end_sec"]:
-            logger.warning(
+            logger.info(
                 "[asr] 时间戳回退（{:.2f}s < {:.2f}s），已顺延", start, cleaned[-1]["end_sec"]
             )
             start = cleaned[-1]["end_sec"]

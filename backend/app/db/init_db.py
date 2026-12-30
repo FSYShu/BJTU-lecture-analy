@@ -25,6 +25,9 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "parse_tasks": {
         "regenerate_target": "VARCHAR(24)",
     },
+    "courseware_pages": {
+        "thumbnail_path": "VARCHAR(512)",
+    },
 }
 
 
