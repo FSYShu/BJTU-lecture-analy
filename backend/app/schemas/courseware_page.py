@@ -7,6 +7,7 @@ class CoursewarePageOut(BaseModel):
     id: int
     page_no: int
     image_path: str
+    thumbnail_path: str | None = None
     start_sec: float
     end_sec: float | None = None
     phash: str | None = None

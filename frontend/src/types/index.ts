@@ -105,6 +105,7 @@ export interface CoursewarePage {
   id: number;
   page_no: number;
   image_path: string;
+  thumbnail_path: string | null;
   start_sec: number;
   end_sec: number | null;
   phash: string | null;

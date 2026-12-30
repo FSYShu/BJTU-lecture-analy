@@ -158,6 +158,7 @@ def save_courseware_pages(
                     lecture_id=lecture_id,
                     page_no=page["page_no"],
                     image_path=page["image_path"],
+                    thumbnail_path=page.get("thumbnail_path"),
                     start_sec=page["start_sec"],
                     end_sec=page.get("end_sec"),
                     phash=page.get("phash"),

@@ -387,7 +387,10 @@ def _save_page_images(
     progress_callback: Callable[[str, int, int, int], None] | None = None,
     cancel_check: Callable[[], None] | None = None,
 ) -> list[dict]:
-    """将每页的代表帧复制到永久存储，返回落库用的页面记录列表。"""
+    """将每页的代表帧保存为 WebP + 缩略图，返回落库用的页面记录列表。"""
+    WEBP_QUALITY = 75
+    THUMBNAIL_WIDTH = 400
+
     saved: list[dict] = []
     total = len(pages)
     for page_no, page in enumerate(pages, start=1):
@@ -401,14 +404,23 @@ def _save_page_images(
         img = Image.open(src)
         width, height = img.size
 
-        dest = out_dir / f"page_{page_no}.png"
-        img.save(dest, format="PNG")
+        # 保存 WebP 原图（q75）
+        dest = out_dir / f"page_{page_no}.webp"
+        img.save(dest, format="WEBP", quality=WEBP_QUALITY)
 
-        rel_path = f"courseware/{replay_id}/page_{page_no}.png"
+        # 生成缩略图（400px 宽）
+        thumb = img.copy()
+        thumb.thumbnail((THUMBNAIL_WIDTH, int(height * THUMBNAIL_WIDTH / width)), Image.LANCZOS)
+        thumb_dest = out_dir / f"page_{page_no}_thumb.webp"
+        thumb.save(thumb_dest, format="WEBP", quality=WEBP_QUALITY)
+
+        rel_path = f"courseware/{replay_id}/page_{page_no}.webp"
+        thumb_rel_path = f"courseware/{replay_id}/page_{page_no}_thumb.webp"
         saved.append(
             {
                 "page_no": page_no,
                 "image_path": rel_path,
+                "thumbnail_path": thumb_rel_path,
                 "start_sec": round(page["start_sec"], 2),
                 "end_sec": round(page["end_sec"], 2) if page["end_sec"] else None,
                 "phash": page["phash"],

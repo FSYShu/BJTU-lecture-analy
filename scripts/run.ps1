@@ -323,7 +323,8 @@ if ($Docker) {
     # Windows 需要 ProactorEventLoop（Playwright async API 依赖），不能直接用 uvicorn --reload
     $pyFile = Join-Path $env:TEMP "bjtu_run_backend.py"
     @"
-import asyncio, sys
+import asyncio, os, sys
+sys.path.insert(0, os.getcwd())
 if sys.platform == 'win32':
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 import uvicorn
