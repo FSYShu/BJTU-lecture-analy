@@ -48,14 +48,14 @@ BJTU-lecture-analy/
 │       ├── db/         # SQLAlchemy ORM（11 张表）
 │       ├── schemas/    # Pydantic 请求/响应模型
 │       ├── services/   # 业务编排 + SSE 推送 + 导出
-│       ├── pipeline/   # 解析流水线（7 步）
+│       ├── pipeline/   # 解析流水线（6 步）
 │       ├── integrations/ # 外部 API 客户端 + VAD + 熔断器
 │       └── workers/    # BackgroundTasks 入口
 ├── frontend/           # React 前端（package-lock.json 锁定）
 │   └── src/
 │       ├── api/        # axios 封装
-│       ├── components/ # Player/Subtitle/Keypoints/Summary/Mindmap/Courseware
-│       ├── pages/      # CourseList/CourseDetail/AdminAuth
+│       ├── components/ # Player/Subtitle/Keypoints/Summary/Mindmap/Courseware/ChatModal
+│       ├── pages/      # Home/Replay/Admin
 │       ├── hooks/      # useTask/useTheme
 │       └── store/      # zustand 全局状态
 ├── scripts/            # run.ps1 / deploy.sh

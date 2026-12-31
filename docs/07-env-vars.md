@@ -23,6 +23,7 @@
 | `SECRET_KEY` | JWT 签名密钥，生产必换强随机 |
 | `JWT_ALGORITHM` | JWT 算法 |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Token 有效期（分钟）|
+| `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Refresh Token 有效期（天），默认 3 |
 | `CORS_ORIGINS` | 跨域白名单，逗号分隔 |
 
 ### 本地存储与清理
