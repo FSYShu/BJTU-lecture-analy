@@ -72,6 +72,8 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
   const [error, setError] = useState('');
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [enableThinking, setEnableThinking] = useState(false);
+  const [enableSearch, setEnableSearch] = useState(true);
 
   // 浮动面板位置和大小
   const isNarrow = bounds.right - bounds.left < 480;
@@ -262,10 +264,41 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
       newH = MIN_HEIGHT;
     }
 
-    const clamped = clampPos(newX, newY, newW, newH);
-    setPos({ x: clamped.x, y: clamped.y });
-    setSize({ w: clamped.w, h: clamped.h });
-  }, [clampPos, size.w, size.h]);
+    // bounds 约束：碰到边界时保持对面边不动
+    if (newY < bounds.top) {
+      if (ds.dir.includes('n')) {
+        newH = ds.startPosY + ds.startH - bounds.top;
+        newY = bounds.top;
+      } else {
+        newY = bounds.top;
+      }
+    }
+    if (newY + newH > bounds.bottom) {
+      if (ds.dir.includes('s')) {
+        newH = bounds.bottom - newY;
+      } else {
+        newY = bounds.bottom - newH;
+      }
+    }
+    if (newX < bounds.left) {
+      if (ds.dir.includes('w')) {
+        newW = ds.startPosX + ds.startW - bounds.left;
+        newX = bounds.left;
+      } else {
+        newX = bounds.left;
+      }
+    }
+    if (newX + newW > bounds.right) {
+      if (ds.dir.includes('e')) {
+        newW = bounds.right - newX;
+      } else {
+        newX = bounds.right - newW;
+      }
+    }
+
+    setPos({ x: newX, y: newY });
+    setSize({ w: newW, h: newH });
+  }, [clampPos, size.w, size.h, bounds, isNarrow]);
 
   const endDrag = useCallback(() => {
     dragState.current.type = null;
@@ -505,8 +538,9 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
         },
       },
       controller.signal,
+      { enableThinking, enableSearch },
     );
-  }, [input, messages, streaming]);
+  }, [input, messages, streaming, enableThinking, enableSearch]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -568,11 +602,11 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
             </button>
             <ChatIcon size={16} className="text-primary-600 dark:text-primary-400" />
             <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-              AI 对话
+              AI 问答
             </h3>
-            <span className="text-xs text-gray-400 dark:text-gray-500">
-              Qwen/Qwen3.5-4B
-            </span>
+            <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
+            <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
+
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -721,6 +755,43 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
 
         {/* 输入区域 */}
         <div className="border-t border-gray-200 dark:border-gray-700 p-2.5">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setEnableThinking((v) => !v)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs transition-colors ${
+                  enableThinking
+                    ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300'
+                    : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 18h6" />
+                  <path d="M10 22h4" />
+                  <path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z" />
+                </svg>
+                思考
+              </button>
+              <button
+                onClick={() => setEnableSearch((v) => !v)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs transition-colors ${
+                  enableSearch
+                    ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300'
+                    : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="2" y1="12" x2="22" y2="12" />
+                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                </svg>
+                联网搜索
+              </button>
+            </div>
+            <span className="text-xs text-gray-400 dark:text-gray-500">
+              Qwen/Qwen3.5-4B
+            </span>
+          </div>
           {pendingImages.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mb-2">
               {pendingImages.map((url, idx) => (

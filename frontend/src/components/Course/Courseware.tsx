@@ -4,7 +4,7 @@ import type { CoursewarePage } from '@/types';
 import { formatTime } from '@/utils/time';
 import { Empty } from '@/components/StatusViews';
 import { SeekContext } from '@/components/Course/Player';
-import { SpinnerIcon, RegenerateIcon, ExportIcon, ExpandIcon, CloseIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, ExportIcon, ExpandIcon, CloseIcon, ImageIcon } from '@/components/Icons';
 
 
 
@@ -347,9 +347,9 @@ const thumbSrc = (p: CoursewarePage) =>
     return (
       <div className="courseware-card border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
         <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
-          <span className="text-sm font-medium">课件</span>
-          <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
-          <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
+          <ImageIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课件</span>
+          <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
+
         </div>
         <div className="relative">
           <div className="p-3 @2xl:mr-40">
@@ -378,9 +378,9 @@ const thumbSrc = (p: CoursewarePage) =>
     <>
       <div className="courseware-card flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 min-h-0 overflow-hidden" style={style}>
         <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700 shrink-0">
-          <span className="text-sm font-medium">课件</span>
-          <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
-          <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
+          <ImageIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课件</span>
+          <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
+
           <div className="flex items-center gap-3 ml-auto">
             {lectureId && (
               <button
@@ -492,7 +492,7 @@ const thumbSrc = (p: CoursewarePage) =>
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">课件页</h3>
-                  <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
+                  <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
                 </div>
                 <button
                   onClick={() => setIsFullscreen(false)}
@@ -583,7 +583,7 @@ const thumbSrc = (p: CoursewarePage) =>
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">预览和导出课件</h3>
-                <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
+                <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
               </div>
               <button
                 onClick={() => setShowExportModal(false)}

@@ -1,7 +1,7 @@
 import { useContext, useMemo, useState } from 'react';
 import type { Keypoint } from '@/types';
 import { formatTime } from '@/utils/time';
-import { SpinnerIcon, RegenerateIcon, ChevronDownIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, ChevronDownIcon, KeypointIcon } from '@/components/Icons';
 
 import { SeekContext } from '@/components/Course/Player';
 
@@ -56,7 +56,7 @@ export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate,
       <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
         {hideCollapse ? (
           <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">重点列表</span>
+            <KeypointIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">重点列表</span>
             {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
           </div>
         ) : (
@@ -64,7 +64,7 @@ export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate,
             onClick={toggleCollapsed}
             className="flex items-center gap-2"
           >
-            <span className="text-sm font-medium">重点列表</span>
+            <KeypointIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">重点列表</span>
             {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
           </button>
         )}

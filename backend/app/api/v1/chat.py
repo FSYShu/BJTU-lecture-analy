@@ -42,6 +42,8 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage]
+    enable_thinking: bool = False
+    enable_search: bool = True
 
 
 @router.post("")
@@ -77,8 +79,11 @@ async def chat(
         "stream": True,
         "temperature": 0.7,
         "max_tokens": 4096,
-        "enable_search": True,
+        "enable_thinking": body.enable_thinking,
+        "enable_search": body.enable_search,
     }
+    if body.enable_thinking and settings.siliconflow_llm_thinking_budget > 0:
+        payload["thinking_budget"] = settings.siliconflow_llm_thinking_budget
 
     async def event_stream() -> AsyncGenerator[str, None]:
         try:

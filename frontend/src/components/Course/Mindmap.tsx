@@ -4,7 +4,7 @@ import { Transformer } from 'markmap-lib';
 import { Markmap } from 'markmap-view';
 import type { Mindmap } from '@/types';
 import { SeekContext } from '@/components/Course/Player';
-import { SpinnerIcon, RegenerateIcon, ExpandIcon, ChevronDownIcon, CloseIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, ExpandIcon, ChevronDownIcon, CloseIcon, MindmapIcon } from '@/components/Icons';
 
 interface MindmapProps {
   mindmap: Mindmap;
@@ -109,7 +109,7 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
         <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
           {hideCollapse ? (
             <div className="flex items-center gap-2">
-              <span className="text-sm font-medium">思维导图</span>
+              <MindmapIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">思维导图</span>
               <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
             </div>
           ) : (
@@ -117,7 +117,7 @@ export default function MindmapView({ mindmap, onSeek, onRegenerate, regeneratin
               onClick={toggleCollapsed}
               className="flex items-center gap-2"
             >
-              <span className="text-sm font-medium">思维导图</span>
+              <MindmapIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">思维导图</span>
               <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
             </button>
           )}

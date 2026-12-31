@@ -20,6 +20,7 @@ export async function streamChat(
   messages: ChatMessage[],
   callbacks: ChatSSECallbacks,
   signal?: AbortSignal,
+  options?: { enableThinking?: boolean; enableSearch?: boolean },
 ): Promise<void> {
   const token = localStorage.getItem('token');
   if (!token) {
@@ -33,7 +34,11 @@ export async function streamChat(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({
+      messages,
+      enable_thinking: options?.enableThinking ?? false,
+      enable_search: options?.enableSearch ?? true,
+    }),
     signal,
   });
 

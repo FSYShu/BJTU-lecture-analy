@@ -27,7 +27,7 @@ import { Skeleton, PlayerSkeleton } from '@/components/Skeleton';
 import ApiKeyModal from '@/components/Modal/ApiKeyModal';
 import ChatModal from '@/components/Modal/ChatModal';
 import ChatFab from '@/components/Modal/ChatFab';
-import { SpinnerIcon, RegenerateIcon, CheckIcon, ChevronDownIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, CheckIcon, ChevronDownIcon, ImageIcon, MindmapIcon, SummaryIcon } from '@/components/Icons';
 import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview, CoursewarePage } from '@/types';
 
 const ACTIVE_STATUSES = new Set(['queued', 'fetching_metadata', 'extracting_audio', 'asr_running', 'llm_running', 'courseware_running', 'persisting']);
@@ -1046,7 +1046,7 @@ export default function Replay() {
                         <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 flex-1 flex flex-col">
                           <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium">课件</span>
+                              <ImageIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课件</span>
                             </div>
                             {parseDone && (
                               <button
@@ -1095,7 +1095,7 @@ export default function Replay() {
                         <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 flex-1 flex flex-col">
                           <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium">思维导图</span>
+                              <MindmapIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">思维导图</span>
                             </div>
                             {parseDone && (
                               <button
@@ -1131,7 +1131,7 @@ export default function Replay() {
                         <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 flex-1 flex flex-col">
                           <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium">课程总结</span>
+                              <SummaryIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课程总结</span>
                             </div>
                             {parseDone && (
                               <button
@@ -1192,9 +1192,9 @@ export default function Replay() {
                   <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
                     <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium">课件</span>
-                        <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
-                        <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
+                        <ImageIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课件</span>
+                        <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
+
                       </div>
                       {parseDone && (
                         <button
@@ -1307,7 +1307,7 @@ export default function Replay() {
                         style={cardCollapsed.mindmap ? undefined : { flexGrow: cardRatios.mindmap, flexBasis: '25rem', minHeight: '10rem' }}
                       >
                         <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
-                          <span className="text-sm font-medium">思维导图</span>
+                          <MindmapIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">思维导图</span>
                           <div className="flex items-center gap-2">
                             {parseDone && (
                               <button
@@ -1361,7 +1361,7 @@ export default function Replay() {
                         style={cardCollapsed.summary ? undefined : { flexGrow: cardRatios.summary, flexBasis: '25rem', minHeight: '10rem' }}
                       >
                         <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
-                          <span className="text-sm font-medium">课程总结</span>
+                          <SummaryIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课程总结</span>
                           <div className="flex items-center gap-2">
                             {parseDone && (
                               <button
