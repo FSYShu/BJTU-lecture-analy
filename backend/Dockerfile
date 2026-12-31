@@ -39,7 +39,6 @@ ENV UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
 # 依赖层（利用 Docker 缓存：仅 pyproject.toml/uv.lock 变化时重建）
 COPY pyproject.toml uv.lock ./
-COPY README.md ./
 RUN uv sync --no-dev
 
 # Playwright 浏览器安装（Chromium）
