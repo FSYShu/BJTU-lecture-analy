@@ -93,7 +93,7 @@ client.interceptors.request.use(async (config) => {
   const token = localStorage.getItem('token');
   if (!token) {
     const url = config.url || '';
-    if (url.includes('/captcha') || url.includes('/sso-login') || url.includes('/login')) {
+    if (url.includes('/captcha') || url.includes('/sso-login') || url.includes('/sso-qrcode') || url.includes('/login')) {
       return config;
     }
     // token 不存在时弹出登录弹窗，避免页面静默卡加载

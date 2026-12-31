@@ -39,5 +39,19 @@ class ReplayOut(BaseModel):
     has_full_result: bool = False
 
 
+class QrCodeInitOut(BaseModel):
+    session_id: str
+    ctid_qr_text: str
+    wework_qr_image: str
+    expires_at: float
+
+
+class QrCodeStatusOut(BaseModel):
+    status: str  # waiting | success | expired
+    access_token: str | None = None
+    refresh_token: str | None = None
+    user: UserOut | None = None
+
+
 class ReplayStreamOut(BaseModel):
     video_url: str

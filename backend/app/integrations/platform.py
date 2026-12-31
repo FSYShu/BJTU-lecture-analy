@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
+import secrets
 import time
 
 import httpx2 as httpx
@@ -250,7 +252,7 @@ async def sso_login(username: str, password: str) -> list[dict]:
 
             try:
                 await page.wait_for_function(
-                    "() => window.location.hostname === 'mis.bjtu.edu.cn'",
+                    f"() => window.location.href.startsWith('{settings.platform_sso_login_url}')",
                     timeout=15000,
                 )
                 logger.info("[platform] SSO 登录成功，当前 URL: {}", page.url)
@@ -308,7 +310,9 @@ def _is_login_page(url: str) -> bool:
     return settings.platform_sso_login_url in url
 
 
-async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[dict], int | None]:
+async def sync_courses_from_ve(
+    cookies: list[dict], ve_user_id: int | None = None
+) -> tuple[list[dict], list[dict], int | None]:
     """用已存的 cookies 重新打开浏览器，导航到 VE 课程平台并提取课程列表。
 
     登录后异步调用：设置 cookies（保留原始 domain）到浏览器 context，
@@ -375,7 +379,14 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                     )
 
                 # VE session 过期检测：页面被重定向到 Timeout.jsp
+                # 首次跳转到 Timeout.jsp 时不报 warning 不弹窗，重试两次后才报
                 if "Timeout.jsp" in page.url:
+                    if _attempt < _MAX_NAV_RETRIES:
+                        logger.info(
+                            "[platform] 跳转到 Timeout.jsp（第 {} 次），重试",
+                            _attempt + 1,
+                        )
+                        continue
                     raise AppError(
                         code="COOKIES_EXPIRED",
                         message="平台登录已过期，请重新登录",
@@ -507,28 +518,30 @@ async def sync_courses_from_ve(cookies: list[dict]) -> tuple[list[dict], list[di
                     first_replay["video_url"] = stream_map.get("teaStreamHlsUrl") or stream_map.get(
                         "stuStreamHlsUrl"
                     )
-
-                    async def _refetch(r: dict):
-                        try:
-                            async with sem:
-                                sm = await get_stream_map(cookie_dict, r["id"], ve_user_id)
-                            r["video_url"] = sm.get("teaStreamHlsUrl") or sm.get("stuStreamHlsUrl")
-                        except Exception as e:
-                            logger.warning(
-                                "[platform] 重新获取视频流失败: courseSchedId={}, error={}",
-                                r.get("id"),
-                                e,
-                            )
-
-                    refetch_tasks = []
-                    for course in courses:
-                        for r in course.get("replays", []):
-                            if r.get("video_url") is None and r is not first_replay:
-                                refetch_tasks.append(_refetch(r))
-                    if refetch_tasks:
-                        await asyncio.gather(*refetch_tasks, return_exceptions=True)
             except Exception as e:
                 logger.warning("[platform] 通过浏览器方式提取 ve_user_id 失败: {}", e)
+
+            # ve_user_id 已提取，用它在其他课程上重新获取视频流
+            if ve_user_id:
+                async def _refetch(r: dict):
+                    try:
+                        async with sem:
+                            sm = await get_stream_map(cookie_dict, r["id"], ve_user_id)
+                        r["video_url"] = sm.get("teaStreamHlsUrl") or sm.get("stuStreamHlsUrl")
+                    except Exception as e:
+                        logger.warning(
+                            "[platform] 重新获取视频流失败: courseSchedId={}, error={}",
+                            r.get("id"),
+                            e,
+                        )
+
+                refetch_tasks = []
+                for course in courses:
+                    for r in course.get("replays", []):
+                        if r.get("video_url") is None and r is not first_replay:
+                            refetch_tasks.append(_refetch(r))
+                if refetch_tasks:
+                    await asyncio.gather(*refetch_tasks, return_exceptions=True)
 
     return courses, updated_cookies, ve_user_id
 
@@ -1224,3 +1237,923 @@ async def get_subtitle_vtt(cookies: dict, rp_id: str) -> str:
         )
         resp.raise_for_status()
         return resp.text
+
+# ---------------------------------------------------------------------------
+# SSO 扫码登录（docs/01 附3）
+# ---------------------------------------------------------------------------
+
+_QRCODE_SESSIONS: dict[str, _QrCodeSession] = {}
+_QRCODE_TTL = 300  # 5 分钟
+_QRCODE_MAX_CONCURRENT = 5
+
+
+@dataclasses.dataclass
+class _QrCodeSession:
+    session_id: str
+    playwright: object  # Playwright 实例（需在 cleanup 时 stop）
+    browser: object  # Playwright Browser
+    context: object  # Playwright BrowserContext
+    page: object  # Playwright Page（CTID tab）
+    wework_page: object  # Playwright Page（企业微信 tab，可为 None）
+    flow_id: str
+    ctid_qr_text: str
+    wework_qr_image: str  # base64 data URL
+    created_at: float
+
+
+async def sso_qrcode_init() -> dict:
+    """初始化 SSO 扫码登录会话。
+
+    用 Playwright 打开 SSO 登录页（未登录上下文），提取 flowId，
+    生成 CTID 二维码文本 + 企业微信二维码截图，保持 page 会话存活等待扫码。
+    返回 { session_id, ctid_qr_text, wework_qr_image, expires_at }。
+    """
+    from app.core.exceptions import AppError
+
+    # 先清理过期会话，释放资源
+    await qrcode_cleanup_expired()
+
+    # 如果仍然达到并发上限，清理最旧的会话腾出空间
+    if len(_QRCODE_SESSIONS) >= _QRCODE_MAX_CONCURRENT:
+        oldest_sid = min(
+            _QRCODE_SESSIONS, key=lambda sid: _QRCODE_SESSIONS[sid].created_at
+        )
+        logger.info("[platform] 并发上限，清理最旧扫码会话: {}", oldest_sid)
+        await _qrcode_cleanup(oldest_sid)
+
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "未安装 Playwright，请执行 uv add playwright && uv run playwright install chromium"
+        ) from exc
+
+    import base64
+
+    # 不使用 async with，因为需要保持 browser/page 存活等待扫码
+    # 生命周期由 _qrcode_cleanup 管理
+    p = await async_playwright().start()
+    browser = await p.chromium.launch(
+        headless=True,
+        args=["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
+    )
+    context = await browser.new_context()  # 干净上下文，确保未登录
+    page = await context.new_page()
+
+    try:
+        logger.info("[platform] 扫码登录：访问 SSO 登录页")
+        await page.goto(
+            settings.platform_sso_login_url,
+            wait_until="domcontentloaded",
+            timeout=30000,
+        )
+
+        # 等待内层 iframe 加载
+        inner = page.frame_locator("iframe#loginIframe").frame_locator(
+            "iframe#iframeObj"
+        )
+
+        # 等待 CTID 二维码 canvas 渲染
+        try:
+            await inner.locator("#ctid_qrcode canvas").wait_for(
+                state="visible", timeout=15000
+            )
+        except Exception:
+            # canvas 可能未渲染，尝试等待 #ctid_qrcode 容器
+            await inner.locator("#ctid_qrcode").wait_for(
+                state="attached", timeout=15000
+            )
+
+        # 提取 flowId（从主页面隐藏表单）
+        flow_id = await page.evaluate(
+            """() => {
+                const input = document.querySelector('#loginForm input[name="flowId"]');
+                return input ? input.value : null;
+            }"""
+        )
+        if not flow_id:
+            raise AppError(
+                code="QRCODE_INIT_FAILED",
+                message="无法获取 flowId，扫码登录初始化失败",
+                status_code=502,
+            )
+
+        # 方式 A：通过 page.evaluate 调接口拿 CTID 二维码文本
+        ctid_qr_text = await page.evaluate(
+            """async (flowId) => {
+                const resp = await fetch(
+                    `https://sso.bjtu.edu.cn/sso/ctid/qrcode/generate?flowId=${flowId}`,
+                    { method: 'POST' }
+                );
+                let payload = await resp.json();
+                if (typeof payload.data === 'string') {
+                    payload = JSON.parse(payload.data);
+                }
+                return payload.bizPackage?.data?.qrCode || null;
+            }""",
+            flow_id,
+        )
+        if not ctid_qr_text:
+            # 方式 B：从 canvas 导出
+            ctid_canvas_data = await inner.locator(
+                "#ctid_qrcode canvas"
+            ).evaluate("el => el.toDataURL('image/png')")
+            ctid_qr_text = ""  # 标记为图片模式
+            logger.warning("[platform] CTID 接口未返回 qrCode，使用 canvas 截图")
+        else:
+            ctid_canvas_data = None
+
+        # 用独立页面获取企业微信二维码截图，不在主页面切换 tab
+        # 切换 tab 会导致 CTID 扫码会话失效，status 永远停留在 0
+        wework_qr_image = ""
+        try:
+            wework_page = await context.new_page()
+            await wework_page.goto(
+                settings.platform_sso_login_url,
+                wait_until="domcontentloaded",
+                timeout=30000,
+            )
+            wework_inner = wework_page.frame_locator(
+                "iframe#loginIframe"
+            ).frame_locator("iframe#iframeObj")
+            await wework_inner.locator(
+                '.select-login-btn[title="企业微信登录"]'
+            ).click()
+            await wework_inner.locator("#qrcode iframe").wait_for(
+                state="attached", timeout=15000
+            )
+            await asyncio.sleep(2)
+            wework_screenshot = await wework_inner.locator("#qrcode").screenshot()
+            wework_qr_image = (
+                f"data:image/png;base64,"
+                f"{base64.b64encode(wework_screenshot).decode()}"
+            )
+            # 不关闭 wework_page，保持存活以检测企业微信扫码状态
+        except Exception:
+            logger.warning("[platform] 企业微信二维码截图失败", exc_info=True)
+            try:
+                await wework_page.close()
+            except Exception:
+                pass
+            wework_page = None
+
+        # CTID canvas 截图（作为备用）
+        if ctid_canvas_data:
+            ctid_qr_text = ctid_canvas_data  # 直接用 data URL
+
+        session_id = secrets.token_hex(16)
+        session = _QrCodeSession(
+            session_id=session_id,
+            playwright=p,
+            browser=browser,
+            context=context,
+            page=page,
+            wework_page=wework_page,
+            flow_id=flow_id,
+            ctid_qr_text=ctid_qr_text,
+            wework_qr_image=wework_qr_image,
+            created_at=time.time(),
+        )
+
+        _QRCODE_SESSIONS[session_id] = session
+
+        logger.info("[platform] 扫码登录会话已创建: {}", session_id)
+        return {
+            "session_id": session_id,
+            "ctid_qr_text": ctid_qr_text,
+            "wework_qr_image": wework_qr_image,
+            "expires_at": session.created_at + _QRCODE_TTL,
+        }
+
+    except Exception:
+        # 初始化失败时关闭所有资源
+        if 'wework_page' in dir() and wework_page is not None:
+            try:
+                await wework_page.close()
+            except Exception:
+                pass
+        try:
+            await page.close()
+        except Exception:
+            pass
+        try:
+            await context.close()
+        except Exception:
+            pass
+        try:
+            await browser.close()
+        except Exception:
+            pass
+        try:
+            await p.stop()
+        except Exception:
+            pass
+        raise
+
+
+async def sso_qrcode_poll(session_id: str) -> dict:
+    """轮询扫码状态。
+
+    通过 page.evaluate 调用 SSO 状态接口检查扫码结果。
+    成功时从 context 导出 cookies 并返回，超时返回 expired。
+    """
+    session = _QRCODE_SESSIONS.get(session_id)
+    if session is None:
+        return {"status": "expired"}
+
+    # 检查超时
+    if time.time() - session.created_at > _QRCODE_TTL:
+        await _qrcode_cleanup(session_id)
+        return {"status": "expired"}
+
+    page = session.page
+    flow_id = session.flow_id
+    wework_page = session.wework_page
+
+    try:
+        # 先检查企业微信页面是否已经跳转到 mis（企业微信扫码成功后页面自动跳转）
+        # 企业微信扫码的状态不通过 CTID 状态接口检测，而是通过页面 URL 跳转检测
+        if wework_page is not None:
+            wework_url = wework_page.url
+            if wework_url.startswith(settings.platform_sso_login_url):
+                logger.info(
+                    "[platform] 企业微信页面已跳转到 mis，扫码成功: {}",
+                    wework_url,
+                )
+                # CTID 页面已不需要，关闭释放资源
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+                # 用企业微信页面导航到 VE 平台提取学号
+                try:
+                    await wework_page.goto(
+                        "https://mis.bjtu.edu.cn/module/module/28/",
+                        wait_until="domcontentloaded",
+                        timeout=30000,
+                    )
+                    logger.info(
+                        "[platform] 导航到 VE 平台入口后 URL: {}",
+                        wework_page.url,
+                    )
+                except Exception:
+                    logger.warning(
+                        "[platform] 企业微信：导航到 VE 平台入口失败"
+                    )
+                try:
+                    await wework_page.wait_for_load_state(
+                        "networkidle", timeout=15000
+                    )
+                except Exception:
+                    pass
+                logger.info(
+                    "[platform] VE 平台页面 URL: {}", wework_page.url
+                )
+                uid = await _extract_uid_from_page(wework_page)
+                logger.info(
+                    "[platform] 企业微信学号提取结果: uid={}", uid
+                )
+                if not uid:
+                    await _dump_page_diagnostics(
+                        wework_page, "企业微信-VE平台提取学号"
+                    )
+                cookies = await session.context.cookies()
+                bjtu_cookies = [
+                    {"name": c["name"], "value": c["value"],
+                     "domain": c.get("domain", ""),
+                     "path": c.get("path", "/")}
+                    for c in cookies
+                    if ".bjtu.edu.cn" in c.get("domain", "")
+                ]
+                await _qrcode_cleanup(session_id)
+                logger.info(
+                    "[platform] 企业微信扫码登录成功: {}", session_id
+                )
+                return {
+                    "status": "success",
+                    "cookies": bjtu_cookies,
+                    "uid": uid,
+                }
+
+        # 检查 CTID 主页面是否已经跳转到 mis（CTID 扫码成功后页面自动跳转）
+        # 如果已跳转，SSO 状态接口会因跨域 fetch 失败，所以直接进入成功路径
+        # 注意：SSO 授权页 URL 的 redirect_uri 参数中也包含 mis.bjtu.edu.cn，
+        # 必须检查 URL 开头（host），而不是整个 URL 字符串
+        current_url = page.url
+        if current_url.startswith(settings.platform_sso_login_url):
+            logger.info(
+                "[platform] 页面已跳转到 mis，扫码成功: {}", current_url
+            )
+            # 企业微信页面已不需要，关闭释放资源
+            if wework_page is not None:
+                try:
+                    await wework_page.close()
+                except Exception:
+                    pass
+            # 直接进入 VE 平台提取学号流程
+            try:
+                await page.goto(
+                    "https://mis.bjtu.edu.cn/module/module/28/",
+                    wait_until="domcontentloaded",
+                    timeout=30000,
+                )
+                logger.info(
+                    "[platform] 导航到 VE 平台入口后 URL: {}", page.url
+                )
+            except Exception:
+                logger.warning(
+                    "[platform] 导航到 VE 平台入口失败，当前 URL: {}",
+                    page.url,
+                )
+            try:
+                await page.wait_for_load_state("networkidle", timeout=15000)
+            except Exception:
+                pass
+            logger.info("[platform] VE 平台页面 URL: {}", page.url)
+            uid = await _extract_uid_from_page(page)
+            logger.info("[platform] 学号提取结果: uid={}", uid)
+            if not uid:
+                await _dump_page_diagnostics(page, "页面跳转-VE平台提取学号")
+            cookies = await session.context.cookies()
+            bjtu_cookies = [
+                {"name": c["name"], "value": c["value"], "domain": c.get("domain", ""),
+                 "path": c.get("path", "/")}
+                for c in cookies
+                if ".bjtu.edu.cn" in c.get("domain", "")
+            ]
+            await _qrcode_cleanup(session_id)
+            logger.info("[platform] 扫码登录成功（页面跳转检测）: {}", session_id)
+            return {"status": "success", "cookies": bjtu_cookies, "uid": uid}
+
+        # 轮询 CTID 状态接口
+        status_data = await page.evaluate(
+            """async (flowId) => {
+                try {
+                    const resp = await fetch(
+                        `https://sso.bjtu.edu.cn/sso/uentrance/status?flowId=${flowId}`
+                    );
+                    return await resp.json();
+                } catch (e) {
+                    return { error: e.message };
+                }
+            }""",
+            flow_id,
+        )
+
+        # 状态字段在嵌套的 data 对象中：status_data.data.status
+        status = None
+        if isinstance(status_data, dict):
+            data_obj = status_data.get("data")
+            if isinstance(data_obj, dict):
+                status = data_obj.get("status")
+            # 兼容顶层 status 字段
+            if status is None:
+                status = status_data.get("status")
+        success_values = {2, 200, "2", "200", "success", "confirmed", "authorized", "completed"}
+
+
+        if status in success_values:
+            # 扫码成功，导航到 VE 课程平台提取学号
+            logger.info(
+                "[platform] 扫码状态接口返回成功，status_data={}", status_data
+            )
+            # 企业微信页面已不需要，关闭释放资源
+            if wework_page is not None:
+                try:
+                    await wework_page.close()
+                except Exception:
+                    pass
+
+            # 先等待 SSO 认证完成（cookies 已设置），不需要等页面自动跳转
+            # 直接导航到 VE 平台入口，SSO 会自动完成授权跳转
+            try:
+                await page.goto(
+                    "https://mis.bjtu.edu.cn/module/module/28/",
+                    wait_until="domcontentloaded",
+                    timeout=30000,
+                )
+                logger.info(
+                    "[platform] 导航到 VE 平台入口后 URL: {}", page.url
+                )
+            except Exception:
+                logger.warning(
+                    "[platform] 导航到 VE 平台入口失败，当前 URL: {}",
+                    page.url,
+                )
+
+            # 等待页面加载完成（VE 平台可能需要 SSO 跳转）
+            try:
+                await page.wait_for_load_state("networkidle", timeout=15000)
+            except Exception:
+                pass
+
+            logger.info("[platform] VE 平台页面 URL: {}", page.url)
+
+            # 从 VE 平台页面提取学号
+            uid = await _extract_uid_from_page(page, status_data)
+            logger.info("[platform] 学号提取结果: uid={}", uid)
+            if not uid:
+                await _dump_page_diagnostics(page, "VE平台提取学号")
+
+            # 导出 cookies
+            cookies = await session.context.cookies()
+            bjtu_cookies = [
+                {"name": c["name"], "value": c["value"], "domain": c.get("domain", ""),
+                 "path": c.get("path", "/")}
+                for c in cookies
+                if ".bjtu.edu.cn" in c.get("domain", "")
+            ]
+
+            await _qrcode_cleanup(session_id)
+            logger.info("[platform] 扫码登录成功: {}", session_id)
+            return {"status": "success", "cookies": bjtu_cookies, "uid": uid}
+
+        # 检查页面 URL 是否已跳转（企业微信扫码回调后 SSO 会重定向）
+        # 会话创建后至少 10 秒才检查 URL 跳转，避免初始化期间的页面导航误判
+        # 检测到跳转到 mis 后，导航到 VE 平台提取学号
+        if time.time() - session.created_at > 10:
+            current_url = page.url
+            if (
+                "sso.bjtu.edu.cn/sso/login" not in current_url
+                and current_url.startswith(settings.platform_sso_login_url)
+            ):
+                # 企业微信页面已不需要，关闭释放资源
+                if wework_page is not None:
+                    try:
+                        await wework_page.close()
+                    except Exception:
+                        pass
+                # 导航到 VE 平台入口提取学号
+                try:
+                    await page.goto(
+                        "https://mis.bjtu.edu.cn/module/module/28/",
+                        wait_until="domcontentloaded",
+                        timeout=30000,
+                    )
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=15000)
+                    except Exception:
+                        pass
+                except Exception:
+                    logger.warning(
+                        "[platform] URL跳转路径：导航到 VE 平台失败"
+                    )
+                uid = await _extract_uid_from_page(page)
+                if not uid:
+                    await _dump_page_diagnostics(page, "URL跳转-VE平台提取学号")
+                cookies = await session.context.cookies()
+                bjtu_cookies = [
+                    {"name": c["name"], "value": c["value"], "domain": c.get("domain", ""),
+                     "path": c.get("path", "/")}
+                    for c in cookies
+                    if ".bjtu.edu.cn" in c.get("domain", "")
+                ]
+                await _qrcode_cleanup(session_id)
+                logger.info("[platform] 扫码登录成功（URL 跳转检测）: {}", session_id)
+                return {"status": "success", "cookies": bjtu_cookies, "uid": uid}
+
+        return {"status": "waiting"}
+
+    except Exception as exc:
+        logger.warning("[platform] 扫码状态轮询异常: {}", type(exc).__name__)
+        return {"status": "waiting"}
+
+
+async def sso_qrcode_refresh(session_id: str) -> dict:
+    """刷新过期的二维码。
+
+    CTID 二维码通过 API 重新生成（不需要切换 tab）。
+    企业微信二维码通过 wework_page 重新截图（不在主页面切换 tab，避免破坏 CTID 会话）。
+    """
+    import base64
+
+    session = _QRCODE_SESSIONS.get(session_id)
+    if session is None:
+        return {"status": "expired"}
+
+    page = session.page
+    flow_id = session.flow_id
+    wework_page = session.wework_page
+
+    try:
+        inner = page.frame_locator("iframe#loginIframe").frame_locator(
+            "iframe#iframeObj"
+        )
+
+        # 重新生成 CTID 二维码（通过 API，不需要切换 tab）
+        ctid_qr_text = await page.evaluate(
+            """async (flowId) => {
+                const resp = await fetch(
+                    `https://sso.bjtu.edu.cn/sso/ctid/qrcode/generate?flowId=${flowId}`,
+                    { method: 'POST' }
+                );
+                let payload = await resp.json();
+                if (typeof payload.data === 'string') {
+                    payload = JSON.parse(payload.data);
+                }
+                return payload.bizPackage?.data?.qrCode || null;
+            }""",
+            flow_id,
+        )
+
+        if not ctid_qr_text:
+            # 用 canvas 截图作为备用
+            try:
+                ctid_qr_text = await inner.locator(
+                    "#ctid_qrcode canvas"
+                ).evaluate("el => el.toDataURL('image/png')")
+            except Exception:
+                ctid_qr_text = ""
+
+        # 重新截图企业微信二维码（用 wework_page，不在主页面切换 tab）
+        wework_qr_image = session.wework_qr_image  # 默认保留旧图
+        if wework_page is not None:
+            try:
+                wework_inner = wework_page.frame_locator(
+                    "iframe#loginIframe"
+                ).frame_locator("iframe#iframeObj")
+                await wework_inner.locator("#qrcode iframe").wait_for(
+                    state="attached", timeout=15000
+                )
+                await asyncio.sleep(2)
+                wework_screenshot = await wework_inner.locator("#qrcode").screenshot()
+                wework_qr_image = (
+                    f"data:image/png;base64,"
+                    f"{base64.b64encode(wework_screenshot).decode()}"
+                )
+            except Exception:
+                logger.warning("[platform] 刷新企业微信二维码截图失败", exc_info=True)
+
+        # 更新会话数据
+        session.ctid_qr_text = ctid_qr_text
+        session.wework_qr_image = wework_qr_image
+        session.created_at = time.time()  # 重置过期计时
+
+        logger.info("[platform] 扫码二维码已刷新: {}", session_id)
+        return {
+            "session_id": session_id,
+            "ctid_qr_text": ctid_qr_text,
+            "wework_qr_image": wework_qr_image,
+            "expires_at": session.created_at + _QRCODE_TTL,
+        }
+
+    except Exception as exc:
+        logger.warning("[platform] 二维码刷新失败: {}", type(exc).__name__)
+        await _qrcode_cleanup(session_id)
+        return {"status": "expired"}
+
+
+async def _dump_page_diagnostics(page, label: str = "") -> None:
+    """学号提取失败时转储页面诊断信息，帮助定位用户标识存储位置。"""
+    try:
+        url = page.url
+        logger.warning("[platform] === 页面诊断开始 {} ===", label)
+        logger.warning("[platform] 页面 URL: {}", url)
+
+        # 转储所有 cookies
+        try:
+            cookies = await page.context.cookies()
+            for c in cookies:
+                logger.warning(
+                    "[platform] cookie: {}={} (domain={})",
+                    c.get("name"), c.get("value")[:50], c.get("domain"),
+                )
+        except Exception:
+            logger.warning("[platform] cookie 转储失败")
+
+        # 转储页面文本（前 2000 字符）
+        try:
+            body_text = await page.evaluate("() => document.body?.innerText?.slice(0, 2000) || ''")
+            logger.warning("[platform] 页面文本（前2000字符）:\n{}", body_text)
+        except Exception:
+            logger.warning("[platform] 页面文本转储失败")
+
+        # 转储 localStorage
+        try:
+            ls_data = await page.evaluate(
+                """() => {
+                    const items = [];
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const key = localStorage.key(i);
+                        const value = localStorage.getItem(key);
+                        items.push(key + '=' + (value || '').slice(0, 200));
+                    }
+                    return items.join('\\n');
+                }"""
+            )
+            logger.warning("[platform] localStorage:\n{}", ls_data)
+        except Exception:
+            logger.warning("[platform] localStorage 转储失败")
+
+        # 转储 sessionStorage
+        try:
+            ss_data = await page.evaluate(
+                """() => {
+                    const items = [];
+                    for (let i = 0; i < sessionStorage.length; i++) {
+                        const key = sessionStorage.key(i);
+                        const value = sessionStorage.getItem(key);
+                        items.push(key + '=' + (value || '').slice(0, 200));
+                    }
+                    return items.join('\\n');
+                }"""
+            )
+            logger.warning("[platform] sessionStorage:\n{}", ss_data)
+        except Exception:
+            logger.warning("[platform] sessionStorage 转储失败")
+
+        # 转储页面 HTML 结构（前 3000 字符，帮助识别 DOM 结构）
+        try:
+            html = await page.evaluate("() => document.documentElement.outerHTML?.slice(0, 3000) || ''")
+            logger.warning("[platform] 页面 HTML（前3000字符）:\n{}", html)
+        except Exception:
+            logger.warning("[platform] HTML 转储失败")
+
+        # 转储 JS 全局变量中的可能包含用户信息的对象
+        try:
+            global_vars = await page.evaluate(
+                """() => {
+                    const result = {};
+                    const keys = ['userInfo', 'currentUser', 'user', '__USER__',
+                                  '__INITIAL_STATE__', 'g_user', 'g_userInfo',
+                                  'pageConfig', 'systemConfig', 'config',
+                                  'ssoConfig', 'loginUser'];
+                    for (const key of keys) {
+                        try {
+                            const val = window[key];
+                            if (val !== undefined && val !== null) {
+                                result[key] = JSON.stringify(val).slice(0, 500);
+                            }
+                        } catch (e) {}
+                    }
+                    return JSON.stringify(result, null, 2);
+                }"""
+            )
+            logger.warning("[platform] JS 全局变量:\n{}", global_vars)
+        except Exception:
+            logger.warning("[platform] JS 全局变量转储失败")
+
+        logger.warning("[platform] === 页面诊断结束 {} ===", label)
+    except Exception:
+        logger.warning("[platform] 页面诊断整体失败", exc_info=True)
+
+
+async def _extract_uid_from_page(
+    page, status_data: dict | None = None
+) -> str | None:
+    """从页面中提取学号/教工号。
+
+    优先使用文档验证过的两种精确方式：
+    1. uc 用户中心接口 data.schoolid（最可靠）
+    2. VE 课程平台 #userId 隐藏域 / window.cpersonid 全局变量
+    然后回退到启发式提取（SSO 状态、DOM、localStorage、cookies 等）。
+    """
+    # 方式0a：uc 用户中心接口（文档附4.3 方式一，最可靠）
+    try:
+        resp = await page.context.request.get(
+            "https://uc.bjtu.edu.cn/api/uc/userinfo"
+        )
+        if resp.ok:
+            body = resp.json()
+            schoolid = body.get("data", {}).get("schoolid")
+            if schoolid and isinstance(schoolid, str) and schoolid.isdigit():
+                logger.info("[platform] 从 uc userinfo 接口提取到 uid={}", schoolid)
+                return schoolid
+    except Exception:
+        logger.debug("[platform] uc userinfo 接口请求失败", exc_info=True)
+
+    # 方式0b：VE 课程平台 #userId 隐藏域 / window.cpersonid（文档附4.4 方式二）
+    try:
+        uid = await page.evaluate(
+            """() => {
+                // 隐藏域 #userId
+                const el = document.querySelector('#userId');
+                if (el) {
+                    const val = el.getAttribute('value') || el.value;
+                    if (val && /^\\d{6,12}$/.test(val)) return val;
+                }
+                // JS 全局变量 window.cpersonid
+                if (typeof window.cpersonid === 'string' && /^\\d{6,12}$/.test(window.cpersonid)) {
+                    return window.cpersonid;
+                }
+                return null;
+            }"""
+        )
+        if uid:
+            logger.info("[platform] 从 VE 平台 #userId/cpersonid 提取到 uid={}", uid)
+            return uid
+    except Exception:
+        logger.debug("[platform] VE 平台 #userId/cpersonid 提取失败", exc_info=True)
+
+    # 方式1：从 SSO 状态接口响应中提取
+    if status_data and isinstance(status_data, dict):
+        for key in (
+            "uid", "userId", "user_id", "username", "loginName",
+            "account", "principal", "subject", "user", "login",
+            "personId", "person_id", "studentId", "student_id",
+            "empNo", "emp_no", "staffId", "staff_id",
+        ):
+            val = status_data.get(key)
+            if val and isinstance(val, str) and val.isdigit() and 6 <= len(val) <= 12:
+                logger.info("[platform] 从 status_data[{}] 提取到 uid={}", key, val)
+                return val
+        # status_data 可能嵌套在 data 字段中
+        inner = status_data.get("data")
+        if isinstance(inner, dict):
+            for key in (
+                "uid", "userId", "user_id", "username", "loginName",
+                "account", "principal", "subject", "user", "login",
+                "personId", "person_id", "studentId", "student_id",
+                "empNo", "emp_no", "staffId", "staff_id",
+            ):
+                val = inner.get(key)
+                if val and isinstance(val, str) and val.isdigit() and 6 <= len(val) <= 12:
+                    logger.info("[platform] 从 status_data.data[{}] 提取到 uid={}", key, val)
+                    return val
+
+    # 方式2：从页面 DOM / JS 全局变量 / localStorage 中提取
+    try:
+        uid = await page.evaluate(
+            """() => {
+                // 2a. 从特定 DOM 元素提取
+                const selectors = [
+                    '[data-uid]', '[data-userid]', '[data-user-id]',
+                    '.user-name', '.username', '#username',
+                    '.user-info', '.userinfo', '#userinfo',
+                    '.welcome', '.user-welcome',
+                    '.login-name', '.loginname',
+                    '#loginName', '#userId', '#uid',
+                    '.student-id', '.studentid',
+                    '.person-id', '.personid',
+                ];
+                for (const sel of selectors) {
+                    const el = document.querySelector(sel);
+                    if (el) {
+                        const text = el.getAttribute('data-uid')
+                            || el.getAttribute('data-userid')
+                            || el.getAttribute('data-user-id')
+                            || el.textContent?.trim()
+                            || '';
+                        const match = text.match(/\\b(\\d{6,12})\\b/);
+                        if (match) return match[1];
+                    }
+                }
+
+                // 2b. 从 JavaScript 全局变量提取
+                const globalKeys = [
+                    'userInfo', 'currentUser', 'user', '__USER__',
+                    '__INITIAL_STATE__', 'g_user', 'g_userInfo',
+                    'pageConfig', 'systemConfig',
+                ];
+                for (const key of globalKeys) {
+                    try {
+                        const obj = window[key];
+                        if (obj && typeof obj === 'object') {
+                            const jsonStr = JSON.stringify(obj);
+                            const match = jsonStr.match(/"(?:uid|userId|user_id|username|loginName|account|personId|studentId|empNo)"\\s*:\\s*"(\\d{6,12})"/);
+                            if (match) return match[1];
+                        }
+                    } catch (e) {}
+                }
+
+                // 2c. 从 localStorage 提取
+                try {
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const key = localStorage.key(i);
+                        const value = localStorage.getItem(key);
+                        if (value) {
+                            // 直接是数字
+                            if (/^\\d{6,12}$/.test(value)) return value;
+                            // JSON 中包含用户标识
+                            try {
+                                const obj = JSON.parse(value);
+                                if (obj && typeof obj === 'object') {
+                                    for (const k of ['uid', 'userId', 'user_id', 'username', 'loginName', 'account', 'personId', 'studentId', 'empNo']) {
+                                        if (obj[k] && /^\\d{6,12}$/.test(String(obj[k]))) return String(obj[k]);
+                                    }
+                                }
+                            } catch (e) {}
+                        }
+                    }
+                } catch (e) {}
+
+                // 2d. 从 sessionStorage 提取
+                try {
+                    for (let i = 0; i < sessionStorage.length; i++) {
+                        const key = sessionStorage.key(i);
+                        const value = sessionStorage.getItem(key);
+                        if (value) {
+                            if (/^\\d{6,12}$/.test(value)) return value;
+                            try {
+                                const obj = JSON.parse(value);
+                                if (obj && typeof obj === 'object') {
+                                    for (const k of ['uid', 'userId', 'user_id', 'username', 'loginName', 'account', 'personId', 'studentId', 'empNo']) {
+                                        if (obj[k] && /^\\d{6,12}$/.test(String(obj[k]))) return String(obj[k]);
+                                    }
+                                }
+                            } catch (e) {}
+                        }
+                    }
+                } catch (e) {}
+
+                // 2e. 从页面 URL 提取（如 /portal/12345678 或 ?uid=12345678）
+                const url = window.location.href;
+                const pathMatch = url.match(/\\/(\\d{6,12})(?:\\/|$|\\?)/);
+                if (pathMatch) return pathMatch[1];
+                const queryMatch = url.match(/[?&](?:uid|userId|user_id|username|personId|studentId|empNo)=(\\d{6,12})/);
+                if (queryMatch) return queryMatch[1];
+
+                // 2f. 从 cookie 中提取（更广泛的搜索）
+                const cookies = document.cookie;
+                for (const c of cookies.split(';')) {
+                    const parts = c.trim().split('=');
+                    if (parts.length >= 2) {
+                        const value = parts.slice(1).join('=').trim();
+                        if (/^\\d{6,12}$/.test(value)) return value;
+                    }
+                }
+
+                // 2g. 从页面 body 文本中提取（更精确的匹配）
+                const bodyText = document.body?.innerText || '';
+                // 匹配 "欢迎 12345678" 或 "用户: 12345678" 等模式
+                const welcomeMatch = bodyText.match(/(?:欢迎|用户|学号|工号|账号|姓名)\\s*[:：]?\\s*(\\d{6,12})/);
+                if (welcomeMatch) return welcomeMatch[1];
+
+                return null;
+            }"""
+        )
+        if uid:
+            logger.info("[platform] 从页面 DOM/JS/localStorage 提取到 uid={}", uid)
+            return uid
+    except Exception:
+        logger.debug("[platform] 页面 DOM 提取异常", exc_info=True)
+
+    # 方式3：从 context cookies 中提取（更广泛的搜索）
+    try:
+        cookies = await page.context.cookies()
+        for c in cookies:
+            val = c.get("value", "")
+            # 值为纯数字且 6-12 位
+            if val and val.isdigit() and 6 <= len(val) <= 12:
+                logger.info("[platform] 从 cookie[{}] 提取到 uid={}", c.get("name"), val)
+                return val
+    except Exception:
+        logger.debug("[platform] context cookies 提取异常", exc_info=True)
+
+    logger.warning("[platform] 所有学号提取方式均失败")
+    return None
+
+
+async def _qrcode_cleanup(session_id: str) -> None:
+    """清理扫码会话：关闭浏览器并从字典移除。"""
+    session = _QRCODE_SESSIONS.pop(session_id, None)
+    if session is None:
+        return
+    # 关闭企业微信页面（如果存在）
+    if session.wework_page is not None:
+        try:
+            await session.wework_page.close()
+        except Exception:
+            pass
+    try:
+        await session.page.close()
+    except Exception:
+        pass
+    try:
+        await session.context.close()
+    except Exception:
+        pass
+    try:
+        await session.browser.close()
+    except Exception:
+        pass
+    try:
+        await session.playwright.stop()
+    except Exception:
+        logger.warning("[platform] 扫码会话 playwright.stop() 失败", exc_info=True)
+
+
+async def qrcode_cleanup_session(session_id: str) -> None:
+    """清理指定扫码会话（供 API 端点调用）。"""
+    await _qrcode_cleanup(session_id)
+
+
+async def qrcode_cleanup_expired() -> None:
+    """定时清理过期的扫码会话（供 lifespan 后台任务调用）。"""
+    expired_ids = [
+        sid
+        for sid, s in _QRCODE_SESSIONS.items()
+        if time.time() - s.created_at > _QRCODE_TTL
+    ]
+    for sid in expired_ids:
+        await _qrcode_cleanup(sid)
+    if expired_ids:
+        logger.info("[platform] 清理 {} 个过期扫码会话", len(expired_ids))
+
+async def qrcode_cleanup_all() -> None:
+    """关闭所有扫码会话（供 lifespan shutdown 调用）。"""
+    all_ids = list(_QRCODE_SESSIONS.keys())
+    for sid in all_ids:
+        await _qrcode_cleanup(sid)
+    if all_ids:
+        logger.info("[platform] 关闭 {} 个扫码会话", len(all_ids))

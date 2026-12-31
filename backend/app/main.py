@@ -131,7 +131,34 @@ async def lifespan(app: FastAPI):
         finally:
             db.close()
 
+    # 启动扫码会话定时清理后台任务（每 60 秒清理过期会话）
+    import asyncio
+
+    from app.integrations.platform import qrcode_cleanup_expired
+
+    async def _qrcode_cleanup_loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await qrcode_cleanup_expired()
+            except Exception:
+                logger.warning("[app] 扫码会话清理任务异常", exc_info=True)
+
+    qrcode_cleanup_task = asyncio.create_task(_qrcode_cleanup_loop())
+
     yield
+
+    # 停止定时清理任务
+    qrcode_cleanup_task.cancel()
+    try:
+        await qrcode_cleanup_task
+    except asyncio.CancelledError:
+        pass
+
+    # 清理所有活跃的扫码会话，释放 Playwright 资源
+    from app.integrations.platform import qrcode_cleanup_all
+
+    await qrcode_cleanup_all()
 
     from app.integrations import http_pool
 

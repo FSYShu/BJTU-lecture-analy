@@ -426,7 +426,7 @@ export default function Shell() {
             {loginMode === 'admin' ? '返回' : '管理员登录'}
           </button>
         )}
-        <span>AI 生成内容仅供参考 · v1.3.4</span>
+        <span>AI 生成内容仅供参考 · v1.3.5</span>
         <div
           ref={themeMenuRef}
           className="group absolute app-footer-right"
