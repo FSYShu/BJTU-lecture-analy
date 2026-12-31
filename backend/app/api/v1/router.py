@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin,
     auth,
+    chat,
     courses,
     courseware,
     health,
@@ -31,4 +32,5 @@ api_router.include_router(lectures.router, prefix="/lectures", tags=["lectures"]
 api_router.include_router(courseware.router, prefix="/lectures", tags=["courseware"])
 api_router.include_router(platform.router, prefix="/platform", tags=["platform"])
 api_router.include_router(settings.router, prefix="/settings", tags=["settings"])
+api_router.include_router(chat.router, prefix="/chat", tags=["chat"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])

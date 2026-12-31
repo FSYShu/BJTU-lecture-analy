@@ -19,6 +19,7 @@ import ApiKeyModal from '@/components/Modal/ApiKeyModal';
 import GlobalPlayer from '@/components/GlobalPlayer';
 import { HomeIcon, PlayIcon, KeyIcon } from '@/components/Icons';
 
+
 export default function Shell() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
@@ -27,7 +28,9 @@ export default function Shell() {
   const isTitleShort = useIsNarrowScreen(440);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const canHover = useHoverSupported();
@@ -84,6 +87,7 @@ export default function Shell() {
       useLoginModalStore.getState().hide();
     }
   }, [user]);
+
 
   const handleLogout = () => {
     useReLoginStore.getState().hide();
@@ -364,6 +368,7 @@ export default function Shell() {
         <nav className="flex items-center gap-3 text-sm">
           {user?.role !== 'admin' && (
             <>
+
               <FeedbackModal />
               <div className="w-px h-5 bg-gray-200 dark:bg-gray-600" />
               {user && <TaskProgress />}
@@ -426,7 +431,7 @@ export default function Shell() {
             {loginMode === 'admin' ? '返回' : '管理员登录'}
           </button>
         )}
-        <span>AI 生成内容仅供参考 · v1.3.5</span>
+        <span>AI 生成内容仅供参考 · v1.4.0</span>
         <div
           ref={themeMenuRef}
           className="group absolute app-footer-right"

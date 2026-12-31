@@ -25,6 +25,8 @@ import { useCourseListStore } from '@/store/courseListData';
 import { useNowPlayingStore } from '@/store/nowPlaying';
 import { Skeleton, PlayerSkeleton } from '@/components/Skeleton';
 import ApiKeyModal from '@/components/Modal/ApiKeyModal';
+import ChatModal from '@/components/Modal/ChatModal';
+import ChatFab from '@/components/Modal/ChatFab';
 import { SpinnerIcon, RegenerateIcon, CheckIcon, ChevronDownIcon } from '@/components/Icons';
 import type { Course, Replay, Transcript, Keypoint, Summary, Mindmap, Task, LectureOverview, CoursewarePage } from '@/types';
 
@@ -77,8 +79,38 @@ export default function Replay() {
   const [parseStarting, setParseStarting] = useState(false);
   const [showApiKeyRecommend, setShowApiKeyRecommend] = useState(false);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const [showChatModal, setShowChatModal] = useState(false);
+  const [hasApiKey, setHasApiKey] = useState(false);
+  const [winSize, setWinSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const pendingParseRef = useRef<{ r: Replay; force: boolean } | null>(null);
   const isPlaying = usePlayerStore((s) => s.playing);
+
+  // 窗口大小变化时更新，确保 bounds 和面板位置跟随调整
+  useEffect(() => {
+    const onResize = () => setWinSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // 计算 AI 助手 bounds（与窗口大小联动）
+  const chatBounds = {
+    left: isNarrow ? 24 : (sidebarExpanded ? 360 : 48),
+    top: 80,
+    right: winSize.w - 24,
+    bottom: winSize.h - 64,
+  };
+
+  // 查询用户是否配置了自定义 API Key（用于显示 AI 助手按钮）
+  useEffect(() => {
+    const user = useAuthStore.getState().user;
+    if (user && user.role !== 'admin') {
+      getSiliconflowKeyStatus()
+        .then((s) => setHasApiKey(s.has_key))
+        .catch(() => {});
+    } else {
+      setHasApiKey(false);
+    }
+  }, [showApiKeyModal]);
   const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
   const [coursewareTaskId, setCoursewareTaskId] = useState<number | null>(null);
   const [coursewareRegenerating, setCoursewareRegenerating] = useState(false);
@@ -855,7 +887,7 @@ export default function Replay() {
     <SeekContext.Provider value={seek}>
       <div className="relative h-full overflow-hidden">
         <Sidebar selectedReplayId={selectedReplayId} expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} replays={replays} courseLoading={isLoading} />
-        <div className="overlay-scroll h-full overflow-y-auto flex flex-col gap-6 py-6 pr-6 transition-[margin-left] duration-300" style={{ marginLeft: isNarrow ? '1.5rem' : (sidebarExpanded ? '22.5rem' : '1.5rem') }}>
+        <div className="overlay-scroll h-full overflow-y-auto flex flex-col gap-6 py-6 pl-6 pr-6 transition-[margin-left] duration-300" style={{ marginLeft: sidebarExpanded ? '21rem' : '0rem' }}>
         <div className="flex items-center gap-4 min-w-0 shrink-0">
             {!course ? (
               <>
@@ -1438,6 +1470,17 @@ export default function Replay() {
           startParse(pending.r, pending.force);
         }
       }} />
+
+      {/* AI 学习助手悬浮按钮 + 浮动面板 */}
+      {hasApiKey && !showChatModal && (
+        <ChatFab onClick={() => setShowChatModal(true)} bounds={chatBounds} />
+      )}
+      <ChatModal
+        open={showChatModal}
+        onClose={() => setShowChatModal(false)}
+        bounds={chatBounds}
+        courseKey={courseKey}
+      />
     </SeekContext.Provider>
   );
 }
