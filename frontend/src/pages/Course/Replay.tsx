@@ -81,6 +81,8 @@ export default function Replay() {
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [showChatModal, setShowChatModal] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [coursewareToAdd, setCoursewareToAdd] = useState<CoursewarePage | null>(null);
+  const [textToAdd, setTextToAdd] = useState<string | null>(null);
   const [winSize, setWinSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const pendingParseRef = useRef<{ r: Replay; force: boolean } | null>(null);
   const isPlaying = usePlayerStore((s) => s.playing);
@@ -686,6 +688,18 @@ export default function Replay() {
     enqueueParse(r);
   }, [autoParse, isPlaying, selectedReplayId, replays, keypoints, summary, mindmap]);
 
+  // 右键课件图片 → 添加到 AI 问答
+  const handleAddToChat = useCallback((page: CoursewarePage) => {
+    setCoursewareToAdd(page);
+    setShowChatModal(true);
+  }, []);
+
+  // 右键总结/重点文本 → 添加到 AI 问答输入框
+  const handleAddTextToChat = useCallback((text: string) => {
+    setTextToAdd(text);
+    setShowChatModal(true);
+  }, []);
+
   // 点击回放项：加载视频 + 对应 AI 解析
   const handleSelectReplay = async (r: Replay) => {
     if (loadingStreamRef.current !== null) {
@@ -1041,6 +1055,7 @@ export default function Replay() {
                           onFullscreenChange={setCoursewareFullscreen}
                           showExportModal={coursewareExportModal}
                           onExportModalChange={setCoursewareExportModal}
+                          onAddToChat={handleAddToChat}
                         />
                       ) : (
                         <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 flex-1 flex flex-col">
@@ -1078,6 +1093,7 @@ export default function Replay() {
                         style={{ flex: '1 1 0' }}
                         hideCollapse
                         parseDone={parseDone}
+                        onAddToChat={handleAddTextToChat}
                       />
                     )}
                     {narrowTab === 'mindmap' && (
@@ -1126,6 +1142,7 @@ export default function Replay() {
                           regenerating={regeneratingTarget === 'summary'}
                           style={{ flex: '1 1 0' }}
                           hideCollapse
+                          onAddToChat={handleAddTextToChat}
                         />
                       ) : (
                         <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 flex-1 flex flex-col">
@@ -1187,6 +1204,7 @@ export default function Replay() {
                     onFullscreenChange={setCoursewareFullscreen}
                     showExportModal={coursewareExportModal}
                     onExportModalChange={setCoursewareExportModal}
+                    onAddToChat={handleAddToChat}
                   />
                 ) : (
                   <div className="border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
@@ -1281,6 +1299,7 @@ export default function Replay() {
                       collapsed={cardCollapsed.keypoints}
                       onCollapsedChange={() => toggleCardCollapsed('keypoints')}
                       parseDone={parseDone}
+                      onAddToChat={handleAddTextToChat}
                     />
                     <div
                       onMouseDown={(e) => handleCardResizeMouseDown(e, 'keypoints', 'mindmap')}
@@ -1354,6 +1373,7 @@ export default function Replay() {
                         style={{ flexGrow: cardRatios.summary, flexBasis: 0, minHeight: '10rem' }}
                         collapsed={cardCollapsed.summary}
                         onCollapsedChange={() => toggleCardCollapsed('summary')}
+                        onAddToChat={handleAddTextToChat}
                       />
                     ) : (
                       <div
@@ -1462,7 +1482,7 @@ export default function Replay() {
 
 
       {/* API Key 配置弹窗 */}
-      <ApiKeyModal open={showApiKeyModal} onClose={() => {
+      <ApiKeyModal open={showApiKeyModal} onKeyStatusChange={(hasKey) => setHasApiKey(hasKey)} onClose={() => {
         setShowApiKeyModal(false);
         const pending = pendingParseRef.current;
         if (pending) {
@@ -1472,7 +1492,7 @@ export default function Replay() {
       }} />
 
       {/* AI 学习助手悬浮按钮 + 浮动面板 */}
-      {hasApiKey && !showChatModal && (
+      {!showChatModal && (
         <ChatFab onClick={() => setShowChatModal(true)} bounds={chatBounds} />
       )}
       <ChatModal
@@ -1480,6 +1500,20 @@ export default function Replay() {
         onClose={() => setShowChatModal(false)}
         bounds={chatBounds}
         courseKey={courseKey}
+        coursewarePages={coursewarePages}
+        coursewareToAdd={coursewareToAdd}
+        onCoursewareAdded={() => setCoursewareToAdd(null)}
+        textToAdd={textToAdd}
+        onTextAdded={() => setTextToAdd(null)}
+        hasApiKey={hasApiKey}
+        onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+        courseTitle={
+          course
+            ? course.source === 'platform'
+              ? course.title
+              : (selectedReplay?.teach_time_str || course.title)
+            : undefined
+        }
       />
     </SeekContext.Provider>
   );

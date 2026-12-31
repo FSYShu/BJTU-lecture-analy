@@ -20,7 +20,7 @@ const CHATBOT_MODEL_URL = 'https://www.siliconflow.cn/models/Qwen%2FQwen3.5-4B';
 
 type VerifyState = 'idle' | 'verifying' | 'valid' | 'invalid';
 
-export default function ApiKeyModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function ApiKeyModal({ open, onClose, onKeyStatusChange }: { open: boolean; onClose: () => void; onKeyStatusChange?: (hasKey: boolean) => void }) {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<SiliconflowKeyStatus | null>(null);
@@ -75,6 +75,7 @@ export default function ApiKeyModal({ open, onClose }: { open: boolean; onClose:
       const s = await updateSiliconflowKey(apiKey.trim());
       setStatus(s);
       toast.success('保存成功，后续修改请从顶栏账号菜单进入');
+      onKeyStatusChange?.(s.has_key);
       onClose();
     } catch {
       // ignore
@@ -90,6 +91,7 @@ export default function ApiKeyModal({ open, onClose }: { open: boolean; onClose:
       setApiKey('');
       setVerifyState('idle');
       setVerifyMsg('');
+      onKeyStatusChange?.(s.has_key);
     } catch {
       // ignore
     }
@@ -99,7 +101,7 @@ export default function ApiKeyModal({ open, onClose }: { open: boolean; onClose:
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[200] bg-black/10 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[210] bg-black/10 backdrop-blur-sm flex items-center justify-center p-4"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div

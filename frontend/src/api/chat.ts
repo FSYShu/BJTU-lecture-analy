@@ -8,6 +8,7 @@ export type ChatContent = string | Array<
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: ChatContent;
+  quote?: string;
 }
 
 export interface ChatSSECallbacks {
@@ -20,7 +21,7 @@ export async function streamChat(
   messages: ChatMessage[],
   callbacks: ChatSSECallbacks,
   signal?: AbortSignal,
-  options?: { enableThinking?: boolean; enableSearch?: boolean },
+  options?: { enableThinking?: boolean; enableSearch?: boolean; courseTitle?: string },
 ): Promise<void> {
   const token = localStorage.getItem('token');
   if (!token) {
@@ -38,6 +39,7 @@ export async function streamChat(
       messages,
       enable_thinking: options?.enableThinking ?? false,
       enable_search: options?.enableSearch ?? true,
+      course_title: options?.courseTitle,
     }),
     signal,
   });

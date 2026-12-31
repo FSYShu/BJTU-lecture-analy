@@ -182,6 +182,24 @@
   --scrollbar-inset-right: 12px;
 }
 
+/* 输入框滚动条：仅滚动时显示 */
+.chat-input-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.chat-input-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-input-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 3px;
+}
+.chat-input-scroll.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: rgba(47, 125, 112, 0.3);
+}
+.dark .chat-input-scroll.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: rgba(77, 155, 142, 0.3);
+}
+
 /* 字幕导出底部栏响应式布局 */
 .export-footer {
   container-type: inline-size;

@@ -21,8 +21,6 @@ from app.db.models import User
 
 router = APIRouter()
 
-_CHAT_MODEL = "Qwen/Qwen3.5-4B"
-_VISION_MODEL = "Qwen/Qwen2.5-VL-72B-Instruct"
 _SYSTEM_PROMPT = (
     "你是「交大课录智析」平台的 AI 学习助手，服务对象是北京交通大学的学生。\n"
     "你可以帮助学生解答课程相关的疑问、解释概念、梳理知识脉络。\n"
@@ -44,6 +42,7 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage]
     enable_thinking: bool = False
     enable_search: bool = True
+    course_title: str | None = None
 
 
 @router.post("")
@@ -68,12 +67,20 @@ async def chat(
         and any(item.get("type") == "image_url" for item in m.content if isinstance(item, dict))
         for m in body.messages
     )
-    model = _VISION_MODEL if has_image else _CHAT_MODEL
+    model = settings.siliconflow_llm_model
+
+    # 构建系统提示词，注入课程信息
+    system_prompt = _SYSTEM_PROMPT
+    if body.course_title:
+        system_prompt += (
+            f"\n当前用户正在学习课程《{body.course_title}》，"
+            "请结合该课程背景回答问题。"
+        )
 
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             *[{"role": m.role, "content": m.content} for m in body.messages],
         ],
         "stream": True,

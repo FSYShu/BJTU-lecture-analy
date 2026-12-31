@@ -350,7 +350,7 @@ async def sync_courses_from_ve(
             for _attempt in range(_MAX_NAV_RETRIES + 1):
                 try:
                     await page.goto(
-                        "https://mis.bjtu.edu.cn/module/module/28/",
+                        f"{settings.platform_sso_login_url}/module/module/28/",
                         wait_until="domcontentloaded",
                         timeout=30000,
                     )
@@ -605,7 +605,7 @@ async def get_stream_map_via_browser(
 
             try:
                 await page.goto(
-                    "https://mis.bjtu.edu.cn/module/module/28/",
+                    f"{settings.platform_sso_login_url}/module/module/28/",
                     wait_until="domcontentloaded",
                     timeout=15000,
                 )
@@ -712,7 +712,7 @@ async def _get_stream_map_via_ui(
             page = await context.new_page()
 
             await page.goto(
-                "https://mis.bjtu.edu.cn/module/module/28/",
+                f"{settings.platform_sso_login_url}/module/module/28/",
                 wait_until="domcontentloaded",
                 timeout=20000,
             )
@@ -788,7 +788,7 @@ async def _get_stream_map_via_ui(
             logger.info("[platform] UI 模式: 提取到导航参数: {}", nav_params)
 
             replay_url = (
-                f"http://123.121.147.7:88/ve/back/coursePlatform/coursePlatform.shtml"
+                f"{settings.platform_base_url}/back/coursePlatform/coursePlatform.shtml"
                 f"?method=toCoursePlatform"
                 f"&courseToPage={nav_params.get('replayCourseToPage', '10480')}"
                 f"&courseId={nav_params['courseId']}&dataSource=1"
@@ -1488,7 +1488,7 @@ async def sso_qrcode_poll(session_id: str) -> dict:
                 # 用企业微信页面导航到 VE 平台提取学号
                 try:
                     await wework_page.goto(
-                        "https://mis.bjtu.edu.cn/module/module/28/",
+                        f"{settings.platform_sso_login_url}/module/module/28/",
                         wait_until="domcontentloaded",
                         timeout=30000,
                     )
@@ -1553,7 +1553,7 @@ async def sso_qrcode_poll(session_id: str) -> dict:
             # 直接进入 VE 平台提取学号流程
             try:
                 await page.goto(
-                    "https://mis.bjtu.edu.cn/module/module/28/",
+                    f"{settings.platform_sso_login_url}/module/module/28/",
                     wait_until="domcontentloaded",
                     timeout=30000,
                 )
@@ -1628,7 +1628,7 @@ async def sso_qrcode_poll(session_id: str) -> dict:
             # 直接导航到 VE 平台入口，SSO 会自动完成授权跳转
             try:
                 await page.goto(
-                    "https://mis.bjtu.edu.cn/module/module/28/",
+                    f"{settings.platform_sso_login_url}/module/module/28/",
                     wait_until="domcontentloaded",
                     timeout=30000,
                 )
@@ -1686,7 +1686,7 @@ async def sso_qrcode_poll(session_id: str) -> dict:
                 # 导航到 VE 平台入口提取学号
                 try:
                     await page.goto(
-                        "https://mis.bjtu.edu.cn/module/module/28/",
+                        f"{settings.platform_sso_login_url}/module/module/28/",
                         wait_until="domcontentloaded",
                         timeout=30000,
                     )

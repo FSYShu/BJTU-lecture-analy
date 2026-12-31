@@ -10,9 +10,10 @@ interface SummaryProps {
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
   hideCollapse?: boolean;
+  onAddToChat?: (text: string) => void;
 }
 
-export default function SummaryView({ summary, onRegenerate, regenerating, style, collapsed: collapsedProp, onCollapsedChange, hideCollapse }: SummaryProps) {
+export default function SummaryView({ summary, onRegenerate, regenerating, style, collapsed: collapsedProp, onCollapsedChange, hideCollapse, onAddToChat }: SummaryProps) {
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const collapsed = collapsedProp ?? internalCollapsed;
   const toggleCollapsed = () => {
@@ -27,6 +28,31 @@ export default function SummaryView({ summary, onRegenerate, regenerating, style
   try { details = JSON.parse(summary.key_details || '[]'); } catch { /* 容错 */ }
   try { hints = JSON.parse(summary.review_hints || '[]'); } catch { /* 容错 */ }
 
+  const formatSummaryText = () => {
+    const parts: string[] = [];
+    if (summary.overview) parts.push(`【课程概览】\n${summary.overview}`);
+    if (chapters.length > 0) {
+      const chapterText = chapters.map((c) => {
+        const chapterTitle = c.chapter ?? c;
+        const points = Array.isArray(c.points) ? c.points.map((p: string) => `  - ${p}`).join('\n') : '';
+        return `${chapterTitle}${points ? '\n' + points : ''}`;
+      }).join('\n');
+      parts.push(`【章节要点】\n${chapterText}`);
+    }
+    if (details.length > 0) {
+      const detailText = details.map((d) => {
+        if (typeof d === 'string') return d;
+        return `${d.title ?? ''}${d.detail ? '\n' + d.detail : ''}`;
+      }).join('\n');
+      parts.push(`【重点详解】\n${detailText}`);
+    }
+    if (hints.length > 0) {
+      const hintText = hints.map((h) => typeof h === 'string' ? h : h.text ?? JSON.stringify(h)).join('\n');
+      parts.push(`【复习提示】\n${hintText}`);
+    }
+    return parts.join('\n\n');
+  };
+
   return (
     <div
       className={`flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 min-h-0 overflow-hidden ${collapsed ? 'shrink-0' : ''}`}
@@ -37,6 +63,7 @@ export default function SummaryView({ summary, onRegenerate, regenerating, style
           <div className="flex items-center gap-2">
             <SummaryIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课程总结</span>
             <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">右键可添加到AI问答</span>
           </div>
         ) : (
           <button
@@ -45,6 +72,7 @@ export default function SummaryView({ summary, onRegenerate, regenerating, style
           >
             <SummaryIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课程总结</span>
             <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">右键可添加到AI问答</span>
           </button>
         )}
         <div className="flex items-center gap-3">
@@ -73,7 +101,18 @@ export default function SummaryView({ summary, onRegenerate, regenerating, style
         </div>
       </div>
       {!collapsed && (
-        <div className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0 overlay-scroll overlay-scroll-lg">
+        <div
+          className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0 overlay-scroll overlay-scroll-lg"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const selectedText = window.getSelection()?.toString().trim();
+            if (selectedText) {
+              onAddToChat?.(selectedText);
+            } else {
+              onAddToChat?.(formatSummaryText());
+            }
+          }}
+        >
           {summary.overview && (
             <section>
               <h3 className="font-semibold text-base mb-1">课程概览</h3>

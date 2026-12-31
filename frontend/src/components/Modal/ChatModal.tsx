@@ -2,7 +2,10 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import MarkdownIt from 'markdown-it';
 import { streamChat, type ChatMessage, type ChatContent } from '@/api/chat';
-import { CloseIcon, SendIcon, ChatIcon, SpinnerIcon, ImageIcon } from '@/components/Icons';
+import { CloseIcon, SendIcon, ChatIcon, SpinnerIcon, ImageIcon, BookIcon, KeyIcon } from '@/components/Icons';
+import type { CoursewarePage } from '@/types';
+
+const STORAGE_BASE = import.meta.env.VITE_STORAGE_BASE || '/storage';
 
 const md = new MarkdownIt({
   html: false,
@@ -16,6 +19,14 @@ interface ChatModalProps {
   onClose: () => void;
   bounds: { left: number; top: number; right: number; bottom: number };
   courseKey: string;
+  coursewarePages: CoursewarePage[];
+  coursewareToAdd?: CoursewarePage | null;
+  onCoursewareAdded?: () => void;
+  textToAdd?: string | null;
+  onTextAdded?: () => void;
+  hasApiKey: boolean;
+  onOpenApiKeyModal: () => void;
+  courseTitle?: string;
 }
 
 const MIN_WIDTH_DESKTOP = 360;
@@ -63,17 +74,20 @@ function loadConversations(courseKey: string): Conversation[] {
   return [];
 }
 
-export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModalProps) {
+export default function ChatModal({ open, onClose, bounds, courseKey, coursewarePages, coursewareToAdd, onCoursewareAdded, textToAdd, onTextAdded, hasApiKey, onOpenApiKeyModal, courseTitle }: ChatModalProps) {
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations(courseKey));
   const [activeConvId, setActiveConvId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  const [quoteContext, setQuoteContext] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState('');
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [enableThinking, setEnableThinking] = useState(false);
   const [enableSearch, setEnableSearch] = useState(true);
+  const [coursewarePickerOpen, setCoursewarePickerOpen] = useState(false);
+  const [imageMenuOpen, setImageMenuOpen] = useState(false);
 
   // 浮动面板位置和大小
   const isNarrow = bounds.right - bounds.left < 480;
@@ -85,8 +99,10 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const isAtBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const inputScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 拖拽状态
   const dragState = useRef<{
@@ -151,9 +167,9 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
     }
   }, [bounds, initialized, isNarrow]);
 
-  // 自动滚动到底部
+  // 自动滚动到底部（仅当用户已在底部附近时）
   useEffect(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && isAtBottomRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
@@ -399,6 +415,99 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
     setPendingImages((prev) => [...prev, ...newImages]);
   }, [compressImage]);
 
+  // 引用课件图片：fetch → 压缩 → base64
+  const handleCoursewareSelect = useCallback(async (page: CoursewarePage) => {
+    const imgPath = page.thumbnail_path ?? page.image_path;
+    const url = `${STORAGE_BASE}/${imgPath}`;
+    try {
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      const file = new File([blob], `courseware_p${page.page_no}.jpg`, { type: blob.type || 'image/jpeg' });
+      const dataUrl = await compressImage(file);
+      setPendingImages((prev) => [...prev, dataUrl]);
+    } catch {
+      // skip failed fetch
+    }
+  }, [compressImage]);
+
+  // 从课件卡片右键传入的图片：fetch → compress → pendingImages
+  useEffect(() => {
+    if (!coursewareToAdd) return;
+    const imgPath = coursewareToAdd.thumbnail_path ?? coursewareToAdd.image_path;
+    const url = `${STORAGE_BASE}/${imgPath}`;
+    fetch(url)
+      .then((resp) => resp.blob())
+      .then((blob) => {
+        const file = new File([blob], `courseware_p${coursewareToAdd.page_no}.jpg`, { type: blob.type || 'image/jpeg' });
+        return compressImage(file);
+      })
+      .then((dataUrl) => {
+        setPendingImages((prev) => [...prev, dataUrl]);
+      })
+      .catch(() => {})
+      .finally(() => {
+        onCoursewareAdded?.();
+      });
+  }, [coursewareToAdd, compressImage, onCoursewareAdded]);
+
+  // 从总结/重点右键传入的文本：显示为引用块
+  useEffect(() => {
+    if (!textToAdd) return;
+    setQuoteContext(textToAdd);
+    onTextAdded?.();
+  }, [textToAdd, onTextAdded]);
+
+  // 输入框高度：自动加高 + 手动拖拽扩展
+  const [inputHeight, setInputHeight] = useState(36);
+  const MAX_INPUT_HEIGHT = 240;
+  const MIN_INPUT_HEIGHT = 36;
+
+  // 手动拖拽调整输入框高度（手柄在右上角，向上拖增加高度）
+  const handleInputResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startHeight = inputHeight;
+    const onMove = (ev: MouseEvent) => {
+      const delta = startY - ev.clientY;
+      const newHeight = Math.max(MIN_INPUT_HEIGHT, Math.min(startHeight + delta, MAX_INPUT_HEIGHT));
+      setInputHeight(newHeight);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+  }, [inputHeight]);
+
+  // 输入变化时自动加高（在 onChange 中处理，避免 useEffect 与 React style 冲突）
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    const textarea = e.target;
+    textarea.style.height = 'auto';
+    const scrollHeight = textarea.scrollHeight;
+    if (scrollHeight > inputHeight && inputHeight < MAX_INPUT_HEIGHT) {
+      setInputHeight(Math.min(scrollHeight, MAX_INPUT_HEIGHT));
+    } else {
+      textarea.style.height = `${inputHeight}px`;
+    }
+  }, [inputHeight]);
+
+  const handleInputScroll = useCallback(() => {
+    const ta = inputRef.current;
+    if (!ta) return;
+    ta.classList.add('is-scrolling');
+    if (inputScrollTimerRef.current) clearTimeout(inputScrollTimerRef.current);
+    inputScrollTimerRef.current = setTimeout(() => {
+      ta.classList.remove('is-scrolling');
+    }, 800);
+  }, []);
+
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -478,9 +587,12 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
 
   const handleSend = useCallback(async () => {
     const trimmed = input.trim();
-    if ((!trimmed && pendingImages.length === 0) || streaming) return;
+    if ((!trimmed && pendingImages.length === 0 && !quoteContext) || streaming) return;
 
     setError('');
+
+    // 引用内容存入 quote 字段用于气泡渲染；发给 AI 时合并为完整文本
+    const fullText = quoteContext ? `${quoteContext}\n\n${trimmed}` : trimmed;
 
     let userContent: ChatContent;
     if (pendingImages.length > 0) {
@@ -495,10 +607,17 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
       userContent = trimmed;
     }
 
-    const userMsg: ChatMessage = { role: 'user', content: userContent };
+    const userMsg: ChatMessage = { role: 'user', content: userContent, ...(quoteContext ? { quote: quoteContext } : {}) };
+    // 发给 AI 的消息：引用内容 + 用户输入合并
+    const aiUserMsg: ChatMessage = { role: 'user', content: pendingImages.length > 0 ? [
+      ...(fullText ? [{ type: 'text' as const, text: fullText }] : []),
+      ...pendingImages.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
+    ] : fullText };
     const newMessages = [...messages, userMsg];
+    const aiMessages = [...messages, aiUserMsg];
     setMessages(newMessages);
     setInput('');
+    setQuoteContext(null);
     setPendingImages([]);
     setStreaming(true);
 
@@ -509,7 +628,7 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
     abortRef.current = controller;
 
     await streamChat(
-      newMessages,
+      aiMessages,
       {
         onToken: (content) => {
           setMessages((prev) => {
@@ -538,9 +657,93 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
         },
       },
       controller.signal,
-      { enableThinking, enableSearch },
+      { enableThinking, enableSearch, courseTitle },
     );
-  }, [input, messages, streaming, enableThinking, enableSearch]);
+  }, [input, messages, streaming, enableThinking, enableSearch, courseTitle]);
+
+  // 终止当前会话
+  const handleStop = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+  }, []);
+
+  // 重新生成最后一条 assistant 回复
+  const handleRegenerate = useCallback(async () => {
+    if (streaming) return;
+
+    // 找到最后一条 assistant 消息并移除
+    let lastAssistantIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') { lastAssistantIdx = i; break; }
+    }
+    if (lastAssistantIdx === -1) return;
+
+    const trimmedMessages = messages.slice(0, lastAssistantIdx);
+
+    // 构造发给 AI 的消息：合并 quote + content
+    const aiMessages: ChatMessage[] = trimmedMessages.map((m) => {
+      if (m.role === 'user' && m.quote) {
+        const text = typeof m.content === 'string'
+          ? m.content
+          : (m.content as Array<{ type: string; text?: string }>)
+              ?.filter((c) => c.type === 'text')
+              .map((c) => c.text || '')
+              .join('') || '';
+        const fullText = `${m.quote}\n\n${text}`;
+        if (Array.isArray(m.content)) {
+          const images = (m.content as Array<{ type: 'image_url'; image_url: { url: string } }>)
+            .filter((c) => c.type === 'image_url');
+          return { role: 'user' as const, content: [...(fullText ? [{ type: 'text' as const, text: fullText }] : []), ...images] };
+        }
+        return { role: 'user' as const, content: fullText };
+      }
+      return m;
+    });
+
+    setMessages(trimmedMessages);
+    setStreaming(true);
+    setError('');
+
+    const assistantIdx = trimmedMessages.length;
+    setMessages((prev) => [...prev, { role: 'assistant', content: '' }]);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    await streamChat(
+      aiMessages,
+      {
+        onToken: (content) => {
+          setMessages((prev) => {
+            const updated = [...prev];
+            if (updated[assistantIdx]) {
+              updated[assistantIdx] = {
+                ...updated[assistantIdx],
+                content: updated[assistantIdx].content + content,
+              };
+            }
+            return updated;
+          });
+        },
+        onError: (message) => {
+          setError(message);
+          setMessages((prev) => {
+            if (prev[assistantIdx]?.content === '') {
+              return prev.slice(0, assistantIdx);
+            }
+            return prev;
+          });
+        },
+        onDone: () => {
+          setStreaming(false);
+          abortRef.current = null;
+        },
+      },
+      controller.signal,
+      { enableThinking, enableSearch, courseTitle },
+    );
+  }, [messages, streaming, enableThinking, enableSearch, courseTitle]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -580,7 +783,7 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
       ))}
 
       {/* 面板本体 */}
-      <div className="w-full h-full bg-gray-25 dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 flex flex-col overflow-hidden">
+      <div className="w-full h-full bg-gray-25 dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 flex flex-col overflow-hidden relative">
 
         {/* 标题栏 */}
         <div
@@ -630,6 +833,8 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
           </div>
         </div>
 
+        {/* 内容区域（消息+输入+课件overlay） */}
+        <div className="flex-1 flex flex-col relative min-h-0">
         {/* 对话列表 overlay + 消息区域 */}
         <div className="flex-1 flex overflow-hidden relative">
           {/* 对话列表 overlay - 遮罩 */}
@@ -674,6 +879,10 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
           {/* 消息列表 */}
           <div
             ref={scrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              isAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50;
+            }}
             className="flex-1 overflow-y-auto overlay-scroll p-3 space-y-2.5"
           >
             {messages.length === 0 && (
@@ -681,12 +890,23 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
                 <ChatIcon size={40} className="text-gray-300 dark:text-gray-600" />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
-                    向 AI 提问
+                    {hasApiKey ? '向 AI 提问' : '请先配置 API 密钥'}
                   </p>
                   <p className="text-xs text-gray-400 dark:text-gray-500">
-                    可以问课程概念、解题思路、复习建议等
+                    {hasApiKey
+                      ? '可以问课程概念、解题思路、复习建议等'
+                      : 'AI 问答目前仅配置 API 密钥的用户可使用'}
                   </p>
                 </div>
+                {!hasApiKey && (
+                  <button
+                    onClick={onOpenApiKeyModal}
+                    className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/30 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+                  >
+                    <KeyIcon size={14} />
+                    自定义API密钥
+                  </button>
+                )}
               </div>
             )}
 
@@ -716,6 +936,11 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
                         : 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100'
                     }`}
                   >
+                    {msg.role === 'user' && msg.quote && (
+                      <div className="mb-1.5 rounded border-l-2 border-white/50 bg-white/15 px-2 py-1 text-xs whitespace-pre-wrap max-h-24 overflow-y-auto overlay-scroll">
+                        {msg.quote}
+                      </div>
+                    )}
                     {imageParts.length > 0 && (
                       <div className={`flex flex-wrap gap-1 ${textParts ? 'mb-1' : ''}`}>
                         {imageParts.map((url, imgIdx) => (
@@ -745,6 +970,22 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
               );
             })}
 
+            {!streaming && messages.length > 0 && messages[messages.length - 1].role === 'assistant' && (
+              <div className="flex justify-start mt-1">
+                <button
+                  onClick={handleRegenerate}
+                  className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 transition-colors px-2 py-1"
+                  title="重新生成"
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M 2,6 A 4,4 0 0 1 10,6" />
+                    <polyline points="10,3 10,6 7,6" />
+                  </svg>
+                  重新生成
+                </button>
+              </div>
+            )}
+
             {error && (
               <div className="text-xs text-danger-600 dark:text-danger-400 text-center px-3 py-2 rounded-lg bg-danger-50 dark:bg-danger-900/20">
                 {error}
@@ -754,7 +995,7 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
         </div>
 
         {/* 输入区域 */}
-        <div className="border-t border-gray-200 dark:border-gray-700 p-2.5">
+        <div className={`border-t border-gray-200 dark:border-gray-700 p-2.5 ${!hasApiKey ? 'opacity-50 pointer-events-none' : ''}`}>
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <button
@@ -792,6 +1033,21 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
               Qwen/Qwen3.5-4B
             </span>
           </div>
+          {quoteContext && (
+            <div className="mb-2 relative rounded-lg border-l-4 border-primary-400 dark:border-primary-500 bg-primary-50/50 dark:bg-primary-900/20 px-3 py-2">
+              <button
+                onClick={() => setQuoteContext(null)}
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 flex items-center justify-center rounded-full bg-gray-500 dark:bg-gray-400 text-white text-xs hover:bg-danger-600 transition-colors"
+                title="移除引用"
+              >
+                ×
+              </button>
+              <div className="text-[10px] font-medium text-primary-600 dark:text-primary-400 mb-0.5">引用内容</div>
+              <div className="text-xs text-gray-600 dark:text-gray-300 truncate">
+                {quoteContext}
+              </div>
+            </div>
+          )}
           {pendingImages.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mb-2">
               {pendingImages.map((url, idx) => (
@@ -812,6 +1068,7 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
               ))}
             </div>
           )}
+
           <div className="flex gap-2 items-end">
             <input
               ref={fileInputRef}
@@ -824,37 +1081,140 @@ export default function ChatModal({ open, onClose, bounds, courseKey }: ChatModa
                 e.target.value = '';
               }}
             />
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="shrink-0 flex items-center justify-center w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-              title="上传图片"
-            >
-              <ImageIcon size={18} />
-            </button>
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-              placeholder="输入问题，Enter 发送"
-              rows={1}
-              className="flex-1 resize-none px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:border-primary-500 dark:focus:border-primary-400 transition-colors max-h-28"
-              style={{ minHeight: '2.25rem' }}
-            />
-            <button
-              onClick={handleSend}
-              disabled={(!input.trim() && pendingImages.length === 0) || streaming}
-              className="shrink-0 flex items-center justify-center w-9 h-9 rounded-lg bg-primary-600 dark:bg-primary-500 text-white hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 transition-colors"
-              title="发送"
-            >
-              {streaming ? (
-                <SpinnerIcon size={14} className="animate-spin" />
-              ) : (
-                <SendIcon size={14} />
+            <div className="relative">
+              <button
+                onClick={() => setImageMenuOpen((v) => !v)}
+                className={`shrink-0 flex items-center justify-center w-9 h-9 rounded-lg transition-colors ${
+                  imageMenuOpen
+                    ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
+                    : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-gray-200 dark:hover:bg-gray-600'
+                }`}
+                title="添加图片"
+              >
+                <ImageIcon size={18} />
+              </button>
+              {imageMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setImageMenuOpen(false)} />
+                  <div className="absolute bottom-full left-0 mb-1 z-50 bg-white dark:bg-gray-700 rounded-lg shadow-lg border border-gray-200 dark:border-gray-600 py-1 min-w-[120px]">
+                    <button
+                      onClick={() => {
+                        setImageMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors"
+                    >
+                      <ImageIcon size={14} />
+                      本地上传
+                    </button>
+                    {coursewarePages.length > 0 && (
+                      <button
+                        onClick={() => {
+                          setImageMenuOpen(false);
+                          setCoursewarePickerOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors"
+                      >
+                        <BookIcon size={14} />
+                        引用课件
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
-            </button>
+            </div>
+            <div className="relative flex-1 flex flex-col justify-end">
+              <div
+                onMouseDown={handleInputResizeStart}
+                className="absolute top-1.5 right-1.5 z-20 cursor-ns-resize w-6 h-6 flex items-start justify-end text-primary-400 dark:text-primary-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                title="拖拽调整输入框高度"
+              >
+                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                  <path d="M 0,1.5 L 7.5,1.5 A 2,2 0 0 1 9.5,3.5 L 9.5,11" />
+                </svg>
+              </div>
+              <textarea
+                ref={inputRef}
+                value={input}
+                onChange={handleInputChange}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                onScroll={handleInputScroll}
+                placeholder="输入问题，Enter 发送"
+                rows={1}
+                className="chat-input-scroll w-full resize-none overflow-y-auto px-3 py-2 pr-7 rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-800 dark:text-gray-100 text-sm focus:outline-none focus:border-primary-500 dark:focus:border-primary-400 transition-colors"
+                style={{ height: `${inputHeight}px` }}
+              />
+            </div>
+            {streaming ? (
+              <button
+                onClick={handleStop}
+                className="shrink-0 flex items-center justify-center w-9 h-9 rounded-lg bg-danger-600 dark:bg-danger-500 text-white hover:bg-danger-700 dark:hover:bg-danger-600 transition-colors"
+                title="停止生成"
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                  <rect x="3" y="3" width="8" height="8" rx="1.5" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                onClick={handleSend}
+                disabled={!input.trim() && pendingImages.length === 0 && !quoteContext}
+                className="shrink-0 flex items-center justify-center w-9 h-9 rounded-lg bg-primary-600 dark:bg-primary-500 text-white hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 transition-colors"
+                title="发送"
+              >
+                <SendIcon size={14} />
+              </button>
+            )}
           </div>
+        </div>
+
+        {/* 课件图片选择器 overlay */}
+        {coursewarePickerOpen && (
+          <>
+            <div
+              className="absolute inset-0 bg-black/10 backdrop-blur-sm z-30"
+              onClick={() => setCoursewarePickerOpen(false)}
+            />
+            <div className="absolute bottom-0 left-0 right-0 z-40 bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 rounded-t-lg shadow-lg flex flex-col overflow-hidden transition-transform duration-300"
+                 style={{ maxHeight: '85%' }}
+            >
+              <div className="flex items-center justify-between px-3 py-2 border-b border-gray-200 dark:border-gray-700 shrink-0">
+                <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">选择课件图片</span>
+                <button
+                  onClick={() => setCoursewarePickerOpen(false)}
+                  className="text-gray-400 dark:text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                >
+                  <CloseIcon size={16} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto overlay-scroll p-2">
+                <div className="grid grid-cols-2 gap-2">
+                  {coursewarePages.map((page) => (
+                    <button
+                      key={page.id}
+                      onClick={() => {
+                        handleCoursewareSelect(page);
+                        setCoursewarePickerOpen(false);
+                      }}
+                      className="relative rounded-md overflow-hidden border border-gray-200 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 transition-colors group"
+                    >
+                      <img
+                        src={`${STORAGE_BASE}/${page.thumbnail_path ?? page.image_path}`}
+                        alt={`课件页 ${page.page_no}`}
+                        className="w-full aspect-[4/3] object-cover"
+                        loading="lazy"
+                      />
+                      <span className="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-[10px] text-center py-0.5">
+                        P{page.page_no}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
         </div>
       </div>
     </div>,
