@@ -4,7 +4,7 @@ import type { CoursewarePage } from '@/types';
 import { formatTime } from '@/utils/time';
 import { Empty } from '@/components/StatusViews';
 import { SeekContext } from '@/components/Course/Player';
-import { SpinnerIcon, RegenerateIcon, ExportIcon, ExpandIcon, CloseIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, ExportIcon, ExpandIcon, CloseIcon, ImageIcon } from '@/components/Icons';
 
 
 
@@ -21,9 +21,10 @@ interface CoursewareProps {
   onFullscreenChange?: (v: boolean) => void;
   showExportModal?: boolean;
   onExportModalChange?: (v: boolean) => void;
+  onAddToChat?: (page: CoursewarePage) => void;
 }
 
-export default function Courseware({ pages, currentSec, lectureId, onRegenerate, regenerating, style, isFullscreen: isFullscreenProp, onFullscreenChange, showExportModal: showExportModalProp, onExportModalChange }: CoursewareProps) {
+export default function Courseware({ pages, currentSec, lectureId, onRegenerate, regenerating, style, isFullscreen: isFullscreenProp, onFullscreenChange, showExportModal: showExportModalProp, onExportModalChange, onAddToChat }: CoursewareProps) {
   const seek = useContext(SeekContext);
   const [selectedPage, setSelectedPage] = useState<number | null>(null);
   const [internalIsFullscreen, setInternalIsFullscreen] = useState(false);
@@ -67,6 +68,9 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
   }, [pages, currentSec]);
 
   const STORAGE_BASE = import.meta.env.VITE_STORAGE_BASE || '/storage';
+
+const thumbSrc = (p: CoursewarePage) =>
+  `${STORAGE_BASE}/${p.thumbnail_path ?? p.image_path}`;
 
   const currentPageNo = selectedPage ?? activePageNo ?? pages[0]?.page_no;
   const currentIdx = pages.findIndex((p) => p.page_no === currentPageNo);
@@ -344,9 +348,9 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
     return (
       <div className="courseware-card border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800">
         <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700">
-          <span className="text-sm font-medium">课件</span>
-          <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
-          <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
+          <ImageIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课件</span>
+          <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
+          <span className="text-[11px] text-gray-400 dark:text-gray-500">右键课件图片可添加到AI问答</span>
         </div>
         <div className="relative">
           <div className="p-3 @2xl:mr-40">
@@ -375,9 +379,10 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
     <>
       <div className="courseware-card flex flex-col border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-25 dark:bg-gray-800 min-h-0 overflow-hidden" style={style}>
         <div className="flex items-center gap-2 px-4 py-2 border-b dark:border-gray-700 shrink-0">
-          <span className="text-sm font-medium">课件</span>
-          <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
-          <span className="text-[10px] text-green-600 dark:text-green-300 bg-green-50 dark:bg-green-700/30 px-1 rounded">New</span>
+          <ImageIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">课件</span>
+          <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
+          <span className="text-[11px] text-gray-400 dark:text-gray-500">右键课件图片可添加到AI问答</span>
+
           <div className="flex items-center gap-3 ml-auto">
             {lectureId && (
               <button
@@ -426,6 +431,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 alt={`课件页 ${previewPage.page_no}`}
                 className="w-full rounded border border-gray-200 dark:border-gray-600 object-contain"
                 loading="lazy"
+                onContextMenu={(e) => { e.preventDefault(); onAddToChat?.(previewPage); }}
               />
             )}
             <div className="flex items-center justify-center gap-2 text-xs text-gray-500 dark:text-gray-400 mt-2">
@@ -456,10 +462,11 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                 title={`第 ${p.page_no} 页 · ${formatTime(p.start_sec)}`}
               >
                 <img
-                  src={`${STORAGE_BASE}/${p.image_path}`}
+                  src={thumbSrc(p)}
                   alt={`第 ${p.page_no} 页`}
                   className="w-full aspect-[16/9] @2xl:aspect-auto @2xl:max-h-none @2xl:h-auto object-contain bg-gray-100 dark:bg-gray-900"
                   loading="lazy"
+                  onContextMenu={(e) => { e.preventDefault(); onAddToChat?.(p); }}
                 />
                 <span className="hidden @2xl:block absolute bottom-0 left-0 right-0 bg-black/50 text-white text-[9px] text-center leading-3">
                   {p.page_no}
@@ -489,7 +496,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">课件页</h3>
-                  <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
+                  <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
                 </div>
                 <button
                   onClick={() => setIsFullscreen(false)}
@@ -507,6 +514,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                       alt={`课件页 ${previewPage.page_no}`}
                       className="max-w-full max-h-full rounded border border-gray-200 dark:border-gray-600 object-contain"
                       loading="lazy"
+                      onContextMenu={(e) => { e.preventDefault(); onAddToChat?.(previewPage); }}
                     />
                   )}
                   <div className="flex items-center justify-center gap-2 text-xs text-gray-500 dark:text-gray-400 mt-2 shrink-0">
@@ -536,10 +544,11 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                       title={`第 ${p.page_no} 页 · ${formatTime(p.start_sec)}`}
                     >
                       <img
-                        src={`${STORAGE_BASE}/${p.image_path}`}
+                        src={thumbSrc(p)}
                         alt={`第 ${p.page_no} 页`}
                         className="w-full aspect-[16/9] @3xl:h-auto @3xl:aspect-auto object-contain bg-gray-100 dark:bg-gray-900"
                         loading="lazy"
+                        onContextMenu={(e) => { e.preventDefault(); onAddToChat?.(p); }}
                       />
 <span className="hidden @3xl:block absolute bottom-0 left-0 right-0 bg-black/50 text-white text-[9px] text-center leading-3">
                         {p.page_no}
@@ -580,7 +589,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-semibold text-gray-800 dark:text-gray-100">预览和导出课件</h3>
-                <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">Beta</span>
+                <span className="text-[10px] text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/40 px-1 rounded">Beta</span>
               </div>
               <button
                 onClick={() => setShowExportModal(false)}
@@ -610,7 +619,7 @@ export default function Courseware({ pages, currentSec, lectureId, onRegenerate,
                       className="absolute top-1.5 left-1.5 z-10 w-4 h-4 accent-primary-600 dark:accent-primary-400 cursor-pointer"
                     />
                     <img
-                      src={`${STORAGE_BASE}/${p.image_path}`}
+                      src={thumbSrc(p)}
                       alt={`第 ${p.page_no} 页`}
                       className="w-full aspect-[16/10] object-contain bg-gray-100 dark:bg-gray-900"
                       loading="lazy"

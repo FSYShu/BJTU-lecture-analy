@@ -20,6 +20,7 @@ class CoursewarePage(Base):
     lecture_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     page_no: Mapped[int] = mapped_column(Integer, nullable=False)
     image_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    thumbnail_path: Mapped[str | None] = mapped_column(String(512))
     start_sec: Mapped[float] = mapped_column(Float, nullable=False)
     end_sec: Mapped[float | None] = mapped_column(Float)
     phash: Mapped[str | None] = mapped_column(String(32), index=True)

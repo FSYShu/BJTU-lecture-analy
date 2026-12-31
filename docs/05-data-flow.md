@@ -53,7 +53,7 @@
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Step 3/6  硅基流动 ASR 转写 pipeline/steps/asr.py                        │
-│   输入: audio_cache_path (FLAC)                                       │
+│   输入: audio_cache_path (Opus)                                       │
 │   动作: integrations/vad_asr.py 本地 ffmpeg 静音检测分句              │
 │         → 分片并行上传 integrations/siliconflow_asr.py                │
 │         → SenseVoiceSmall 模型转写                                    │

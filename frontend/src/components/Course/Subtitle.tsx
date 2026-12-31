@@ -4,7 +4,7 @@ import type { Transcript } from '@/types';
 import { formatTime } from '@/utils/time';
 import { SeekContext } from '@/components/Course/Player';
 import { client } from '@/api/client';
-import { SpinnerIcon, RegenerateIcon, ChevronDownIcon, CloseIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, ChevronDownIcon, CloseIcon, SubtitleIcon } from '@/components/Icons';
 
 type SubtitleFormat = 'srt' | 'vtt' | 'ass';
 
@@ -104,7 +104,7 @@ export default function Subtitle({ transcripts, currentSec, onSeek, onRegenerate
             onClick={() => setCollapsed((c) => !c)}
             className="flex items-center gap-2"
           >
-            <span className="text-sm font-medium">字幕</span>
+            <SubtitleIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">字幕</span>
             {transcripts.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
           </button>
           <div className="flex items-center gap-3">

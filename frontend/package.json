@@ -15,15 +15,18 @@
     "artplayer": "^5.4.0",
     "axios": "^1.7.7",
     "hls.js": "^1.7.4",
+    "markdown-it": "^15.3.0",
     "markmap-common": "^0.18.8",
     "markmap-lib": "^0.18.11",
     "markmap-view": "^0.18.0",
+    "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.27.0",
     "zustand": "^5.0.1"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",

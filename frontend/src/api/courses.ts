@@ -16,10 +16,23 @@ export const parseReplay = (key: string, replayId: number, force = false) =>
   client.post(`/platform/courses/${key}/replays/${replayId}/parse`, null, { params: { force } }).then((r) => r.data);
 export const fetchReplayStream = (key: string, replayId: number) =>
   client.post<{ video_url: string }>(`/platform/courses/${key}/replays/${replayId}/stream`, {}, { timeout: 120000 }).then((r) => r.data);
-export const syncCourses = (skipRelogin = false) =>
-  client.post<{ synced: number; total: number }>('/platform/sync-courses', null, {
-    __skipRelogin: skipRelogin,
-  }).then((r) => r.data);
+let _syncLock = false;
+let _syncPromise: Promise<{ synced: number; total: number }> | null = null;
+
+export const syncCourses = (skipRelogin = false) => {
+  if (_syncLock && _syncPromise) return _syncPromise;
+  _syncLock = true;
+  _syncPromise = client
+    .post<{ synced: number; total: number }>('/platform/sync-courses', null, {
+      __skipRelogin: skipRelogin,
+    })
+    .then((r) => r.data)
+    .finally(() => {
+      _syncLock = false;
+      _syncPromise = null;
+    });
+  return _syncPromise;
+};
 export const fetchReplays = (key: string, force = false) =>
   client.get<Replay[]>(`/platform/courses/${key}/replays`, { params: { force } }).then((r) => r.data);
 export const uploadVideo = (title: string, file: File, teacherName?: string) => {

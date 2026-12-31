@@ -203,7 +203,7 @@ export function AudioIcon({ size = 16, className = '' }: IconProps) {
   );
 }
 
-export function CoursewareIcon({ size = 16, className = '' }: IconProps) {
+export function ImageIcon({ size = 16, className = '' }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
       <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -218,6 +218,71 @@ export function PlusIcon({ size = 16, className = '' }: IconProps) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
       <line x1="12" y1="5" x2="12" y2="19" />
       <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  );
+}
+export function ChatIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M21 12V5a2 2 0 0 0-2-2H10" />
+      <path d="M12 17H7l-4 4V5a2 2 0 0 1 2-2H10" />
+      <text x="18" y="22" fontSize="10" fontWeight="bold" fill="currentColor" stroke="none" textAnchor="middle">AI</text>
+    </svg>
+  );
+}
+
+export function SubtitleIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M6 12h4" />
+      <path d="M14 12h4" />
+      <path d="M6 16h12" />
+    </svg>
+  );
+}
+
+export function MindmapIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <circle cx="4" cy="12" r="2" />
+      <path d="M6 12C10 12 12 4 18 4" />
+      <path d="M6 12C10 12 12 12 18 12" />
+      <path d="M6 12C10 12 12 20 18 20" />
+      <circle cx="20" cy="4" r="1.5" />
+      <circle cx="20" cy="12" r="1.5" />
+      <circle cx="20" cy="20" r="1.5" />
+    </svg>
+  );
+}
+
+export function KeypointIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M3 6h18" />
+      <path d="M3 12h18" />
+      <path d="M3 18h12" />
+      <circle cx="20" cy="18" r="2" />
+    </svg>
+  );
+}
+
+export function SummaryIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6" />
+      <path d="M8 13h8" />
+      <path d="M8 17h5" />
+    </svg>
+  );
+}
+
+export function SendIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M22 2L11 13" />
+      <path d="M22 2l-7 20-4-9-9-4z" />
     </svg>
   );
 }
