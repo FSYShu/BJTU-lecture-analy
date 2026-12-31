@@ -31,6 +31,8 @@ from app.db.models import (
 from app.db.session import get_db
 from app.integrations import platform
 from app.schemas.platform import (
+    QrCodeInitOut,
+    QrCodeStatusOut,
     ReplayOut,
     ReplayStreamOut,
     SsoLoginIn,
@@ -256,6 +258,94 @@ async def sso_login(body: SsoLoginIn, db: Session = Depends(get_db)) -> SsoLogin
     )
 
 
+@router.post("/sso-qrcode/init", response_model=QrCodeInitOut)
+async def sso_qrcode_init_endpoint() -> QrCodeInitOut:
+    """初始化 SSO 扫码登录会话，返回 CTID + 企业微信两个二维码。
+
+    后端用 Playwright 打开 SSO 登录页（未登录上下文），提取 flowId，
+    生成 CTID 二维码文本 + 企业微信二维码截图，保持 page 会话存活等待扫码。
+    """
+    result = await platform.sso_qrcode_init()
+    return QrCodeInitOut(
+        session_id=result["session_id"],
+        ctid_qr_text=result["ctid_qr_text"],
+        wework_qr_image=result["wework_qr_image"],
+        expires_at=result["expires_at"],
+    )
+
+
+@router.get("/sso-qrcode/status", response_model=QrCodeStatusOut)
+async def sso_qrcode_status_endpoint(
+    session_id: str, db: Session = Depends(get_db)
+) -> QrCodeStatusOut:
+    """轮询扫码状态。扫码成功时返回 access_token + user。"""
+    result = await platform.sso_qrcode_poll(session_id)
+
+    if result["status"] != "success":
+        return QrCodeStatusOut(status=result["status"])
+
+    cookies = result["cookies"]
+    uid = result.get("uid")
+
+    if not uid:
+        logger.warning(
+            "[platform] 扫码成功但学号提取失败，session_id={}", session_id
+        )
+        return QrCodeStatusOut(status="uid_not_found")
+
+    user = db.get(User, uid)
+    if user is None:
+        user = User(
+            user_id=uid,
+            role="student",
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+    user.platform_cookies = json.dumps(cookies, ensure_ascii=False)
+    user.cookies_updated_at = datetime.now().replace(microsecond=0)
+    db.commit()
+    db.refresh(user)
+
+    access = create_access_token(user.user_id, {"role": user.role})
+    refresh = create_refresh_token(user.user_id, {"role": user.role})
+    return QrCodeStatusOut(
+        status="success",
+        access_token=access,
+        refresh_token=refresh,
+        user=UserOut.model_validate(user),
+    )
+
+
+@router.post("/sso-qrcode/refresh", response_model=QrCodeInitOut)
+async def sso_qrcode_refresh_endpoint(session_id: str) -> QrCodeInitOut:
+    """刷新过期的二维码。"""
+    result = await platform.sso_qrcode_refresh(session_id)
+    if result.get("status") == "expired":
+        from app.core.exceptions import AppError
+
+        raise AppError(
+            code="QRCODE_EXPIRED",
+            message="扫码会话已过期，请重新发起扫码登录",
+            status_code=400,
+        )
+    return QrCodeInitOut(
+        session_id=result["session_id"],
+        ctid_qr_text=result["ctid_qr_text"],
+        wework_qr_image=result["wework_qr_image"],
+        expires_at=result["expires_at"],
+    )
+
+
+@router.post("/sso-qrcode/cleanup")
+async def sso_qrcode_cleanup_endpoint(session_id: str):
+    """清理扫码会话，释放后端资源。"""
+    await platform.qrcode_cleanup_session(session_id)
+    return {"status": "ok"}
+
+
 @router.post("/sync-courses", response_model=SyncCoursesOut)
 async def sync_courses(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
@@ -273,7 +363,9 @@ async def sync_courses(
         )
 
     cookies = _normalize_cookies(json.loads(user.platform_cookies))
-    courses, updated_cookies, ve_user_id = await platform.sync_courses_from_ve(cookies)
+    courses, updated_cookies, ve_user_id = await platform.sync_courses_from_ve(
+        cookies, ve_user_id=user.ve_user_id
+    )
 
     user.platform_cookies = json.dumps(updated_cookies, ensure_ascii=False)
     user.cookies_updated_at = datetime.now().replace(microsecond=0)

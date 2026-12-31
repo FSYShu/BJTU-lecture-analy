@@ -827,7 +827,7 @@ class TestPlatform:
 
     def test_sync_courses_success(self, client, db, monkeypatch):
         """TC-P-06 同步课程成功：平台课程去重落库并返回 synced/total。"""
-        async def fake_sync(cookies):
+        async def fake_sync(cookies, ve_user_id=None):
             return (
                 [
                     {

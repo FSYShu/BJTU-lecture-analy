@@ -1,7 +1,7 @@
 import { useContext, useMemo, useState } from 'react';
 import type { Keypoint } from '@/types';
 import { formatTime } from '@/utils/time';
-import { SpinnerIcon, RegenerateIcon, ChevronDownIcon } from '@/components/Icons';
+import { SpinnerIcon, RegenerateIcon, ChevronDownIcon, KeypointIcon } from '@/components/Icons';
 
 import { SeekContext } from '@/components/Course/Player';
 
@@ -16,6 +16,7 @@ interface KeypointsProps {
   onCollapsedChange?: (collapsed: boolean) => void;
   hideCollapse?: boolean;
   parseDone?: boolean;
+  onAddToChat?: (text: string) => void;
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -29,7 +30,7 @@ const CATEGORY_STYLE: Record<string, string> = {
   exam_point: 'bg-orange-50 text-orange-600 dark:bg-orange-900/40 dark:text-orange-300',
 };
 
-export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate, regenerating, style, collapsed: collapsedProp, onCollapsedChange, hideCollapse, parseDone }: KeypointsProps) {
+export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate, regenerating, style, collapsed: collapsedProp, onCollapsedChange, hideCollapse, parseDone, onAddToChat }: KeypointsProps) {
   const seek = useContext(SeekContext) ?? onSeek;
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const collapsed = collapsedProp ?? internalCollapsed;
@@ -56,16 +57,18 @@ export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate,
       <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700 shrink-0">
         {hideCollapse ? (
           <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">重点列表</span>
+            <KeypointIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">重点列表</span>
             {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">右键可添加到AI问答</span>
           </div>
         ) : (
           <button
             onClick={toggleCollapsed}
             className="flex items-center gap-2"
           >
-            <span className="text-sm font-medium">重点列表</span>
+            <KeypointIcon size={16} className="text-primary-600 dark:text-primary-400" /><span className="text-sm font-semibold">重点列表</span>
             {keypoints.length > 0 && <span className="text-[10px] text-accent-500 dark:text-accent-200 bg-accent-50 dark:bg-accent-700/30 px-1 rounded">AI</span>}
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">右键可添加到AI问答</span>
           </button>
         )}
         <div className="flex items-center gap-3">
@@ -104,6 +107,13 @@ export default function Keypoints({ keypoints, currentSec, onSeek, onRegenerate,
               <div
                 key={k.id}
                 onClick={() => seek?.(k.timestamp_sec)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  const parts: string[] = [`[${formatTime(k.timestamp_sec)}] ${k.title}`];
+                  if (k.category) parts.push(`类型: ${CATEGORY_LABEL[k.category] || k.category}`);
+                  if (k.summary) parts.push(k.summary);
+                  onAddToChat?.(parts.join('\n'));
+                }}
                 className={`cursor-pointer py-2 px-4 border-b dark:border-gray-700 last:border-0 hover:bg-gray-50 dark:hover:bg-gray-700/50 ${
                   k.id === activeId ? 'bg-primary-50 dark:bg-primary-900/40' : ''
                 }`}
