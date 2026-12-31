@@ -43,6 +43,7 @@ BJTU-lecture-analy/
 │   │   │   ├── exceptions.py                # 业务异常定义 + 全局异常处理器
 │   │   │   ├── concurrency.py               # 并发控制（任务级互斥锁）
 │   │   │   ├── audio_lock.py                # 音频提取全局锁（同一回放不重复提取）
+│   │   │   ├── rate_limit.py                # 401 限流中间件（防暴力登录）
 │   │   │   └── cleanup.py                   # 视频/音频缓存自动清理策略
 │   │   │
 │   │   ├── security/                        # 【安全模块】API Key 加密存储
@@ -97,6 +98,7 @@ BJTU-lecture-analy/
 │   │   │       ├── admin.py                 # 教师/管理员：授权管理/异常处理（P0）
 │   │   │       ├── health.py                 # 健康检查/最小运维页（P0）
 │   │   │       ├── settings.py               # 用户自定义 API Key 设置（P0）
+│   │   │       ├── chat.py                   # AI 问答（流式 SSE）
 │   │   │       └── p1/                       # 【P1 占位，MVP 不编码】
 │   │   │           ├── __init__.py
 │   │   │           ├── terms.py             # 术语库维护（P1-01）
@@ -133,7 +135,7 @@ BJTU-lecture-analy/
 │   │   │       ├── __init__.py
 │   │   │       ├── metadata.py              # ① 拉取回放元数据
 │   │   │       ├── download.py              # ② 视频下载（MP4/FLV/HLS）
-│   │   │       ├── audio.py                 # ③ 音频提取 + afftdn 降噪（FLAC）
+│   │       │       ├── audio.py                 # ③ 音频提取 + afftdn 降噪（Opus 24kbps）
 │   │   │       ├── asr.py                   # ④ 调用硅基流动 ASR 转写
 │   │   │       ├── llm.py                   # ⑤ 调用大模型语义解析
 │   │   │       ├── courseware.py            # ⑥ 课件页提取（抽帧+pHash+OCR）
@@ -143,7 +145,7 @@ BJTU-lecture-analy/
 │   │   ├── integrations/                    # 【外部 API 客户端】
 │   │   │   ├── __init__.py
 │   │   │   ├── siliconflow_asr.py           # 硅基流动 ASR（SenseVoiceSmall）
-│   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（Qwen3-8B）
+│   │   │   ├── siliconflow_llm.py           # 硅基流动大模型（Qwen3.5-4B）
 │   │   │   ├── vad_asr.py                   # 本地 ffmpeg VAD 分句 + ASR 编排
 │   │   │   ├── platform.py                  # 课程平台对接（SSO登录 + API 1/2/3/6）
 │   │   │   ├── cas_login.py                 # CAS 登录辅助（已弃用，保留备查）
@@ -189,6 +191,7 @@ BJTU-lecture-analy/
 │       │   ├── summaries.ts / mindmaps.ts
 │       │   ├── courseware.ts                # 课件页 API
 │       │   ├── settings.ts                  # 用户自定义 API Key
+│       │   ├── chat.ts                      # AI 问答（流式 SSE）
 │       │   └── overview.ts                  # 概览数据
 │       ├── components/                      # 通用组件
 │       │   ├── Course/                      # 课程相关组件（P0）
@@ -204,10 +207,14 @@ BJTU-lecture-analy/
 │       │   │   └── Sidebar.tsx              # 管理员侧边栏
 │       │   ├── Modal/                       # 弹窗组件
 │       │   │   ├── LoginModal.tsx           # 登录弹窗
+│       │   │   ├── QrCodeLogin.tsx          # 扫码登录弹窗（国家网络身份认证/企业微信）
 │       │   │   ├── ApiKeyModal.tsx          # 自定义 API Key 弹窗
+│       │   │   ├── ChatModal.tsx            # AI 问答弹窗（流式 SSE）
+│       │   │   ├── ChatFab.tsx             # AI 问答浮动按钮
 │       │   │   ├── FeedbackModal.tsx        # 意见反馈浮窗
 │       │   │   └── UploadVideoModal.tsx     # 本地视频上传弹窗
 │       │   ├── GlobalPlayer.tsx             # 全局播放器组件
+│       │   ├── Icons.tsx                    # SVG 图标组件（ChatIcon 等）
 │       │   ├── Shell.tsx                    # 页面外壳/布局
 │       │   ├── TaskProgress.tsx             # 任务进度环 + 浮窗
 │       │   ├── Skeleton.tsx                 # 骨架屏加载动画
@@ -249,6 +256,7 @@ BJTU-lecture-analy/
 │       │   ├── relogin.ts                   # 重新登录状态
 │       │   ├── nowPlaying.ts                # 当前播放状态
 │       │   ├── player.ts                    # 播放器状态
+│       │   ├── apiKey.ts                    # API Key 状态（hasApiKey）
 │       │   └── toast.ts                     # 提示状态
 │       ├── types/                           # TS 类型定义
 │       ├── utils/                           # 工具函数（时间格式化等）

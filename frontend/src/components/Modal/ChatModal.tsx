@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import MarkdownIt from 'markdown-it';
 import { streamChat, type ChatMessage, type ChatContent } from '@/api/chat';
 import { CloseIcon, SendIcon, ChatIcon, SpinnerIcon, ImageIcon, BookIcon, KeyIcon } from '@/components/Icons';
+import { useApiKeyStore } from '@/store/apiKey';
 import type { CoursewarePage } from '@/types';
 
 const STORAGE_BASE = import.meta.env.VITE_STORAGE_BASE || '/storage';
@@ -24,7 +25,7 @@ interface ChatModalProps {
   onCoursewareAdded?: () => void;
   textToAdd?: string | null;
   onTextAdded?: () => void;
-  hasApiKey: boolean;
+
   onOpenApiKeyModal: () => void;
   courseTitle?: string;
 }
@@ -74,7 +75,8 @@ function loadConversations(courseKey: string): Conversation[] {
   return [];
 }
 
-export default function ChatModal({ open, onClose, bounds, courseKey, coursewarePages, coursewareToAdd, onCoursewareAdded, textToAdd, onTextAdded, hasApiKey, onOpenApiKeyModal, courseTitle }: ChatModalProps) {
+export default function ChatModal({ open, onClose, bounds, courseKey, coursewarePages, coursewareToAdd, onCoursewareAdded, textToAdd, onTextAdded, onOpenApiKeyModal, courseTitle }: ChatModalProps) {
+  const hasApiKey = useApiKeyStore((s) => s.hasApiKey);
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations(courseKey));
   const [activeConvId, setActiveConvId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);

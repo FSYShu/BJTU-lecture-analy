@@ -13,6 +13,7 @@ import { getCourse, fetchReplays, parseReplay, fetchReplayStream, regenerateLect
 import { getLectureOverview, listTranscripts, listCoursewarePages } from '@/api';
 import { getTask, cancelTask } from '@/api/tasks';
 import { getSiliconflowKeyStatus } from '@/api/settings';
+import { useApiKeyStore } from '@/store/apiKey';
 import { useTaskWatcher } from '@/hooks/useTask';
 import { useIsNarrowScreen } from '@/hooks/useIsNarrowScreen';
 
@@ -80,7 +81,7 @@ export default function Replay() {
   const [showApiKeyRecommend, setShowApiKeyRecommend] = useState(false);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [showChatModal, setShowChatModal] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(false);
+
   const [coursewareToAdd, setCoursewareToAdd] = useState<CoursewarePage | null>(null);
   const [textToAdd, setTextToAdd] = useState<string | null>(null);
   const [winSize, setWinSize] = useState({ w: window.innerWidth, h: window.innerHeight });
@@ -102,17 +103,14 @@ export default function Replay() {
     bottom: winSize.h - 64,
   };
 
-  // 查询用户是否配置了自定义 API Key（用于显示 AI 助手按钮）
+  // 初始化 API Key 状态
+  const refreshApiKey = useApiKeyStore((s) => s.refreshApiKey);
   useEffect(() => {
     const user = useAuthStore.getState().user;
     if (user && user.role !== 'admin') {
-      getSiliconflowKeyStatus()
-        .then((s) => setHasApiKey(s.has_key))
-        .catch(() => {});
-    } else {
-      setHasApiKey(false);
+      refreshApiKey();
     }
-  }, [showApiKeyModal]);
+  }, [refreshApiKey]);
   const [regeneratingTarget, setRegeneratingTarget] = useState<string | null>(null);
   const [coursewareTaskId, setCoursewareTaskId] = useState<number | null>(null);
   const [coursewareRegenerating, setCoursewareRegenerating] = useState(false);
@@ -1482,7 +1480,7 @@ export default function Replay() {
 
 
       {/* API Key 配置弹窗 */}
-      <ApiKeyModal open={showApiKeyModal} onKeyStatusChange={(hasKey) => setHasApiKey(hasKey)} onClose={() => {
+      <ApiKeyModal open={showApiKeyModal} onClose={() => {
         setShowApiKeyModal(false);
         const pending = pendingParseRef.current;
         if (pending) {
@@ -1505,7 +1503,7 @@ export default function Replay() {
         onCoursewareAdded={() => setCoursewareToAdd(null)}
         textToAdd={textToAdd}
         onTextAdded={() => setTextToAdd(null)}
-        hasApiKey={hasApiKey}
+
         onOpenApiKeyModal={() => setShowApiKeyModal(true)}
         courseTitle={
           course

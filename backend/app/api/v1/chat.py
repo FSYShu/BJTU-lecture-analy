@@ -61,12 +61,7 @@ async def chat(
     url = settings.siliconflow_base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}"}
 
-    # 检测是否包含图片，选择对应模型
-    has_image = any(
-        isinstance(m.content, list)
-        and any(item.get("type") == "image_url" for item in m.content if isinstance(item, dict))
-        for m in body.messages
-    )
+
     model = settings.siliconflow_llm_model
 
     # 构建系统提示词，注入课程信息

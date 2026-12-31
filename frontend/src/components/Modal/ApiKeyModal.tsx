@@ -12,6 +12,7 @@ import { toast } from '@/store/toast';
 import { useFitZoom } from '@/hooks/useFitZoom';
 import { useHoverSupported } from '@/hooks/useHoverSupported';
 import { CloseIcon, BookOpenIcon, CheckIcon, ExternalLinkIcon } from '@/components/Icons';
+import { useApiKeyStore } from '@/store/apiKey';
 
 const ASR_MODEL_URL = 'https://www.siliconflow.cn/models/FunAudioLLM%2FSenseVoiceSmall';
 const LLM_MODEL_URL = 'https://www.siliconflow.cn/models/Qwen%2FQwen3.5-4B';
@@ -20,7 +21,7 @@ const CHATBOT_MODEL_URL = 'https://www.siliconflow.cn/models/Qwen%2FQwen3.5-4B';
 
 type VerifyState = 'idle' | 'verifying' | 'valid' | 'invalid';
 
-export default function ApiKeyModal({ open, onClose, onKeyStatusChange }: { open: boolean; onClose: () => void; onKeyStatusChange?: (hasKey: boolean) => void }) {
+export default function ApiKeyModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<SiliconflowKeyStatus | null>(null);
@@ -75,7 +76,7 @@ export default function ApiKeyModal({ open, onClose, onKeyStatusChange }: { open
       const s = await updateSiliconflowKey(apiKey.trim());
       setStatus(s);
       toast.success('保存成功，后续修改请从顶栏账号菜单进入');
-      onKeyStatusChange?.(s.has_key);
+      useApiKeyStore.getState().refreshApiKey();
       onClose();
     } catch {
       // ignore
@@ -91,7 +92,7 @@ export default function ApiKeyModal({ open, onClose, onKeyStatusChange }: { open
       setApiKey('');
       setVerifyState('idle');
       setVerifyMsg('');
-      onKeyStatusChange?.(s.has_key);
+      useApiKeyStore.getState().refreshApiKey();
     } catch {
       // ignore
     }
